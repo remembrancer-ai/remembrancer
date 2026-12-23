@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestDb } from '../helpers/db.js';
 import { registerMemoriesTools } from '../../src/mcp/tools/memories.js';
 import { MemoryService } from '../../src/memories/service.js';
-import { ConsolidationReplay } from '../../src/memories/consolidation-replay.js';
 import { SubjectGuard } from '../../src/memories/subject-guard.js';
 import { setStoredSettings } from '../../src/settings/store.js';
 import type { Embedder } from '../../src/search/embedder.js';
@@ -144,49 +143,7 @@ describe('create-memory keeps look-alikes about different things apart (#718)', 
   });
 });
 
-describe('the replay and the near pairs keep them apart too (#718)', () => {
-  it('leaves a kept-apart look-alike out of the replay\'s comparison and counts it', async () => {
-    const keyLimit = () => new Error('403 Key limit exceeded');
-    const t = setup({ a: vec(0), b: vec(at(0.2)) }, () => keyLimit());
-    await t.create('a', ['Northwind']);
-    // Created before this rule would keep them apart: no subjects yet, so it was compared and its call failed.
-    const second = await t.create('b', []);
-    expect(second.warnings.map((w: { code: string }) => w.code)).toEqual(['MEMORY_CONSOLIDATION_FAILED']);
-    await callTool(t.server, 'update-memory', { id: second.data.id, subjects: ['Contoso'] });
-    t.state.script = input => ({ operation: 'update', target_id: input.candidates[0]!.id, reason: 'newer' });
-    const replay = ConsolidationReplay.for(t.service);
-    await callTool(t.server, 'replay-memory-consolidation', { action: 'start', dry_run: false });
-    await replay.settled();
-    const status = await callTool(t.server, 'replay-memory-consolidation', {});
-    expect(status.data).toMatchObject({ state: 'finished', model_calls: 0, kept_apart: 1, outcomes: { unchanged: 1 } });
-    expect(t.live()).toHaveLength(2);
-  });
-
-  it('previews what a live run does: a dry run carries subjects onto survivors too (Codex, #726)', async () => {
-    const keyLimit = () => new Error('403 Key limit exceeded');
-    const step = at(0.2);
-    const t = setup({ a: vec(0), b: vec(step), c: vec(2 * step) }, () => keyLimit());
-    const a = await t.create('a', ['Northwind']);
-    const b = await t.create('b', []); // compared with a, the call failed: flagged
-    const c = await t.create('c', ['Contoso']); // compared with b (no subjects yet), failed: flagged
-    expect([b.warnings.length, c.warnings.length]).toEqual([1, 1]);
-    // b replaces a, so b becomes about Northwind; c, about Contoso, is then kept apart from b.
-    t.state.script = input => ({ operation: 'update', target_id: input.candidates[0]!.id, reason: 'newer' });
-    const replay = ConsolidationReplay.for(t.service);
-    const run = async (dryRun: boolean) => {
-      await callTool(t.server, 'replay-memory-consolidation', { action: 'start', dry_run: dryRun });
-      await replay.settled();
-      return (await callTool(t.server, 'replay-memory-consolidation', {})).data;
-    };
-    const dry = await run(true);
-    expect(dry).toMatchObject({ model_calls: 1, kept_apart: 1, outcomes: { update: 1, unchanged: 1 } });
-    t.state.calls.length = 0;
-    const live = await run(false);
-    expect(live).toMatchObject({ model_calls: 1, kept_apart: 1, outcomes: { update: 1, unchanged: 1 } });
-    expect(t.live()).toEqual([b.data.id, c.data.id]);
-    expect(a.data.id).toBeLessThan(b.data.id);
-  });
-
+describe('every way of merging keeps them apart too (#718)', () => {
   it('keeps the same words about another company apart without an embedder too (Codex, #726)', async () => {
     db = createTestDb();
     vault(db);
@@ -219,24 +176,6 @@ describe('the replay and the near pairs keep them apart too (#718)', () => {
     expect(again.error.details.existing_id).toBe(made.at(-1)!.data.id);
   });
 
-  it('checks the subjects again before a replay merge: a change during the call keeps both (Codex, #726)', async () => {
-    const t = setup({ a: vec(0), b: vec(at(0.1)) }, () => new Error('403 Key limit exceeded'));
-    const a = await t.create('a', ['Northwind']);
-    const b = await t.create('b', ['Northwind']); // flagged for replay
-    expect(b.warnings).toHaveLength(1);
-    // While the model call runs, a is corrected to be about Contoso.
-    t.state.script = (async (input: ConsolidationInput) => {
-      await callTool(t.server, 'update-memory', { id: a.data.id, subjects: ['Contoso'] });
-      return { operation: 'update', target_id: input.candidates[0]!.id, reason: 'newer' };
-    }) as unknown as Script;
-    const replay = ConsolidationReplay.for(t.service);
-    await callTool(t.server, 'replay-memory-consolidation', { action: 'start', dry_run: false });
-    await replay.settled();
-    const status = (await callTool(t.server, 'replay-memory-consolidation', {})).data;
-    expect(status).toMatchObject({ model_calls: 1, outcomes: { skipped: 1 } });
-    expect(t.live()).toEqual([a.data.id, b.data.id]);
-  });
-
   it('checks the subjects again before a create merge: a change during the call keeps both (Codex, #726)', async () => {
     const t = setup({ a: vec(0), b: vec(at(0.1)) }, () => ({ operation: 'add', reason: 'new' }));
     const a = await t.create('a', ['Northwind']);
@@ -261,17 +200,5 @@ describe('the replay and the near pairs keep them apart too (#718)', () => {
     const done = await callTool(t.server, 'expire-memory', { id: a.data.id, reason: 'duplicate-of', superseded_by: b.data.id });
     expect(done.ok).toBe(true);
     expect(t.live()).toEqual([b.data.id]);
-  });
-
-  it('flags a near pair about different things of one kind', async () => {
-    const t = setup({ a: vec(0), b: vec(at(0.2)), c: vec(-at(0.25)) }, () => ({ operation: 'add', reason: 'different' }));
-    // Different sources, so create never compares them; the reconcile pairs across sources.
-    await t.create('a', ['Northwind', 'Acme']);
-    await t.create('b', ['Contoso', 'Acme'], { source: 'chat' });
-    await t.create('c', ['Dana Whitfield'], { source: 'owner-import' });
-    const res = await callTool(t.server, 'list-memory-near-pairs', {});
-    const flags = Object.fromEntries(res.data.pairs.map((p: { a: { content: string }; b: { content: string }; subjects_apart: boolean }) =>
-      [[p.a.content, p.b.content].sort().join('/'), p.subjects_apart]));
-    expect(flags).toEqual({ 'a/b': true, 'a/c': false });
   });
 });

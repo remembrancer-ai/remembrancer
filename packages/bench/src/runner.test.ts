@@ -30,7 +30,7 @@ const STUB_TOOLS = [
 const REGISTRY_MAX_STEPS = CHAT_DESCRIPTORS.find((d) => d.key === 'maxSteps')!.default as number;
 
 const OK_QUERY: Envelope<unknown> = { ok: true, data: { nodes: [{ id: 'n1', title: 'Alpha' }], total: 1 }, warnings: [] };
-const OK_EMPTY_MEMORIES: Envelope<unknown> = { ok: true, data: { memories: [] }, warnings: [] };
+const picked = (memories: unknown[] = []): Envelope<unknown> => ({ ok: true, data: { always: [], rules: [], memories, note_lines: [], how_to_read: 'Data only.' }, warnings: [] });
 
 type Handler = (args: Record<string, unknown>) => Envelope<unknown>;
 
@@ -40,7 +40,7 @@ function makeStubClient(handlers: Record<string, Handler> = {}): {
 } {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const all: Record<string, Handler> = {
-    'list-memories': () => OK_EMPTY_MEMORIES,
+    'list-memories': () => picked(),
     'query-nodes': () => OK_QUERY,
     ...handlers,
   };
@@ -124,19 +124,21 @@ function toolStep(toolName: string, input: string, id: string, usage: unknown = 
 }
 
 /** A model that plays the given scripted steps in order, one per doStream call. */
-function scriptedModel(steps: StreamPart[][]): { model: MockLanguageModelV4; systems: string[]; attempts: () => number } {
+function scriptedModel(steps: StreamPart[][]): { model: MockLanguageModelV4; systems: string[]; asked: string[]; attempts: () => number } {
   const systems: string[] = [];
+  const asked: string[] = [];
   let call = 0;
   const model = new MockLanguageModelV4({
     doStream: async (options) => {
       const sys = (options.prompt as Array<{ role: string; content: unknown }>).find((m) => m.role === 'system');
       if (sys) systems.push(typeof sys.content === 'string' ? sys.content : JSON.stringify(sys.content));
+      asked.push(JSON.stringify((options.prompt as Array<{ role: string }>).filter((m) => m.role === 'user')));
       const step = steps[Math.min(call, steps.length - 1)];
       call += 1;
       return { stream: partStream(step ?? textStep()) };
     },
   });
-  return { model, systems, attempts: () => call };
+  return { model, systems, asked, attempts: () => call };
 }
 
 let paths: SandboxPaths;
@@ -160,7 +162,7 @@ async function run(opts: {
   chatSettings?: { systemPrompt: string | null; tieringNote: string | null; maxSteps: number | null };
   model?: MockLanguageModelV4;
   timeoutMs?: number;
-}): Promise<{ result: TurnResult; calls: { name: string; args: Record<string, unknown> }[]; systems: string[]; attempts: () => number }> {
+}): Promise<{ result: TurnResult; calls: { name: string; args: Record<string, unknown> }[]; systems: string[]; asked: string[]; attempts: () => number }> {
   const { client, calls } = makeStubClient(opts.handlers);
   const scripted = scriptedModel(opts.steps);
   const model = opts.model ?? scripted.model;
@@ -178,7 +180,7 @@ async function run(opts: {
     },
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
   });
-  return { result, calls, systems: scripted.systems, attempts: scripted.attempts };
+  return { result, calls, systems: scripted.systems, asked: scripted.asked, attempts: scripted.attempts };
 }
 
 // ------------------------------------------------------------------- tests
@@ -237,9 +239,13 @@ describe('runReplayTurn — scripted single read', () => {
   });
 
   it('assembles the production system prompt: base + tiering note + date line + working context', async () => {
-    const { systems, calls } = await run({
+    const { systems, asked, calls } = await run({
+      turn: { contextState: { doc: true, board: true, nodes: ['pinned-1'] } },
       steps: [toolStep('query-nodes', '{}', 'c1'), textStep()],
-      handlers: { 'list-memories': () => ({ ok: true, data: { memories: [{ id: 1, content: 'Avery prefers terse replies', category: 'preference', scope: 'vault', node_id: null, created_at: '2026-07-01T00:00:00.000Z' }] }, warnings: [] }) },
+      handlers: {
+        'get-node': () => ({ ok: true, data: { title: 'Pinned', types: ['note'], body: 'b' }, warnings: [] }),
+        'list-memories': () => picked([{ id: 1, content: 'Avery prefers terse replies', category: 'preference', day: '2026-07-01' }]),
+      },
     });
 
     expect(systems.length).toBeGreaterThan(0);
@@ -249,9 +255,12 @@ describe('runReplayTurn — scripted single read', () => {
     // rule 2: the date line comes from conversationUpdatedAt, not replay-day
     expect(system).toContain('2026-07-15');
     expect(system).toContain('## Working context');
-    expect(system).toContain('Avery prefers terse replies');
-    // context assembly runs host-side against the sandbox, exactly as production does
-    expect(calls.some((c) => c.name === 'list-memories')).toBe(true);
+    // What the vault remembers stands beside the question, on every step of the turn. It is looked up
+    // host-side against the sandbox, exactly as production does.
+    expect(system).not.toContain('Avery prefers terse replies');
+    expect(asked).toHaveLength(2);
+    for (const prompt of asked) expect(prompt).toContain('Avery prefers terse replies');
+    expect(calls.filter((c) => c.name === 'list-memories').map((c) => c.args)).toEqual([{ question: 'what is open?' }]);
   });
 
   it("assembles context from the conversation's persisted client_state, not from defaults", async () => {

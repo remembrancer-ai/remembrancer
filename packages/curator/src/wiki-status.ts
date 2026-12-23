@@ -32,9 +32,11 @@ export function resumedStatus(stored: WikiStatus | null): WikiStatus | null {
   return null;
 }
 
-/** The status a build that started but did not write leaves: failed, or a paused wiki's own. */
-export function failedStatus(prior: WikiStatus | null, paused: boolean): WikiStatus {
-  if (!paused) return 'failed';
+/** The status a build that started but did not write leaves: failed, or a paused wiki's own. A wiki
+ *  no build has written reads failed even when paused: `paused` over text that says it is being built
+ *  told nobody that its build was lost (#873). */
+export function failedStatus(prior: WikiStatus | null, paused: boolean, built: boolean): WikiStatus {
+  if (!paused || !built) return 'failed';
   return prior === 'paused-behind' ? 'paused-behind' : 'paused';
 }
 
@@ -42,12 +44,13 @@ export function failedStatus(prior: WikiStatus | null, paused: boolean): WikiSta
  * The status a home should have when no build is running (the status check runs in the build
  * lane), or null to leave it. A `building` left over (by a stopped process, or brought back by
  * an undo of a build) becomes paused or current, and the Engine makes that paused-behind or
- * behind if the notes moved on; one that was never built becomes failed. A home with no status
- * gets paused or current, once it has been built. A status that disagrees with the pause table
- * follows it.
+ * behind if the notes moved on; one that was never built becomes failed, paused or not, and stays
+ * so until a build writes it or someone pauses it. A home with no status gets paused or current,
+ * once it has been built. A status that disagrees with the pause table follows it.
  */
 export function startupStatus(stored: WikiStatus | null, paused: boolean, built: boolean): WikiStatus | null {
-  if (stored === 'building') return paused ? 'paused' : built ? 'current' : 'failed';
+  if (stored === 'building') return !built ? 'failed' : paused ? 'paused' : 'current';
+  if (stored === 'failed' && !built) return null;
   if (stored === null) {
     if (paused) return 'paused';
     return built ? 'current' : null;
@@ -56,7 +59,7 @@ export function startupStatus(stored: WikiStatus | null, paused: boolean, built:
   return resumedStatus(stored);
 }
 
-function pausedSafe(db: Database.Database | undefined, title: string): boolean {
+export function pausedSafe(db: Database.Database | undefined, title: string): boolean {
   if (!db) return false;
   try {
     return isPaused(db, title);
@@ -67,7 +70,7 @@ function pausedSafe(db: Database.Database | undefined, title: string): boolean {
 }
 
 /** The root a wiki's home is found by: its registered node id, else its title. */
-function rootRefOf(db: Database.Database | undefined, title: string): string {
+export function rootRefOf(db: Database.Database | undefined, title: string): string {
   if (!db) return title;
   try {
     return getWikiRoot(db, title)?.root_node_id ?? title;
@@ -115,7 +118,7 @@ export function buildStatusTracker(deps: { engine: Pick<Engine, 'wikiStatus'>; d
         const current = await deps.engine.wikiStatus(rootRef);
         if (current.status !== 'building') return;
         const paused = pausedSafe(deps.db, title);
-        const to = result.outcome === 'written' ? (paused ? 'paused' : 'current') : failedStatus(prior, paused);
+        const to = result.outcome === 'written' ? (paused ? 'paused' : 'current') : failedStatus(prior, paused, current.built === true);
         await deps.engine.wikiStatus(rootRef, to);
       } catch (err) {
         warn(`could not settle the status of ${title} after its build`, err);
@@ -183,12 +186,14 @@ export const WIKI_STATUS_SYNC_EVERY_MS = 15 * 60_000;
  * minute while the Engine cannot be reached (it may still be starting). The repeat catches what a
  * single pass can't: a home refused once (an edit not read yet), a `building` an undo brought
  * back, a status a page request stamped on a paused wiki. It writes only where a status is wrong.
+ * `first` runs ahead of each pass, in the same lane slot: the server clears up after merged notes (#883) and
+ * reports builds a restart cut off (#873) there.
  */
 export function startWikiStatusSync(
   deps: { engine: Pick<Engine, 'wikiStatus'>; db: Database.Database; queue: Pick<CurationQueue, 'enqueue'> },
   log: (line: string) => void,
   keepAlive: (work: Promise<unknown>, label: string) => void,
-  options: { retryMs?: number; everyMs?: number } = {},
+  options: { retryMs?: number; everyMs?: number; first?: () => Promise<void> } = {},
 ): { stop(): void } {
   const retryMs = options.retryMs ?? WIKI_STATUS_SYNC_RETRY_MS;
   const everyMs = options.everyMs ?? WIKI_STATUS_SYNC_EVERY_MS;
@@ -201,7 +206,10 @@ export function startWikiStatusSync(
   };
   const run = (): void => {
     if (stopped) return;
-    const work = deps.queue.enqueue('wiki status check', () => syncWikiStatuses(deps, log)).then(
+    const work = deps.queue.enqueue('wiki status check', async () => {
+      await options.first?.();
+      return syncWikiStatuses(deps, log);
+    }).then(
       done => next(done ? everyMs : retryMs),
       (err: unknown) => { warn('wiki status check failed', err); next(everyMs); },
     );

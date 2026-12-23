@@ -93,6 +93,7 @@ function dispatchingClient(
         ...(reasoningBudget !== undefined ? { reasoningBudget } : {}) });
     },
     supportsPreparedCapture: true,
+    batchesFor: model => (providerFor(model) === 'anthropic' ? getAnthropic(model).batchesFor(model) : null),
     async previewStructuredCall(req: StructuredCallRequest) {
       try { return await resolve(req).previewStructuredCall(req); }
       catch (error) {

@@ -73,7 +73,7 @@ describe('journal wiring in core', () => {
     await runSweep(deps, { dryRun: false, force: false, trigger: 'scheduled' });
     expect(writeJournalEntry).toHaveBeenCalledTimes(1);
     expect(writeJournalEntry).toHaveBeenCalledWith(
-      expect.objectContaining({ db: deps.db }), { kind: 'all-unjournaled' }, 'nightly sweep',
+      expect.objectContaining({ db: deps.db }), { kind: 'all-unjournaled' }, 'nightly sweep', undefined, { questions: true },
     );
     vi.mocked(writeJournalEntry).mockClear();
     await runSweep(deps, { dryRun: true, force: false, trigger: 'scheduled' });

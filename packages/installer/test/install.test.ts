@@ -195,6 +195,7 @@ describe('vault-installer install on macOS', () => {
     const guide = await readFile(join(dataDir, 'PUBLIC-ACCESS.md'), 'utf8');
     expect(guide).toContain('Restart: `launchctl kickstart -k gui/$(id -u)/remembrancer-engine && launchctl kickstart -k gui/$(id -u)/remembrancer-curator`.');
     expect(guide).not.toContain('sudo');
+    expect(guide).toContain('set `WEB_APP_ORIGINS=https://engine.example.com`');
   });
 });
 
@@ -207,6 +208,7 @@ describe('vault-installer install', () => {
     expect(result.code).toBe(EXIT_OK);
     expect(result.stdout).toContain('✓ Engine is running    http://localhost:3334/mcp');
     expect(result.stdout).toContain('Backup of your notes: ');
+    expect(result.stdout.replace(/\s+/g, ' ')).toContain('In a browser: open http://localhost:3334/app/ on this computer');
     const engine = parseEnvFile(await readFile(join(dataDir, 'engine.env'), 'utf8'));
     const curator = parseEnvFile(await readFile(join(dataDir, 'curator.env'), 'utf8'));
     expect(Object.fromEntries(engine)).toEqual({
@@ -221,12 +223,16 @@ describe('vault-installer install', () => {
       ANTHROPIC_API_KEY: KEYS.TEST_ANTHROPIC,
       GEMINI_API_KEY: KEYS.TEST_GEMINI,
       DEEPGRAM_API_KEY: KEYS.TEST_DEEPGRAM,
+      // The web app's way to Curator, minted once Curator runs.
+      WEB_APP_CURATOR_URL: 'http://127.0.0.1:3335/mcp',
+      WEB_APP_CURATOR_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     // Engine had the extraction keys from its first start, which EXTRACTION_ENABLED=false
     // seeded with extraction off; that line is gone once Engine started. With no approval in
     // the answers file, extraction stays off and the keys stay.
     expect(result.stdout).toContain('Attachment extraction stays off; Engine keeps its keys for its other features. To turn it on later, set Engine\'s extractionEnabled to true');
-    expect(services.restarts).toEqual([]);
+    // Only the restart that has Engine read the web app's Curator token.
+    expect(services.restarts).toEqual(['remembrancer-engine.service']);
     expect(Object.fromEntries(curator)).toEqual({
       ENGINE_URL: 'http://127.0.0.1:3334',
       CURATOR_PORT: '3335',
@@ -239,11 +245,12 @@ describe('vault-installer install', () => {
     });
     expect(curator.get('OAUTH_OWNER_PASSWORD')).not.toBe(engine.get('OAUTH_OWNER_PASSWORD'));
     // Engine started first, then Curator once the settings were applied. The installer's
-    // Engine token was minted first, then Curator's, then read-only ones on Curator for its
-    // stage and for verification.
+    // Engine token was minted first, then Curator's, then on Curator a read-only one for its
+    // stage, the web app's, and a read-only one for verification.
     expect(services.starts).toEqual(['remembrancer-engine.service', 'remembrancer-curator.service']);
-    expect(services.minted).toHaveLength(4);
+    expect(services.minted).toHaveLength(5);
     expect(services.scripts[2]).toMatch(/packages\/curator\/scripts\/issue-service-token\.ts --name installer --ttl-days 1 --scope curate:read$/);
+    expect(services.scripts[3]).toMatch(/--name web-app --ttl-days 36500 --scope curate:read,curate:trigger$/);
     expect(result.stdout).toContain('✓ Curator is running   http://localhost:3335/mcp');
     expect(result.stdout).toContain('✓ Models: 6 model settings resolve to enabled, priced models with keys; off: engine.visionModel');
     expect(result.stdout).not.toMatch(/^✗ /m);

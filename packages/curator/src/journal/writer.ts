@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { vaultOf, type Config } from '../config.js';
-import { EngineError, type Engine } from '../engine.js';
+import { EngineError, type Engine, type QuestionForOwner } from '../engine.js';
 import { supportsReasoningBudget, type LlmClient } from '../llm/types.js';
 import type { UsageReporter } from '../usage-reporter.js';
 import { eventsForRunRefs, stampJournaled, unjournaledEvents, type JournalEventRow } from '../db/journal.js';
 import { attentionLede, deterministicLede, formatStamp, isJournalNoteTitle, JOURNAL_MARKER, journalNoteTitle, renderBody, renderEntry, renderFallbacks, SUITE_NOTE_FIELD } from './render.js';
 import { journalFallbacks, markJournalFallbacksReported } from '../fallbacks.js';
+import { QUESTIONS_PER_ENTRY, isMemoryChange, memoryChanges, renderQuestions } from './memories.js';
 import type { ActionRecorder } from './recorder.js';
 import { jobModel } from '../job-model.js';
 
@@ -40,7 +41,7 @@ const LEDE_TOOL = {
 
 const LEDE_SYSTEM = `You write the opening paragraph of one entry in the Curator's work journal, in the Curator's own voice.
 The input is the record of one run: a summary line for each job that ran and a line for each change it made.
-Write 2-4 sentences in the first person on what was done and how it went. Restate only what the record says, and mention any errors. No headings, lists, or bold or italic text.`;
+Write 2-4 sentences in the first person on what was done and how it went. When the record opens with What changed, begin with the one or two of those that matter most. Restate only what the record says, and mention any errors. No headings, lists, or bold or italic text.`;
 
 /** Output cap for the lede call, including reasoning. 1000 was too small: under the global
  *  `reasoningEffort`, reasoning models spent all of it reasoning, and every lede from
@@ -136,17 +137,29 @@ export async function markJournalNotes(engine: Pick<Engine, 'listNotesTitled' | 
   return marked;
 }
 
+/** The open questions this entry puts to the owner; none when the Engine can't say (an older one has no such list). */
+async function openQuestions(engine: Engine): Promise<QuestionForOwner[]> {
+  try {
+    return await engine.questionsForOwner(QUESTIONS_PER_ENTRY);
+  } catch (err) {
+    console.warn(`[journal] no open questions read: ${err instanceof Error ? err.message : String(err)}`);
+    return [];
+  }
+}
+
 /**
  * Write one journal entry covering `scope`, best-effort end to end: any failure
  * warns and returns — events stay unjournaled and roll into the next entry.
  * Events are stamped journaled ONLY after the vault append succeeded.
+ * What the memory check changed is told apart from the rest: what is news near the top, the others in a
+ * folded list at the end. With `questions` (the nightly entry) up to three open questions follow the news.
  * `modelLede: false` always uses the deterministic lede, for writers that make no model calls.
  * Every entry also reports the silent fallbacks recorded since the last one (#757), Curator's and
  * Engine's, under "Service problems", and opens with those that need attention.
  */
 export async function writeJournalEntry(
   deps: JournalWriterDeps, scope: JournalScope, label: string, now: Date = new Date(),
-  options: { modelLede?: boolean } = {},
+  options: { modelLede?: boolean; questions?: boolean } = {},
 ): Promise<void> {
   try {
     if (!deps.config.journalEnabled) return;
@@ -158,17 +171,18 @@ export async function writeJournalEntry(
       : eventsForRunRefs(deps.db, scope.runRefs);
     if (events.length === 0) return;
 
-    const { body, actionLines, anyErrors } = renderBody(events);
+    const { news, folded, newsLines, changed } = await memoryChanges(deps.db, deps.engine, events);
+    const { body, actionLines, anyErrors } = renderBody(events.filter(event => !isMemoryChange(event)));
     let lede: string;
-    if (options.modelLede !== false && (actionLines.length >= 3 || anyErrors)) {
+    if (options.modelLede !== false && (actionLines.length + newsLines >= 3 || anyErrors)) {
       try {
-        lede = await llmLede(deps, body);
+        lede = await llmLede(deps, [news, body].filter(part => part !== '').join('\n\n'));
       } catch (err) {
         console.warn(`[curator] journal lede model failed, using deterministic lede: ${err instanceof Error ? err.message : String(err)}`);
-        lede = deterministicLede(actionLines, anyErrors);
+        lede = deterministicLede(actionLines, anyErrors, changed);
       }
     } else {
-      lede = deterministicLede(actionLines, anyErrors);
+      lede = deterministicLede(actionLines, anyErrors, changed);
     }
 
     const fallbacks = await journalFallbacks(deps.db, deps.engine, now);
@@ -176,13 +190,16 @@ export async function writeJournalEntry(
     const attention = attentionLede(fallbacks.groups);
 
     const stamp = formatStamp(now, deps.config.curatorTz);
+    const questions = options.questions ? await openQuestions(deps.engine) : [];
     const entry = renderEntry(label, stamp, attention === null ? lede : `${attention}\n\n${lede}`,
-      [problems, body].filter((part) => part !== '').join('\n\n'));
+      [news, renderQuestions(questions), problems, body, folded].filter((part) => part !== '').join('\n\n'));
     await deps.recorder.suspend(async () => {
       const nodeId = await resolveJournalNode(deps.engine, journalNoteTitle(stamp.month), deps.config.wikiDir ?? 'Wikis', journalType);
       await deps.engine.appendNodeBody(nodeId, `\n${entry}\n`);
     });
     stampJournaled(deps.db, events.map((e) => e.id), new Date().toISOString());
+    // Should this fail, they are put to the owner once more.
+    if (questions.length > 0) await deps.engine.markQuestionsAsked(questions.map(({ memory_id }) => memory_id));
     markJournalFallbacksReported(deps.db, fallbacks);
   } catch (err) {
     console.warn(`[curator] journal entry not written: ${err instanceof Error ? err.message : String(err)}`);

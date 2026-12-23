@@ -5,7 +5,7 @@ import { BackgroundBuilds } from '../src/background-builds.js';
 import { createRunBudget, DailyBudget, type DailyBudgetPolicy, type RunBudgetFactory } from '../src/budget.js';
 import type { Config } from '../src/config.js';
 import { runMigrations } from '../src/db/migrate.js';
-import { ON_DEMAND_STALE_MS, getOnDemandRun, interruptAbandonedOnDemandRuns } from '../src/db/on-demand-runs.js';
+import { ON_DEMAND_STALE_MS, getOnDemandRun, insertOnDemandRun, interruptAbandonedOnDemandRuns } from '../src/db/on-demand-runs.js';
 import { checkFieldFillArgs, fieldFillCli, fieldFillCliMode, type FieldFillCliArgs } from '../src/field-fill/cli.js';
 import { EngineError, type Engine, type UndoOperationsResult } from '../src/engine.js';
 import {
@@ -492,6 +492,11 @@ describe('the day\'s ceiling for on-demand runs', () => {
     });
     expect(requests).toHaveLength(0);
     expect(db.prepare('SELECT COUNT(*) AS n FROM on_demand_runs').get()).toEqual({ n: 0 });
+
+    // Asked again while a run is going, that run is the answer: its own limit is no reason to refuse.
+    insertOnDemandRun(db, { id: 'going', job: 'fill-fields', request: {}, counts: {}, limitUsd: 4, model: 'm', provider: null, trigger: 'on-demand', notes: 1, createdAt: new Date().toISOString(), owner: { host: 'elsewhere', pid: 1 } });
+    expect(await startFieldFill(deps, { ...REQUEST, limitUsd: 4, trigger: 'on-demand' })).toMatchObject({ started: false, run: { id: 'going' } });
+    db.prepare('DELETE FROM on_demand_runs').run();
 
     // A run that fits starts, and what it spends comes off the day.
     const { run } = await startFieldFill(deps, { ...REQUEST, limitUsd: 5, trigger: 'on-demand' });

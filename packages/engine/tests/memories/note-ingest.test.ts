@@ -564,6 +564,40 @@ node_id: no-such-node
     expect(issueKeys()).toEqual([`mem:${result.data.id}`, `mem:new:${uuid}`]);
   });
 
+  it('an edit, a retirement and a new block are the owner\'s word', async () => {
+    const add = async (content: string) => {
+      const { result } = await service.create({ source: 'curator', content, scope: 'vault', evidence: { kind: 'note', node_id: 'n1', hash: 'h1' } });
+      if (!result.ok) throw new Error('create failed');
+      return result.data.id;
+    };
+    const edited = await add('Dana runs Acme');
+    const retired = await add('Lee likes tea');
+    const uuid = '990e8400-e29b-41d4-a716-446655440000';
+    const rendered = renderMemoryNote(service.snapshotAll(), []).bytes;
+    const block = (id: number) => new RegExp(`(ve:memory:${id} [\\s\\S]*?)status: live`);
+    writeAndIndexNote(`${rendered.replace('content: Dana runs Acme', 'content: Lee runs Acme').replace(block(retired), '$1status: expired')}
+<!-- ve:memory:new:${uuid} revision="new" base="sha256:dummy" -->
+~~~~yaml
+id: new:${uuid}
+status: live
+content: Sam runs Northwind
+category: fact
+scope: vault
+node_id:
+~~~~
+<!-- /ve:memory:new:${uuid} -->
+`);
+    ingest.onFileEvent(NOTE_PATH, 'change');
+    await ingest.drain();
+    const words = Object.fromEntries((db.prepare('SELECT content, owner_word_json w FROM memories WHERE owner_word_json IS NOT NULL').all() as Array<{ content: string; w: string }>)
+      .map((r) => [r.content, JSON.parse(r.w)]));
+    expect(words).toMatchObject({
+      'Dana runs Acme': { act: 'corrected', via: 'memory note' }, 'Lee runs Acme': { act: 'corrected' },
+      'Lee likes tea': { act: 'retired' }, 'Sam runs Northwind': { act: 'stated' },
+    });
+    expect(edited).toBeGreaterThan(0);
+  });
+
   it('duplicate receipt: DUPLICATE_MEMORY is receipted as duplicate, not retried forever', async () => {
     // Seed an owner memory
     await service.create({ source: 'owner', content: 'same fact', scope: 'vault', evidence: { kind: 'note', node_id: 'n1', hash: 'h1' } });

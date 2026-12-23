@@ -8,6 +8,7 @@ import { userNotesWhere } from '../notes/user-notes.js';
 import { getVaultSettings } from '../settings/vault.js';
 import { exactDuplicateIds } from '../duplicates/service.js';
 import { untypedNotesWhere } from '../survey/service.js';
+import { LEFTOVER_WIKI_PAGES_SQL } from '../wiki/home-order.js';
 import { organizingGuide } from './guide.js';
 
 /**
@@ -406,6 +407,34 @@ const duplicates: Check = {
   },
 };
 
+/**
+ * Wiki pages of a second wiki for one note (#883): what merging two notes in Obsidian leaves when
+ * each had a wiki, since the Engine sees only file edits there. Wiki pages are the suite's own,
+ * so no other row counts them; these are the user's to delete, because nothing updates them.
+ */
+const leftoverWikiPages: Check = {
+  id: 'leftover-wiki-pages',
+  run({ db, vault }) {
+    const title = 'Wiki pages left over from a second wiki of the same note';
+    if (vault.wikiType === null) return { state: 'not_checked', id: this.id, title, reason: noneReason('wikiType', 'wiki page kind') };
+    const noteIds = ids(db.prepare(LEFTOVER_WIKI_PAGES_SQL).all({ wikiType: vault.wikiType }));
+    return {
+      state: 'checked',
+      finding: {
+        id: this.id,
+        title,
+        outOf: (db.prepare('SELECT COUNT(*) AS count FROM node_types WHERE schema_type = ?').get(vault.wikiType) as { count: number }).count,
+        why: 'Their note has another wiki, which is the one kept up to date. Nothing updates these pages, and they still turn up in search.',
+        noteIds,
+        next: [
+          listCall(this.id),
+          { tool: 'delete-node', arguments: { node_id: noteIds[0] ?? '<id>' }, purpose: 'Delete a page once the user has kept what they want from it. It previews until confirm is true.' },
+        ],
+      },
+    };
+  },
+};
+
 /** Every check, in the order that settles a tie between rows. */
 const CHECKS: readonly Check[] = [
   untyped,
@@ -437,6 +466,7 @@ const CHECKS: readonly Check[] = [
   unclaimedFields,
   missingNotes,
   duplicates,
+  leftoverWikiPages,
 ];
 
 function hydrate(db: Database.Database, noteIds: readonly string[]): CleanupNote[] {

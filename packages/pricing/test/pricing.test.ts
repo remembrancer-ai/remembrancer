@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   pricingForExact, pricingFor, estimateCostUsd, estimateCostUsdWith, resolvePricing, audioPricingFor, audioCostUsd,
-  addUsage, ZERO_USAGE, isProviderPricedModel,
+  addUsage, ZERO_USAGE, isProviderPricedModel, callCostUsdWith, batchPricing,
 } from '../src/index.js';
 
 describe('pricingFor', () => {
@@ -74,6 +74,43 @@ describe('resolvePricing', () => {
   it('falls back to the static table, then null', () => {
     expect(resolvePricing('accounts/fireworks/models/qwen3p7-plus')).toEqual(pricingFor('accounts/fireworks/models/qwen3p7-plus'));
     expect(resolvePricing('totally/unknown')).toBeNull();
+  });
+});
+
+describe('a long prompt', () => {
+  const haiku = pricingFor('claude-haiku-5-5')!;
+  const usage = (input: number, cacheRead = 0) => ({ input, output: 1000, cacheWrite: 0, cacheRead });
+
+  it('costs five times as much on Claude Haiku 5.5 past 100,000 tokens, the cached part included', () => {
+    expect(callCostUsdWith(haiku, usage(100_000))).toBeCloseTo(0.0105, 10);
+    expect(callCostUsdWith(haiku, usage(100_001))).toBeCloseTo(0.0105 * 5, 5);
+    expect(callCostUsdWith(haiku, usage(10_000, 90_001))).toBeCloseTo((0.001 + 0.0005 + 0.00090001) * 5, 10);
+  });
+  it('is told by one call, so a sum of calls keeps the ordinary rates', () => {
+    expect(estimateCostUsdWith(haiku, usage(500_000))).toBeCloseTo(0.0505, 10);
+  });
+  it('applies to a model whose ordinary rates come from its catalog note, and to a dated id', () => {
+    expect(resolvePricing('claude-haiku-5-5', { input: 0.2, output: 1 }))
+      .toEqual({ input: 0.2, output: 1, cacheWrite: 0.2, cacheRead: 0.2, longPrompt: { over: 100_000, times: 5 } });
+    expect(pricingFor('claude-haiku-5-5-20261001')).toEqual(haiku);
+    expect(pricingFor('claude-haiku-4-5-20251001')).toEqual(pricingFor('claude-haiku-4-5'));
+  });
+  it('goes by the largest prompt when the usage is a sum over several calls', () => {
+    expect(callCostUsdWith(haiku, usage(120_000), 30_000)).toBe(estimateCostUsdWith(haiku, usage(120_000)));
+    expect(callCostUsdWith(haiku, usage(250_000), 130_000)).toBeCloseTo(estimateCostUsdWith(haiku, usage(250_000)) * 5, 10);
+  });
+  it('changes nothing for a model without such a rate', () => {
+    const sonnet = pricingFor('claude-sonnet-4-6')!;
+    expect(callCostUsdWith(sonnet, usage(500_000))).toBe(estimateCostUsdWith(sonnet, usage(500_000)));
+  });
+});
+
+describe('batchPricing', () => {
+  it('halves every rate and keeps what a long prompt costs beside the others', () => {
+    const haiku = pricingFor('claude-haiku-5-5')!;
+    expect(batchPricing(haiku)).toEqual({ ...haiku, input: 0.05, output: 0.25, cacheWrite: haiku.cacheWrite / 2, cacheRead: haiku.cacheRead / 2 });
+    const usage = { input: 150_000, output: 1_000, cacheRead: 0, cacheWrite: 0 };
+    expect(callCostUsdWith(batchPricing(haiku), usage)).toBeCloseTo(callCostUsdWith(haiku, usage) / 2, 10);
   });
 });
 

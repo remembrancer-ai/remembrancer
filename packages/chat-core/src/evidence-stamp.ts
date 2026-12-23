@@ -1,4 +1,5 @@
 import type { ToolSet } from 'ai';
+import { NOT_THE_USERS_WORDS, userSentence } from './owner-words.js';
 
 /**
  * Memories v3 (§3) conversation provenance, stamped at the host's tool-dispatch
@@ -12,6 +13,11 @@ import type { ToolSet } from 'ai';
  * With a `service`, create-memory is also stamped with spend attribution, so the Engine's
  * dedup model call is recorded against this chat service and conversation rather than the
  * Engine (#298). Model-supplied `usage` is always dropped.
+ *
+ * `owner_words` (the user's own words behind a change) go through only when the user typed them in
+ * this conversation (`userTexts`), as the whole sentence they typed and with `owner_words_ref`,
+ * which tells the Engine the quote was checked and where it was said. Any other quote refuses the
+ * call, and nothing is written.
  */
 /**
  * The `_meta` key a host sets on every Engine tool call its chat model chose, with the
@@ -29,9 +35,11 @@ export interface ConversationEvidence {
   messageIndex: number;
   /** The chat host, for spend attribution of create-memory's consolidation call. */
   service?: 'chat-plugin' | 'chat-web';
+  /** What the user typed in this conversation (`userTextsOf`); without it no quote is accepted. */
+  userTexts?: readonly string[];
 }
 
-const STAMPED_TOOLS = ['create-memory', 'update-memory'] as const;
+const STAMPED_TOOLS = ['create-memory', 'update-memory', 'expire-memory'] as const;
 
 type Executable = { execute?: (input: unknown, opts: unknown) => Promise<unknown> };
 
@@ -46,6 +54,14 @@ export function stampMemoryEvidence(tools: ToolSet, evidence: ConversationEviden
       ...tool,
       execute: async (input: unknown, opts: unknown) => {
         const args: Record<string, unknown> = { ...((input ?? {}) as Record<string, unknown>) };
+        delete args.owner_words_ref;
+        if (typeof args.owner_words === 'string' && args.owner_words.trim() !== '') {
+          const said = userSentence(args.owner_words, evidence.userTexts ?? []);
+          if (said === null) return { ok: false, error: { code: 'INVALID_PARAMS', message: NOT_THE_USERS_WORDS }, warnings: [] };
+          args.owner_words = said;
+          args.owner_words_ref = ref;
+        }
+        if (name === 'expire-memory') return execute(args, opts);
         if (name === 'create-memory' || args.content !== undefined) {
           args.evidence = { kind: 'conversation', ref };
         } else {

@@ -47,6 +47,18 @@ describe('list-undo-history', () => {
     expect(payload.data.operations[0].source_tool).toBe('update-node');
   });
 
+  it('filters by the note an operation changed', async () => {
+    const mine = createOperation(db, { source_tool: 'update-node', description: 'mine' });
+    const other = createOperation(db, { source_tool: 'update-node', description: 'other' });
+    const snapshot = db.prepare('INSERT INTO undo_snapshots (operation_id, node_id, file_path, body, was_deleted) VALUES (?, ?, ?, ?, 0)');
+    snapshot.run(mine, 'n1', 'a.md', 'a');
+    snapshot.run(other, 'n2', 'b.md', 'b');
+
+    const result = await callTool(server, 'list-undo-history', { node_id: 'n1' });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.data.operations.map((o: { operation_id: string }) => o.operation_id)).toEqual([mine]);
+  });
+
   it('reports truncated when results exceed limit', async () => {
     for (let i = 0; i < 3; i++) createOperation(db, { source_tool: 't', description: String(i) });
     const result = await callTool(server, 'list-undo-history', { limit: 2 });

@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import { basename } from 'node:path';
 import { resolveFieldValue, type FieldRow } from '../mcp/field-value.js';
 import { getWikiConfig, type WikiConfig } from './config.js';
+import { WIKI_HOME_ORDER_SQL } from './home-order.js';
 import { parseWikiScope, type WikiScopeErrorCode, type WikiScopeV1 } from './scope.js';
 import { extractManagedSection } from './sections.js';
 import { addCalendarDays, calendarDate, wikiTimeZone } from './today.js';
@@ -533,7 +534,7 @@ export function fetchExistingWiki(db: Database.Database, projectId: string, conf
     WHERE NOT EXISTS (
       SELECT 1 FROM relationships rp WHERE rp.source_id = n.id AND rp.rel_type = 'wiki_parent'
     )
-    ORDER BY n.file_mtime IS NULL, n.file_mtime DESC, n.title ASC
+    ORDER BY ${WIKI_HOME_ORDER_SQL}
   `).get(config.wikiType, projectId) as WikiHomeRow | undefined;
   const subpages = home ? db.prepare(`
     SELECT n.id, n.file_path, n.title, n.version, n.content_hash, n.body,

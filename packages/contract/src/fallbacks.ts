@@ -134,7 +134,7 @@ export function fallbackLine(group: Omit<FallbackGroup, 'line'>): string {
       return `Web search: ${providerName(failed)} ${verb} ${times(count)}${verb === 'failed' ? ` (${reason})` : ''}. Instead: ${answered.join(', ')}.`;
     }
     case 'memory-consolidation':
-      return `Memory merging: ${failed} failed ${times(count)} (${reason}). Those memories were added without merging; replay-memory-consolidation can merge them later.`;
+      return `Memory merging: ${failed} failed ${times(count)} (${reason}). Those memories were added without merging, and wait for the memory check (check-memories).`;
     case 'settings':
       return `Settings: ${failed} could not be read ${times(count)} (${reason}). The built-in defaults were used.`;
     case 'wiki-memories':

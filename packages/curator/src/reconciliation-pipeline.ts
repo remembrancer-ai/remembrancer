@@ -136,13 +136,15 @@ function fingerprintedWiki(wiki: ExistingWiki): unknown {
 }
 
 /**
- * The evidence reads as the stage fingerprint sees them. The home's read leaves out its version,
- * index metadata and provenance observation, which every status stamp moves (#547). Its fields
- * and body, which is what the stages read, stay in.
+ * The evidence reads as the stage fingerprint sees them. No stage reads a note's links from
+ * `relationships` (its own are in its fields and body), and the incoming ones move whenever any
+ * other note links to it: a daily note naming a person on the project used to make a run pay for
+ * planning again (#873). The home's read also leaves out its version, index metadata and
+ * provenance observation, which every status stamp moves (#547). Its fields and body, which is what
+ * the stages read, stay in.
  */
 function fingerprintedNodes(nodes: readonly EngineNode[], homeId: string | null): unknown {
-  if (homeId === null) return nodes;
-  return nodes.map(node => {
+  return nodes.map(({ relationships: _relationships, ...node }) => {
     if (node.id !== homeId) return node;
     const { version: _version, metadata: _metadata, provenance_observation: _observation, ...rest } = node;
     return rest;

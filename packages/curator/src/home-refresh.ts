@@ -12,7 +12,7 @@ import { previewHomeRefresh, digest, pageRefreshSystem } from './home-refresh-pr
 import { correctionInputs } from './db/provenance.js';
 import { labelProjectMemories, prepareHomeEvidence } from './home-evidence.js';
 import { memoryConflicts } from './wiki-memories.js';
-import { keptBothPairs } from './db/reconcile.js';
+import { unsettledPairsSafe } from './db/reconcile.js';
 import { HomeCapture } from './provenance-home.js';
 import { buildHomeRequest } from './home-request.js';
 import { synthesizeAcceptedPages, synthesizeHomeOverview, PageSynthesisError } from './page-synthesis.js';
@@ -29,15 +29,6 @@ import { StructuredCallFailure } from './llm/types.js';
 
 const pending = new WeakMap<Database.Database, Set<string>>();
 
-/** Best effort, as in a full build: a failed ledger read shows no conflicts. */
-function keptBothPairsSafe(db: Database.Database, memoryIds: readonly number[]): ReadonlyArray<readonly [number, number]> {
-  try {
-    return keptBothPairs(db, memoryIds);
-  } catch (err) {
-    console.warn(`[curator] memory conflicts unavailable: ${err instanceof Error ? err.message : String(err)}`);
-    return [];
-  }
-}
 function requiredDb(deps: CoreDeps): Database.Database {
   if (!deps.db) throw new Error('STORAGE_UNAVAILABLE');
   return deps.db;
@@ -151,7 +142,7 @@ async function run(original: CoreDeps, id: string): Promise<void> {
       project: { id: request.guard.project_id, title: evidence.project.title, status: evidence.project.status, file_path: evidence.project.file_path },
       pinnedTitles: new Set(wiki.subpages.filter(p => p.wiki_pinned).map(p => p.title)),
       corrections: corrections.map(c => c.note), trackedCorrections: corrections, runRef: row.run_ref, generatedAt,
-      readConflicts: memoryIds => keptBothPairsSafe(db, memoryIds) });
+      readConflicts: memoryIds => unsettledPairsSafe(db, memoryIds) });
     if (!prepared.provenance || !prepared.homeBudget || !llm.previewStructuredCall) throw new Error('CAPTURE_LOST');
     const pageIndex = wiki.subpages.filter(p => p.wiki_state !== 'retired').map(p =>
       ({ target: { node_id: p.id }, title: p.title, scope: p.wiki_scope!, action: 'keep' as const }));
@@ -344,8 +335,8 @@ async function rebuildPage(input: { deps: CoreDeps; original: CoreDeps; request:
     wikiContext: { policyVersion: 1 as const, ...policy },
     ...(memories.length ? { memories } : {}),
     contacts: evidence.contacts,
-    // The memory pairs nothing has settled, as a full build shows them (#474 idea 4).
-    conflicts: deps.db ? memoryConflicts(memories, memoryIds => keptBothPairsSafe(deps.db!, memoryIds)) : [],
+    // The memories in doubt, as a full build shows them (#474 idea 4).
+    conflicts: memoryConflicts(memories, deps.db ? memoryIds => unsettledPairsSafe(deps.db!, memoryIds) : undefined),
     checkRules: true,
     // A rule on the page stays while its memory is live, even outside the rebuild's memories.
     loadRuleMemories: async ids => (await engine.listMemoriesWithTotal({ ids, limit: ids.length, includeProvenance: true })).memories,

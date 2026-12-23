@@ -1,3 +1,4 @@
+import type { UsagePurpose } from '@vault/contract';
 import { safeDiagnostics } from './diagnostics.js';
 import type { StructuredCallDiagnostics } from './diagnostics.js';
 import type { Json } from '../provenance-types.js';
@@ -31,7 +32,9 @@ export type StructuredCallFailureReason =
   | 'empty_content'
   | 'invalid_page_envelope'
   | 'refused'
-  | 'malformed_json';
+  | 'malformed_json'
+  /** A batch gave this request no answer: it failed there, or the batch ran out of time or was stopped. */
+  | 'not_answered';
 
 export interface PreparedCapture {
   readonly provider: ModelProvider;
@@ -57,6 +60,9 @@ export interface StructuredCallRequest {
   system: string;
   /** The variable evidence block. */
   user: string;
+  /** How hard a Claude model that thinks by itself works on this call; other models and providers
+   *  ignore it. Setting it lets the model think, so the tool call is asked for, not forced. */
+  effort?: 'low' | 'medium' | 'high';
   /** Schema/tool name, e.g. 'emit_wiki_sections' (^[a-zA-Z0-9_-]+$ for OpenAI compat). */
   toolName: string;
   toolDescription: string;
@@ -85,6 +91,40 @@ export interface StructuredCallResult {
   /** Parsed JSON output. Callers validate (validateSections). */
   output: unknown;
   usage: TokenUsage;
+}
+
+/** One request of a batch, under the caller's own id (letters, digits, `_` and `-`, at most 64). */
+export interface BatchRequest { readonly id: string; readonly request: StructuredCallRequest }
+
+/**
+ * A batch that was sent. The caller keeps it, as plain data, until the answers are in: it holds all
+ * that reading, paying and reporting them needs, so a later process can do it too.
+ */
+export interface BatchTicket {
+  batchId: string;
+  sentAt: string;
+  model: string;
+  /** Each request sent, with what reading its answer needs and the most it can cost. */
+  requests: Array<{ id: string; toolName: string; maxTokens: number; worstUsd: number }>;
+  /** The run its spend is recorded under. */
+  usage?: { project: string; runRef: string; purpose?: UsagePurpose; sweep?: { ref: string; trigger: string } };
+}
+
+/** What became of one request. `usage` on a failure is what it cost; one without cost nothing. */
+export type BatchAnswer = { readonly id: string } & ({ readonly result: StructuredCallResult } | { readonly failure: StructuredCallFailure });
+
+/** Requests sent together and answered within a day, at half the price. */
+export interface LlmBatches {
+  /** Sends the requests, all to one model. A budget in between may send only those that fit: the ticket names them. */
+  send(requests: readonly BatchRequest[]): Promise<BatchTicket>;
+  /** The answers, or null while the provider still works on them. */
+  collect(ticket: BatchTicket): Promise<BatchAnswer[] | null>;
+  /** Counts a batch an earlier process sent among the calls in flight again. */
+  resume(ticket: BatchTicket): void;
+  /** Asks the provider to stop; what is already answered is still collected. */
+  cancel(ticket: BatchTicket): Promise<void>;
+  /** Counts a batch that is given up no longer among the calls in flight. */
+  drop(ticket: BatchTicket): void;
 }
 
 /** A structured call failed before or after a provider response. `usage` is
@@ -189,6 +229,8 @@ export interface LlmClient {
   /** Request one JSON object matching `schema`. Throws on failure —
    *  callers (curateProject) already capture every throw into CurateResult. */
   structuredCall(req: StructuredCallRequest): Promise<StructuredCallResult>;
+  /** Batches to `model`'s provider; null (or no method) where it takes none, and each call is made on its own. */
+  batchesFor?(model: string): LlmBatches | null;
 }
 
 /** Independent immutable provider parameters; never includes credentials/headers. */

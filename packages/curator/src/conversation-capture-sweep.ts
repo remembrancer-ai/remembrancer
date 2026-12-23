@@ -34,6 +34,7 @@ import {
   decodeCaptureMarkerAttribute,
   parseCaptureBlocks,
   renderCaptureBlock,
+  withoutWikilinks,
   type ParsedCaptureBlock,
 } from './conversation-capture-markers.js';
 import {
@@ -275,6 +276,7 @@ const STRUCTURED_FAILURE_REASONS = new Set<StructuredCallFailureReason>([
   'invalid_content_type',
   'empty_content',
   'malformed_json',
+  'not_answered',
 ]);
 
 function captureModelFailureDiagnostic(
@@ -1476,6 +1478,17 @@ function mergeRecoveredCaptureIdentities(
   return { ok: true, value: undefined };
 }
 
+/**
+ * The block as capture recorded it, when links are all the note has gained since (#892). The nightly
+ * link sweep adds them to captured text like any other, and the capture id is a hash of that text, so
+ * the block would be refused, and its conversation left, every night. Any other change stays a change.
+ */
+function asRecorded(block: ParsedCaptureBlock, artifact: ConversationCaptureArtifactRow): ParsedCaptureBlock {
+  return withoutWikilinks(block.contentMarkdown) === withoutWikilinks(artifact.content_markdown)
+    ? { ...block, contentMarkdown: artifact.content_markdown }
+    : block;
+}
+
 function locateConversationCaptures(
   conversationId: string,
   nodes: readonly RecoveryNode[],
@@ -1501,9 +1514,13 @@ function locateConversationCaptures(
       if (existing !== undefined && existing.destination_node_id !== node.id) {
         return { ok: false, error: `${block.captureId}: marker and artifact destination mismatch` };
       }
+      const recorded = existing === undefined ? block : asRecorded(block, existing);
+      if (existing !== undefined && recorded.contentMarkdown !== existing.content_markdown) {
+        return { ok: false, error: `${node.id}: the captured text was edited in the note (${block.captureId})` };
+      }
       const located = locateCaptureAtDestination({
         node,
-        block,
+        block: recorded,
         conversationId,
         vocab,
         ...(existing === undefined ? {} : { expectedDestinationKind: existing.destination_kind }),

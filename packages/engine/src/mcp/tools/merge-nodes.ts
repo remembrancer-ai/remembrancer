@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import {
-  MERGED_HEADING, MERGE_LIMITS, MergeError, assertFilesAsIndexed, planMerge, removeMergedFiles, runMerge,
+  MERGED_HEADING, MERGE_LIMITS, MergeError, assertFilesAsIndexed, filesUsed, planMerge, removeMergedFiles, runMerge,
   type MergeDeps, type MergePlan,
 } from '../../merge/service.js';
 import { ContentHashMismatchError, StaleNodeError, repairInboundLinks } from '../../pipeline/execute.js';
@@ -34,11 +34,12 @@ export const mergeNodesRequestSchema = z.strictObject({
 const DESCRIPTION =
   'Merge notes: keep one note and fold one or more others into it. The others are removed, and every link to them, in a note\'s text or in a field, is rewritten to name the kept note. '
   + 'Use it for two notes about the same person or company, or for the copies find-duplicate-nodes lists. Previews by default: pass dry_run: false to merge. Show the user the preview and merge only after they say yes. '
-  + 'Fields: the kept note keeps its own values. A field only a merged note holds is carried over (fields.carried), and list fields are combined (fields.combined). Where both hold different values the kept note\'s stays, and fields.conflicts shows both: pass set_fields to choose another value. '
+  + 'Fields: the kept note keeps its own values. A field only a merged note holds is carried over (fields.carried), and list fields are combined (fields.combined). Where both hold different values the kept note\'s stays, and fields.conflicts shows both: pass set_fields to choose another value, and where the other value has written, pass that, or its link is saved as plain text. '
   + `Text: each merged note's text is added to the kept note under a "## ${MERGED_HEADING} <title>" heading, unless it is the same text or empty; pass body to supply the merged text yourself. `
   + 'Kinds: the merged note has every kind its notes had (types_added). '
   + 'Names: each merged note\'s title is added to the kept note\'s aliases, so the old name still finds it; keep_titles_as_aliases: false leaves them out. '
   + 'Links: links.notes is how many other notes are rewritten, and links.written_as how the kept note is named in them: its title, or its vault path when another note shares the title. A link to a heading keeps its heading, and a field value is rewritten only where it is a link. files_kept lists a merged note\'s file that was saved while the merge ran and was therefore not removed, and links.fields_left_alone a linking note\'s field that was not rewritten because its file holds text the Engine did not take. '
+  + 'Wikis: wikis are not combined. If the kept note has a wiki or dossier, the merged notes\' wiki pages are deleted (wiki.removed) and links to their home name the kept note\'s; tell the user which are pinned or hold their own text (own_text). If it has none, a merged note\'s wiki becomes its wiki (wiki.moved); the Curator does not maintain that one until create-project-wiki registers the kept project, so offer that. A wiki the kept note already had is not refreshed: offer to. '
   + 'Also moved to the kept note (moved): memories drawn from or scoped to a merged note, and boards, conversations and transcripts linked to one. '
   + 'The whole merge is one undo: the result\'s operation_id goes to undo-operations, which restores the removed notes, the kept note and every rewritten link. Undo does not move memories, boards, conversations or transcripts back. '
   + 'Refused: a wiki page, a settings note, the memory note or the journal as either side; a merged note whose file holds a value the Engine did not take because it fails its field\'s rules (correct or clear it first); and any merge while one of its notes, or a note that links to them, has an edit the Engine has not read yet or has lost its file (CONTENT_HASH_MISMATCH: try again in a few seconds). '
@@ -134,7 +135,7 @@ export function registerMergeNodes(
         assertFilesAsIndexed(vaultPath, plan);
       } catch (error) {
         if (!(error instanceof ContentHashMismatchError)) return refusal(db, error);
-        const path = [plan.kept, ...plan.merged, ...plan.sourceWrites.map(write => write.note)].find(note => note.id === error.nodeId)?.file_path ?? error.nodeId;
+        const path = filesUsed(plan).find(note => note.id === error.nodeId)?.file_path ?? error.nodeId;
         const what = error.currentHash === null
           ? `The file of "${path}" is missing. A merge works from what the Engine has read, and will not go on without the file. If the note was deleted, try again in a few seconds; if not, put its file back.`
           : `"${path}" has an edit the Engine has not read yet. A merge works from what the Engine has read, so that text would be lost. Try again in a few seconds.`;
@@ -178,7 +179,7 @@ export function registerMergeNodes(
         // such notes as a create or rename does. Best-effort, and part of the same undo.
         const repaired = repairInboundLinks(db, writeLock, vaultPath, plan.kept.id, syncLogger, { operation_id: operationId });
         // The removed notes leave the search index, and the rewritten ones are embedded again.
-        for (const note of plan.merged) deps.embeddingIndexer?.removeNode(note.id);
+        for (const note of [...plan.merged, ...plan.wikiPages]) deps.embeddingIndexer?.removeNode(note.id);
         for (const id of new Set([...run.changedNodeIds, ...repaired])) deps.embeddingIndexer?.enqueue({ node_id: id, source_type: 'node' });
         return ok({ dry_run: false, operation_id: operationId, ...plan.report, ...(keptFiles.length === 0 ? {} : { files_kept: keptFiles.map(file => file.path) }) }, warnings);
       } catch (error) {

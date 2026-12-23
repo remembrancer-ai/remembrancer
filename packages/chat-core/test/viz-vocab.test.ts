@@ -41,11 +41,11 @@ describe('fetchVizVocabulary', () => {
   });
 
   it('caps at MAX_VOCAB_TYPES, most-used first (list-schemas rows come in name order)', async () => {
-    const many = Array.from({ length: 20 }, (_, i) => ({ name: `t${String(i).padStart(2, '0')}`, node_count: i + 1, has_schema: true, claim_count: 0 }));
+    const many = Array.from({ length: MAX_VOCAB_TYPES + 4 }, (_, i) => ({ name: `t${String(i).padStart(2, '0')}`, node_count: i + 1, has_schema: true, claim_count: 0 }));
     const schemas = Object.fromEntries(many.map((t) => [t.name, { name: t.name, display_name: null, fields: [] }]));
     const v = await fetchVizVocabulary(engine(many, schemas));
     expect(v.types).toHaveLength(MAX_VOCAB_TYPES);
-    expect(v.types[0]).toMatchObject({ name: 't19', count: 20 });
+    expect(v.types[0]).toMatchObject({ name: `t${MAX_VOCAB_TYPES + 3}`, count: MAX_VOCAB_TYPES + 4 });
   });
 
   it('throws with the engine message when list-schemas itself fails (unchanged)', async () => {
@@ -86,7 +86,7 @@ describe('renderVocabulary', () => {
       { name: 'due', type: 'date' },
       { name: 'project', type: 'reference', reference_target: 'project' },
     ] }] });
-    expect(out).toBe('task (312): status: enum(open|done) · due: date · project: reference→project');
+    expect(out).toBe('task (312): status: enum(open|done) · due: date · project: link→project');
   });
 
   it('caps enum values per field, appending |… when truncated', () => {
@@ -98,7 +98,7 @@ describe('renderVocabulary', () => {
   });
 
   it('caps fields per type, appending  · … at the end of the field list when truncated', () => {
-    const fields = Array.from({ length: 40 }, (_, i) => ({ name: `f${i}`, type: 'text' }));
+    const fields = Array.from({ length: 40 }, (_, i) => ({ name: `f${i}`, type: 'string' }));
     const out = renderVocabulary({ types: [{ name: 'task', count: 1, fields }] });
     const expectedFields = fields.slice(0, 32).map((f) => `${f.name}: ${f.type}`).join(' · ');
     expect(out).toBe(`task (1): ${expectedFields} · …`);
@@ -115,5 +115,42 @@ describe('renderVocabulary', () => {
   it('does not append truncation markers when under both caps', () => {
     const out = renderVocabulary({ types: [{ name: 'task', count: 1, fields: [{ name: 'status', type: 'text' }] }] });
     expect(out).not.toContain('…');
+  });
+
+  it("says how each field filters, not how it is stored (#890)", () => {
+    expect(renderVocabulary({ types: [{ name: 'meeting', count: 9, fields: [
+      { name: 'people', type: 'list', list_item_type: 'reference', reference_target: 'person' },
+      { name: 'stars', type: 'list', list_item_type: 'reference' },
+      { name: 'context', type: 'list', list_item_type: 'enum', enum_values: ['work', 'personal'] },
+      { name: 'tags', type: 'list', list_item_type: 'string' },
+      { name: 'date', type: 'reference', reference_target: 'daily-note', linked_day: true },
+    ] }, { name: 'postcard', count: 2, fields: [] }] }))
+      .toBe('meeting (9): people: link→person · stars: link · context: list(work|personal) · tags: list · date: date\npostcard (2)');
+  });
+
+  it('reads what a list holds, and which link stands for a day', async () => {
+    const v = await fetchVizVocabulary(engine([{ name: 'meeting', node_count: 1, has_schema: true, claim_count: 0 }], { meeting: { name: 'meeting', display_name: null, fields: [
+      { name: 'date', type: 'reference', reference_target: 'daily-note', default_value: '$now:YYYY-MM-DD' },
+      { name: 'published', type: 'reference', reference_target: 'daily-note', default_value: null },
+      { name: 'made', type: 'reference', reference_target: 'daily-note', default_value: '$ctime:YYYY-MM-DD' },
+      { name: 'at', type: 'reference', default_value: '$now:HH:mm' },
+      { name: 'stars', type: 'list', list_item_type: 'reference' },
+    ] } }));
+    expect(v.types[0]!.fields).toEqual([
+      { name: 'date', type: 'reference', reference_target: 'daily-note', linked_day: true },
+      { name: 'published', type: 'reference', reference_target: 'daily-note' },
+      { name: 'made', type: 'reference', reference_target: 'daily-note', linked_day: true },
+      { name: 'at', type: 'reference' },
+      { name: 'stars', type: 'list', list_item_type: 'reference' },
+    ]);
+  });
+
+  it('names the types it does not describe: no schema, no notes yet, or past the cap (Codex, #895)', async () => {
+    const schemas = { task: { name: 'task', display_name: null, fields: [] }, empty: { name: 'empty', display_name: null, fields: [] } };
+    const v = await fetchVizVocabulary(engine([
+      { name: 'empty', node_count: 0, has_schema: true, claim_count: 0 }, { name: 'loose', node_count: 7, has_schema: false, claim_count: 0 }, { name: 'task', node_count: 3, has_schema: true, claim_count: 0 },
+    ], schemas));
+    expect(v.other_types).toEqual(['empty', 'loose']);
+    expect(renderVocabulary(v)).toBe('task (3)\nOther types, whose fields are not known: empty, loose');
   });
 });

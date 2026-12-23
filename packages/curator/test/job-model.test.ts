@@ -12,7 +12,6 @@ const config = {
   conversationSweepModel: 'chat-sweep-id',
   conversationCaptureModel: 'capture-id',
   conversationCaptureCoverageModel: null,
-  reconcileModel: null,
   orgSweepModel: null,
   journalModel: null,
 };
@@ -26,7 +25,7 @@ describe('the model a Curator job runs on (#568)', () => {
 
   it('is the main model\'s when its own is empty, as every `?? config.model` read it', () => {
     for (const key of ['wikiPlanningModel', 'wikiHomeModel', 'topicEarlyRefreshAssessmentModel', 'memorySweepModel',
-      'reconcileModel', 'orgSweepModel', 'journalModel'] as const) {
+      'orgSweepModel', 'journalModel'] as const) {
       expect(jobModel(config, key), key).toBe('main-id');
       expect(modelSettingOf(config, key), key).toBe('model');
     }

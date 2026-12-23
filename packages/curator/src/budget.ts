@@ -1,13 +1,14 @@
-import { estimateCostUsdWith, type ModelPricing } from '@vault/pricing';
+import { batchPricing, callCostUsdWith, type ModelPricing } from '@vault/pricing';
 import type { UsagePurpose } from '@vault/contract';
 import { catalogPricing } from './pricing.js';
 import type { ModelProvider } from '@vault/settings-registry';
+import { MissingProviderKeyError } from '@vault/llm';
 import type { Config } from './config.js';
 import type { Engine } from './engine.js';
 import { safeDiagnostics, type StructuredCallDiagnostics } from './llm/diagnostics.js';
 import { providerForModel } from './llm/provider-for-model.js';
 import { StructuredCallFailure } from './llm/types.js';
-import type { LlmClient, StructuredCallRequest, StructuredCallResult } from './llm/types.js';
+import type { BatchAnswer, BatchTicket, LlmBatches, LlmClient, StructuredCallRequest, StructuredCallResult } from './llm/types.js';
 import { ProviderSpendLimitError, type ProviderLimits } from './provider-limits.js';
 import { startOfLocalDay } from './scheduler.js';
 import type { TokenUsage } from './types.js';
@@ -52,6 +53,10 @@ function findBudgetRefusal(error: unknown): Error | null {
  * server is shutting down. Nothing was sent, so callers stop the stage and leave the rest for a
  * later run rather than counting a failure (no failure hold).
  */
+export function isTooDear(error: unknown): boolean {
+  return findBudgetRefusal(error) instanceof BudgetExhaustedError;
+}
+
 export function isBudgetRefusal(error: unknown): boolean {
   return findBudgetRefusal(error) !== null;
 }
@@ -98,6 +103,8 @@ export class DailyBudget {
   private day: string | null = null;
   private spentUsd = 0;
   private reserved = 0;
+  /** What is held for each batch that is out. */
+  private readonly batches = new Map<string, number>();
   private admitting = true;
 
   constructor(private readonly readSpentUsd: (sinceIso: string) => Promise<number>,
@@ -153,6 +160,18 @@ export class DailyBudget {
     }
     this.reserved += worstCaseUsd;
     return worstCaseUsd;
+  }
+
+  /** Holds the worst case of a batch until its answers are in: once, however often it is resumed. */
+  holdBatch(batchId: string, worstCaseUsd: number): void {
+    if (this.batches.has(batchId)) return;
+    this.batches.set(batchId, worstCaseUsd);
+    this.reserved += worstCaseUsd;
+  }
+
+  releaseBatch(batchId: string): void {
+    this.reserved = Math.max(0, this.reserved - (this.batches.get(batchId) ?? 0));
+    this.batches.delete(batchId);
   }
 
   /** Releases an admitted call's hold and adds what it cost; an unknown cost re-reads the ledger next time.
@@ -213,6 +232,8 @@ export const RUN_BUDGET_PURPOSES: readonly UsagePurpose[] = [
   // The Engine's consolidation check of a memory an extraction run wrote (#659): the run names this
   // purpose on its create-memory calls, and the Engine records the check under it and the run's ref.
   'memory-consolidation-run',
+  // A memory check someone asked for (check-memories), its naming of what a note bears on included.
+  'memory-check-run',
 ];
 
 /** The source a memory extraction run (#659) names on its `create-memory` calls, for reports. */
@@ -238,6 +259,15 @@ const PURPOSE_GROUPS_LIMIT = 1000;
  * the day's tally keeps what it first read.
  */
 export function ledgerSpend(engine: Pick<Engine, 'usageReport'>): (sinceIso: string) => Promise<number> {
+  return spendWhere(engine, purpose => !(RUN_BUDGET_PURPOSES as readonly unknown[]).includes(purpose));
+}
+
+/** The Curator's recorded spend since a time, for some purposes only. */
+export function purposeSpend(engine: Pick<Engine, 'usageReport'>, purposes: readonly UsagePurpose[]): (sinceIso: string) => Promise<number> {
+  return spendWhere(engine, purpose => (purposes as readonly unknown[]).includes(purpose));
+}
+
+function spendWhere(engine: Pick<Engine, 'usageReport'>, counts: (purpose: unknown) => boolean): (sinceIso: string) => Promise<number> {
   return async sinceIso => {
     const { data } = await engine.usageReport({ service: 'curator', since: sinceIso, group_by: ['purpose'], limit: PURPOSE_GROUPS_LIMIT });
     if (typeof data.totals['cost_usd'] !== 'number') throw new Error('usage report omitted cost_usd');
@@ -245,7 +275,7 @@ export function ledgerSpend(engine: Pick<Engine, 'usageReport'>): (sinceIso: str
     let spent = 0;
     for (const group of data.groups) {
       if (typeof group['cost_usd'] !== 'number') throw new Error('usage report omitted a purpose\'s cost_usd');
-      if (!(RUN_BUDGET_PURPOSES as readonly unknown[]).includes(group['purpose'])) spent += group['cost_usd'];
+      if (counts(group['purpose'])) spent += group['cost_usd'];
     }
     return spent;
   };
@@ -353,13 +383,14 @@ function inputTokenBound(req: StructuredCallRequest): number {
 }
 
 function usageCost(pricing: ModelPricing, usage: TokenUsage): number {
-  return estimateCostUsdWith(pricing, usage);
+  return callCostUsdWith(pricing, usage);
 }
 
 /** The most one attempt of `req` can cost, as the daily budget holds it before dispatch: bounded
- *  input plus the full output allowance. A preview that says whether a call fits uses this. */
-export function worstCaseCallUsd(req: StructuredCallRequest, pricing: ModelPricing): number {
-  return usageCost(pricing, { input: inputTokenBound(req), output: req.maxTokens, cacheRead: 0, cacheWrite: 0 });
+ *  input plus the full output allowance. A preview that says whether a call fits uses this, with
+ *  `moreInput` for what the request will hold that is not known yet. */
+export function worstCaseCallUsd(req: StructuredCallRequest, pricing: ModelPricing, moreInput = 0): number {
+  return usageCost(pricing, { input: inputTokenBound(req) + moreInput, output: req.maxTokens, cacheRead: 0, cacheWrite: 0 });
 }
 
 const NO_USAGE: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -413,6 +444,10 @@ export function withDailyBudget(llm: LlmClient, budget: DailyBudget, policy: Dai
     ...(llm.withConfiguration ? { withConfiguration: configuration =>
       withDailyBudget(llm.withConfiguration!(configuration), budget, policy) } : {}),
     ...(llm.previewStructuredCall ? { previewStructuredCall: llm.previewStructuredCall.bind(llm) } : {}),
+    ...(llm.batchesFor ? { batchesFor: (model: string) => {
+      const batches = llm.batchesFor!(model);
+      return batches && budgetedBatches(batches, model, budget, policy);
+    } } : {}),
     structuredCall: async req => {
       const pricing = policy.pricing(req.model);
       if (!pricing && policy.capUsd !== null) {
@@ -437,9 +472,9 @@ export function withDailyBudget(llm: LlmClient, budget: DailyBudget, policy: Dai
       let held = first.cap;
       let keyHeld = first.key;
       let admitted = 1;
+      let retryRefused = false;
       const beforeRetry = async (): Promise<void> => {
-        await req.beforeRetry?.();
-        const next = await admitBoth();
+        const next = await (async () => { await req.beforeRetry?.(); return admitBoth(); })().catch((error: unknown) => { retryRefused = true; throw error; });
         held += next.cap;
         keyHeld += next.key;
         admitted += 1;
@@ -453,9 +488,10 @@ export function withDailyBudget(llm: LlmClient, budget: DailyBudget, policy: Dai
         settleKey(charge?.usd ?? null);
         return result;
       } catch (error) {
-        // Adapters report zero attempts when they refuse a request before dispatch (oversized prompt, failed capture).
+        // Adapters report zero attempts when they refuse a request before dispatch (oversized prompt, failed
+        // capture); 'provider_dispatch_failed' is a call that never left, for want of its provider's key, say.
         const undispatched = error instanceof StructuredCallFailure && error.usage === undefined
-          && safeDiagnostics(error.diagnostics)?.adapterAttempts === 0;
+          && (error.reason === 'provider_dispatch_failed' || safeDiagnostics(error.diagnostics)?.adapterAttempts === 0);
         if (undispatched) {
           budget.settle(held, 0);
           settleKey(0);
@@ -473,12 +509,14 @@ export function withDailyBudget(llm: LlmClient, budget: DailyBudget, policy: Dai
           settleKey(charge?.usd ?? null);
         } else {
           // A provider's HTTP error response is definitive; a timeout or lost connection may have been billed.
-          if (hasHttpStatus(error)) {
+          // A budget underneath that refused kept the attempt last admitted here from being sent.
+          const sent = isBudgetRefusal(error) && !retryRefused ? admitted - 1 : admitted;
+          if (hasHttpStatus(error) || sent === 0 || error instanceof MissingProviderKeyError) {
             budget.settle(held, 0);
             settleKey(0);
           } else {
-            budget.settle(held, pricing ? worstCaseUsd() : null, worstCaseUsd());
-            settleKey(pricing ? worstCaseUsd() : null);
+            budget.settle(held, pricing ? sent * attemptUsd : null, sent * attemptUsd);
+            settleKey(pricing ? sent * attemptUsd : null);
           }
         }
         // A spent key limit or empty account is a budget refusal, not a failure of this call's work.
@@ -498,4 +536,86 @@ export function withDailyBudget(llm: LlmClient, budget: DailyBudget, policy: Dai
       }
     },
   };
+}
+
+/**
+ * A batch under the same admission: each request's worst case, at the batch price, is held until its
+ * answer is in, which may be the next day. Of the requests, those that fit are sent, the first ones first;
+ * when not even one does, that is a refusal like any other. No provider that takes batches reports a key limit, so
+ * none is held here.
+ */
+function budgetedBatches(batches: LlmBatches, model: string, budget: DailyBudget, policy: DailyBudgetPolicy): LlmBatches {
+  const listed = policy.pricing(model);
+  const pricing = listed && batchPricing(listed);
+  // Held whatever the cap is: it can be set or cleared before the answers are in.
+  const heldFor = (ticket: BatchTicket): number => ticket.requests.reduce((sum, { worstUsd }) => sum + worstUsd, 0);
+  return {
+    async send(requests) {
+      if (!pricing && policy.capUsd !== null) throw new BudgetPricingUnknownError(`${policy.label ?? 'daily budget'}: no pricing for model ${model}; add pricing to its Settings/Models note`);
+      const worst = new Map<string, number>();
+      let held = 0;
+      let refusal: BudgetExhaustedError | undefined;
+      for (const { id, request } of requests) {
+        const worstUsd = pricing ? worstCaseCallUsd({ ...request, model }, pricing) : 0;
+        try {
+          held += await budget.admit(worstUsd, policy);
+        } catch (error) {
+          if (error instanceof BudgetExhaustedError) { refusal ??= error; continue; }
+          budget.settle(held, 0);
+          throw error;
+        }
+        worst.set(id, worstUsd);
+      }
+      if (worst.size === 0 && refusal) throw refusal;
+      try {
+        const ticket = await batches.send(requests.filter(({ id }) => worst.has(id)));
+        ticket.requests = ticket.requests.map(request => ({ ...request, worstUsd: worst.get(request.id)! }));
+        // A budget underneath may have sent fewer.
+        budget.settle(held, 0);
+        budget.holdBatch(ticket.batchId, heldFor(ticket));
+        return ticket;
+      } catch (error) {
+        // Refused, by the provider or a budget underneath, it costs nothing; lost on the way, it may have arrived.
+        const unsent = hasHttpStatus(error) || isBudgetRefusal(error);
+        const mayCost = unsent ? 0 : [...worst.values()].reduce((sum, usd) => sum + usd, 0);
+        budget.settle(held, mayCost, mayCost);
+        throw error;
+      }
+    },
+    async collect(ticket) {
+      // The day's spend is read before the answers are recorded, or a process that only picks them up would
+      // count them from the ledger or not at all. They belong to the day they were asked for, as there.
+      const today = policy.capUsd === null ? null : await budget.spent(policy.tz).then(({ day }) => day, () => null);
+      const answers = await batches.collect(ticket);
+      if (answers === null) return null;
+      budget.releaseBatch(ticket.batchId);
+      if (today !== null && ticket.sentAt < today) return answers;
+      const worst = new Map(ticket.requests.map(({ id, worstUsd }) => [id, worstUsd]));
+      const charges = pricing ? answers.map(answer => batchCharge(pricing, answer, worst.get(answer.id) ?? 0)) : null;
+      budget.settle(0, charges && charges.reduce((sum, { usd }) => sum + usd, 0), charges?.reduce((sum, { unledgeredUsd }) => sum + unledgeredUsd, 0));
+      return answers;
+    },
+    resume(ticket) {
+      budget.holdBatch(ticket.batchId, heldFor(ticket));
+      batches.resume(ticket);
+    },
+    cancel: ticket => batches.cancel(ticket),
+    drop(ticket) {
+      budget.releaseBatch(ticket.batchId);
+      batches.drop(ticket);
+    },
+  };
+}
+
+/** What a batch's answers cost, at the model's listed price. */
+export function batchCostUsd(listed: ModelPricing | null, ticket: BatchTicket, answers: readonly BatchAnswer[]): number {
+  const worst = new Map(ticket.requests.map(({ id, worstUsd }) => [id, worstUsd]));
+  return listed === null ? 0 : answers.reduce((sum, answer) => sum + batchCharge(batchPricing(listed), answer, worst.get(answer.id) ?? 0).usd, 0);
+}
+
+/** A request the batch gave no answer to is not billed. */
+function batchCharge(pricing: ModelPricing, answer: BatchAnswer, worstUsd: number): Charge {
+  if ('result' in answer) return actualCost(pricing, answer.result, worstUsd, worstUsd);
+  if (answer.failure.reason === 'not_answered') return { usd: 0, unledgeredUsd: 0 };
+  return answer.failure.usage === undefined ? { usd: worstUsd, unledgeredUsd: worstUsd } : { usd: usageCost(pricing, answer.failure.usage), unledgeredUsd: 0 };
 }

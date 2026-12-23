@@ -20,6 +20,9 @@ export const recordUsageParamsShape = {
   output_tokens: z.number().int().min(0).optional(),
   cache_read_tokens: z.number().int().min(0).optional(),
   cache_write_tokens: z.number().int().min(0).optional(),
+  longest_prompt_tokens: z.number().int().min(0).optional()
+    .describe('When the tokens are a sum over several calls: the largest prompt among them, cached tokens included. Some models charge more for a long prompt'),
+  batch: z.boolean().optional().describe('The call was one of a batch (Anthropic Message Batches), priced at half the rate'),
   audio_seconds: z.number().min(0).optional().describe('Transcribed audio duration (Deepgram billing unit)'),
   ts: z.string().datetime().optional().describe('ISO 8601 UTC time of the API call; defaults to now'),
   conversation_id: z.string().optional().describe('Engine conversations.id when the call belongs to a chat turn'),
@@ -50,6 +53,8 @@ export function registerRecordUsage(server: McpServer, recorder: UsageRecorder):
         outputTokens: params.output_tokens,
         cacheReadTokens: params.cache_read_tokens,
         cacheWriteTokens: params.cache_write_tokens,
+        longestPromptTokens: params.longest_prompt_tokens,
+        batch: params.batch,
         audioSeconds: params.audio_seconds,
         conversationId: params.conversation_id,
         runRef: params.run_ref,

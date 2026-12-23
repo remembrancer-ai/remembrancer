@@ -1,22 +1,24 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { flattenTranscript, type FlattenedTranscript, type TranscriptTurn } from '@vault/chat-core/transcript';
-import { EXTRACT_TOOL, ownerLine, ownerName, parseExtractedFacts, parseUnsupportedIds, withDateLine } from './memory-extract.js';
-import type { Engine } from './engine.js';
+import { EXTRACT_TOOL, ownerLine, ownerName, parseExtractedFacts, withDateLine } from './memory-extract.js';
+import { lacksMemoryCheck, type Engine } from './engine.js';
 import { applyCreate } from './persist-memories.js';
 import { vaultOf, type Config } from './config.js';
 import type { CurationQueue } from './queue.js';
 import type { UsageReporter } from './usage-reporter.js';
 import type { ActionRecorder } from './journal/recorder.js';
 import type { RunTrigger } from './db/runs.js';
-import type { LlmClient } from './llm/types.js';
+import type { LlmClient, StructuredCallRequest } from './llm/types.js';
 import type { ConversationMeta, Memory, MemoryWriteResult } from './types.js';
 import {
   conversationLedgerHash, upsertConversationLedger,
   lastConversationSweepAt, setLastConversationSweepAt,
 } from './db/conversation-sweep.js';
+import { isTooDear } from './budget.js';
 import { RejectionBreaker } from './rejection-breaker.js';
 import { jobModel } from './job-model.js';
+import { endedSuffix } from './ended-facts.js';
 
 // ---------------------------------------------------------------------------
 // Extraction prompt
@@ -81,24 +83,19 @@ export function renderTranscript(turns: readonly TranscriptTurn[]): string {
   return out.length > TRANSCRIPT_CHARS ? `${out.slice(0, TRANSCRIPT_CHARS)}${TRUNCATED}` : out;
 }
 
-/** The variable user block: re-verify context, then dedup context, then the
- *  transcript. Mirrors buildExtractionUser's ordering in memory-sweep.ts. */
+/** The variable user block: dedup context, then the transcript. Mirrors buildExtractionUser's ordering in memory-sweep.ts. */
 export function buildConversationUser(
   conv: { title: string },
   turns: readonly TranscriptTurn[],
   known: readonly Memory[],
   convCap: number,
-  prior: readonly Memory[] = [],
   /** The vault owner's name (the vault map's `ownerNote`), never a subject (#554). */
   owner: string | null = null,
 ): string {
-  const priorBlock = prior.length > 0
-    ? `PREVIOUSLY EXTRACTED FROM THIS CONVERSATION (verify): re-check each against the CURRENT transcript below. Report the ids of any statement the conversation no longer supports in unsupported_ids; ids still supported are simply omitted.\n${prior.map(m => `- [id ${m.id}] ${m.content}`).join('\n')}\n\n`
-    : '';
   const knownBlock = known.length > 0
-    ? `ALREADY KNOWN (do not re-extract):\n${known.map(m => `- ${m.content}`).join('\n')}\n\n`
+    ? `ALREADY KNOWN (do not re-extract):\n${known.map(m => `- ${m.content}${endedSuffix(m)}`).join('\n')}\n\n`
     : '';
-  return `${priorBlock}${knownBlock}${ownerLine(owner)}CONVERSATION: ${conv.title}\nPER-CONVERSATION CAP: at most ${convCap} facts.\n\n${renderTranscript(turns)}`;
+  return `${knownBlock}${ownerLine(owner)}CONVERSATION: ${conv.title}\nPER-CONVERSATION CAP: at most ${convCap} facts.\n\n${renderTranscript(turns)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -155,6 +152,8 @@ export function transcriptHash(turns: readonly TranscriptTurn[]): string {
 export interface ConversationSweepDeps {
   engine: Engine;
   llm: LlmClient;
+  /** Whether a chat could be read under the night's limit at all; one that could not is left unread. */
+  fits?: (request: StructuredCallRequest) => boolean;
   config: Config;
   queue: CurationQueue;
   db?: Database.Database;
@@ -184,8 +183,6 @@ export interface ConversationSweepResult {
   duplicates: number;
   previews: number;
   liveMemoryTotal: number | null;
-  reverifiedConversations: number;
-  expired: number;
   conversations: Array<{ conversation: string; results: MemoryWriteResult[] }>;
 }
 
@@ -200,7 +197,7 @@ function emptyResult(dryRun: boolean, detail?: string): ConversationSweepResult 
   return {
     ran: false, dryRun, scanned: 0, skippedLedger: 0, skippedShort: 0, skippedNoText: 0,
     deferred: 0, errors: 0, written: 0, alreadyKnown: 0, duplicates: 0, previews: 0, liveMemoryTotal: null,
-    reverifiedConversations: 0, expired: 0, conversations: [],
+    conversations: [],
     ...(detail !== undefined ? { detail } : {}),
   };
 }
@@ -356,44 +353,57 @@ async function sweep(
       }
     }
 
-    // §4a re-verify: fetch the live facts previously extracted FROM this
-    // conversation so the same call can re-check them. A failed fetch fails the
-    // conversation (unledgered → retry): extracting without the verify block
-    // would ledger the new hash and permanently skip this change's re-check.
-    let prior: Memory[] = [];
-    if (config.reverifyEnabled) {
+    const request: StructuredCallRequest = {
+      model,
+      maxTokens: config.conversationSweepMaxTokens,
+      system: conversationSystem(new Date(), config.curatorConversationSweepPrompt ?? CONVERSATION_EXTRACT_SYSTEM_PROMPT, config.curatorTz),
+      user: buildConversationUser(
+        { title: meta.title }, flat.turns, known,
+        config.conversationSweepPerConversationCap, ownerName(vaultOf(config).ownerNote),
+      ),
+      toolName: EXTRACT_TOOL.name,
+      toolDescription: EXTRACT_TOOL.description,
+      schema: EXTRACT_TOOL.schema,
+    };
+    if (deps.fits?.(request) === false) {
+      result.deferred += 1;
+      result.stopped ??= `"${meta.title}" was not read: it could cost more than memoryDailyBudgetCents allows`;
+      warnSweep(`"${meta.title}" could cost more to read than the night's limit allows`, null);
+      continue;
+    }
+
+    // The memory check reads the whole chat again for what was remembered from it before. In line first:
+    // once the chat is read and ledgered nothing else would put them there.
+    if (!dryRun) {
       try {
-        prior = await engine.listMemories({ evidence_ref: meta.id, limit: PRIOR_LIMIT });
+        const earlier = await engine.listMemories({ evidence_ref: meta.id, limit: PRIOR_LIMIT });
+        await engine.markMemoriesDue(earlier.filter(memory => memory.owner_word === undefined).map(({ id }) => ({ memory_id: id, why: 'the chat it came from went on' })));
       } catch (err) {
-        result.errors += 1;
-        warnSweep(`prior-facts fetch failed for "${meta.title}" — conversation deferred`, err);
-        continue;
+        if (!lacksMemoryCheck(err)) {
+          result.errors += 1;
+          warnSweep(`the earlier memories of "${meta.title}" were not put in line for the check — conversation deferred`, err);
+          continue;
+        }
       }
-      if (prior.length > 0) result.reverifiedConversations += 1;
     }
 
     let facts;
     let rawOutput: unknown;
     try {
-      const { output } = await llm.structuredCall({
-        model,
-        maxTokens: config.conversationSweepMaxTokens,
-        system: conversationSystem(new Date(), config.curatorConversationSweepPrompt ?? CONVERSATION_EXTRACT_SYSTEM_PROMPT, config.curatorTz),
-        user: buildConversationUser(
-          { title: meta.title }, flat.turns, known,
-          config.conversationSweepPerConversationCap, prior, ownerName(vaultOf(config).ownerNote),
-        ),
-        toolName: EXTRACT_TOOL.name,
-        toolDescription: EXTRACT_TOOL.description,
-        schema: EXTRACT_TOOL.schema,
-      });
+      const { output } = await llm.structuredCall(request);
       breaker.succeeded();
       rawOutput = output;
       facts = parseExtractedFacts(output, config.conversationSweepPerConversationCap);
     } catch (err) {
       const budgetStop = breaker.budgetStop(err);
       if (budgetStop) {
-        halted = true; result.deferred += 1; result.stopped = budgetStop; console.warn(`[curator] ${budgetStop}`);
+        result.deferred += 1;
+        // Within the night's own limit a shorter chat may still fit.
+        const waits = deps.fits !== undefined && isTooDear(err);
+        const why = waits ? `"${meta.title}" waits: there was no room for it in memoryDailyBudgetCents` : budgetStop;
+        if (!waits) halted = true;
+        result.stopped = result.stopped === undefined ? why : waits ? result.stopped : `${result.stopped}; ${why}`;
+        console.warn(`[curator] ${why}`);
         continue;
       }
       result.errors += 1;
@@ -403,21 +413,6 @@ async function sweep(
       continue;
     }
 
-    // Expire unsupported priors BEFORE the run-cap check, so a conversation the
-    // cap defers still retires its stale priors this run.
-    let expiryErrors = 0;
-    if (!dryRun && prior.length > 0) {
-      for (const id of parseUnsupportedIds(rawOutput, new Set(prior.map(p => p.id)))) {
-        try {
-          await engine.expireMemory({ id, reason: 'evidence-changed' });
-          result.expired += 1;
-        } catch (err) {
-          expiryErrors += 1;
-          warnSweep(`expiry of memory ${id} failed for "${meta.title}"`, err);
-        }
-      }
-    }
-    result.errors += expiryErrors;
 
     if (facts.length > capLeft) {
       result.deferred += 1;
@@ -445,7 +440,7 @@ async function sweep(
     result.errors += writeErrors;
     if (writes.length > 0) result.conversations.push({ conversation: meta.title, results: writes });
 
-    if (!dryRun && writeErrors === 0 && expiryErrors === 0) {
+    if (!dryRun && writeErrors === 0) {
       upsertConversationLedger(db, meta.id, hash, new Date().toISOString());
     }
   }
@@ -466,7 +461,6 @@ function logSummary(r: ConversationSweepResult, since: string): void {
     `${r.skippedLedger} unchanged, ${r.skippedShort} below prose floor, ${r.written} written, ` +
     `${r.alreadyKnown} already known, ${r.previews} would-write, ${r.duplicates} duplicate, ${r.deferred} deferred, ${r.errors} errors` +
     (r.skippedNoText > 0 ? `, ${r.skippedNoText} EMPTY AFTER FLATTEN (check the AI SDK part shape)` : '') +
-    (r.expired > 0 || r.reverifiedConversations > 0 ? `, ${r.expired} expired (re-verify)` : '') +
     (r.liveMemoryTotal !== null ? `; live curator vault memories: ${r.liveMemoryTotal}` : ''),
   );
   if (r.dryRun) {
@@ -485,7 +479,6 @@ function emitSummary(deps: ConversationSweepDeps, r: ConversationSweepResult): v
     (r.stopped ? `; ${r.stopped}` : '');
   deps.recorder?.summary('conversation-sweep', line, {
     written: r.written, alreadyKnown: r.alreadyKnown, duplicates: r.duplicates, deferred: r.deferred, errors: r.errors,
-    expired: r.expired, reverifiedConversations: r.reverifiedConversations,
     skippedNoText: r.skippedNoText,
   }, r.dryRun);
 }

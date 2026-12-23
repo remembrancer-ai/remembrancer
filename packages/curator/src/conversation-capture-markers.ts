@@ -173,6 +173,11 @@ export function stripCaptureBlocksForMemory(body: string): StripCaptureBlocksRes
   };
 }
 
+/** `markdown` with each wikilink turned back into the words it shows; embeds are left alone. */
+export function withoutWikilinks(markdown: string): string {
+  return markdown.replace(/(?<!!)\[\[([^[\]|\n]+)(?:\|([^[\]\n]*))?\]\]/g, (_match, target: string, shown?: string) => shown ?? target);
+}
+
 export function captureCompositionHash(markdown: string): string {
   return sha256(markdown);
 }

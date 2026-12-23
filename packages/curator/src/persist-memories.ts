@@ -1,4 +1,5 @@
 import { Engine, EngineError } from './engine.js';
+import { noteEvidence, type NoteFact } from './memory-extract.js';
 import type { MemoryProposal, MemoryWriteResult } from './types.js';
 
 export interface PersistMemoriesOpts {
@@ -82,7 +83,7 @@ export interface PersistSweepOpts {
  */
 export async function persistSweepMemories(
   engine: Engine,
-  proposals: readonly MemoryProposal[],
+  proposals: ReadonlyArray<MemoryProposal & Partial<NoteFact>>,
   opts: PersistSweepOpts,
 ): Promise<MemoryWriteResult[]> {
   const results: MemoryWriteResult[] = [];
@@ -92,7 +93,8 @@ export async function persistSweepMemories(
       content: p.content, category: p.category,
       ...(p.subjects && p.subjects.length > 0 ? { subjects: p.subjects } : {}),
       ...(p.true_since !== undefined ? { true_since: p.true_since } : {}),
-      evidence: { kind: 'note', node_id: opts.evidence.node_id, hash: opts.evidence.hash },
+      ...(p.until !== undefined ? { until: p.until } : {}),
+      evidence: noteEvidence(p, opts.evidence),
       ...(opts.runRef !== undefined ? { usage: { runRef: opts.runRef, sourceRef: 'memory-sweep' } } : {}),
     }, opts.dryRun));
   }

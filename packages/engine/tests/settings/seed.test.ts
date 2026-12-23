@@ -6,7 +6,7 @@ import { createTempVault } from '../helpers/vault.js';
 import { WriteLockManager } from '../../src/sync/write-lock.js';
 import { SettingsService } from '../../src/settings/service.js';
 import { SettingsIngest } from '../../src/settings/ingest.js';
-import { seedSettingsOnBoot, warnStaleEnv, migrateVisionSettingsOnBoot } from '../../src/settings/seed.js';
+import { startMemoryCheckOnNewInstall, seedSettingsOnBoot, warnStaleEnv, migrateVisionSettingsOnBoot } from '../../src/settings/seed.js';
 import { getStoredSettings, setStoredSettings, readJson, markDomainSeeded } from '../../src/settings/store.js';
 import { notePathFor } from '../helpers/settings-notes.js';
 import { fullIndex } from '../../src/indexer/indexer.js';
@@ -142,6 +142,40 @@ describe('seedSettingsOnBoot', () => {
     expect(service.seeded('curator')).toBe(false);
     expect(service.stored('chat')).toEqual({});
     expect(service.stored('curator')).toEqual({});
+  });
+});
+
+describe('startMemoryCheckOnNewInstall', () => {
+  const NOTE = "INSERT INTO nodes (id, file_path, title, body, content_hash, file_mtime, indexed_at, created_at) VALUES ('n', 'Notes/Kickoff.md', 'Kickoff', '', 'h', 0, 0, 0)";
+  const start = (before: (db: ReturnType<typeof createTestDb>) => void) => {
+    const db = createTestDb();
+    before(db);
+    startMemoryCheckOnNewInstall(db);
+    return { db, service: new SettingsService(db, { settingsDir: 'Settings' }) };
+  };
+
+  it('starts the nightly check off on an install there was before it, once', () => {
+    const { db, service } = start((made) => { made.prepare(NOTE).run(); setStoredSettings(made, 'curator', { meetingReads: 4 }); });
+    expect(getStoredSettings(db, 'curator')).toEqual({ meetingReads: 4 });
+    expect(service.effective('curator')).toMatchObject({ memoryCheckEnabled: false });
+    // Turned on by hand later: the next start leaves it.
+    service.applyPatch('curator', { memoryCheckEnabled: true });
+    startMemoryCheckOnNewInstall(db);
+    expect(service.effective('curator')).toMatchObject({ memoryCheckEnabled: true });
+  });
+
+  it('knows an install with no note indexed by its settings', () => {
+    expect(start((made) => { markDomainSeeded(made, 'engine'); }).service.effective('curator')).toMatchObject({ memoryCheckEnabled: false });
+  });
+
+  it('starts it on in a new install, and leaves a choice already made alone', () => {
+    const { db, service } = start(() => {});
+    expect(service.effective('curator')).toMatchObject({ memoryCheckEnabled: true });
+    // It has notes by its next start.
+    db.prepare(NOTE).run();
+    startMemoryCheckOnNewInstall(db);
+    expect(service.effective('curator')).toMatchObject({ memoryCheckEnabled: true });
+    expect(start((made) => { made.prepare(NOTE).run(); setStoredSettings(made, 'curator', { memoryCheckEnabled: true }); }).service.effective('curator')).toMatchObject({ memoryCheckEnabled: true });
   });
 });
 

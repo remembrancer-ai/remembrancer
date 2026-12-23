@@ -137,30 +137,30 @@ describe("reduceVizQuery", () => {
   });
 
   it("setTypeLock switches lockedType and drops schema-scoped fragments", () => {
-    // Seed a state with a schema-scoped fragment (join_filters) and a global one (path_prefix)
+    // Seed a state with a schema-scoped fragment (join_filters) and a global one (path_dir)
     const initial = initVizQueryState({
       types: ["task"],
       join_filters: [{ rel_type: "project", target: { node_ids: ["p1"] } }],
-      path_prefix: "Notes/",
+      path_dir: "Notes/",
     });
     expect(initial.callerFragments.some(f => f.key === "join_filters")).toBe(true);
-    expect(initial.callerFragments.some(f => f.key === "path_prefix")).toBe(true);
+    expect(initial.callerFragments.some(f => f.key === "path_dir")).toBe(true);
 
     const next = reduceVizQuery(initial, { type: "setTypeLock", lockedType: "project" });
     // schema-scoped fragment dropped
     expect(next.callerFragments.some(f => f.key === "join_filters")).toBe(false);
     // global fragment survives
-    expect(next.callerFragments.some(f => f.key === "path_prefix")).toBe(true);
+    expect(next.callerFragments.some(f => f.key === "path_dir")).toBe(true);
     expect(next.lockedType).toBe("project");
     expect(next.typeSelection).toBe("project");
   });
 
   it("setTypeLock to null unlocks without dropping fragments", () => {
-    const initial = initVizQueryState({ types: ["task"], path_prefix: "Notes/" });
+    const initial = initVizQueryState({ types: ["task"], path_dir: "Notes/" });
     const next = reduceVizQuery(initial, { type: "setTypeLock", lockedType: null });
     expect(next.lockedType).toBeNull();
     expect(next.typeSelection).toBeNull();
-    expect(next.callerFragments.some(f => f.key === "path_prefix")).toBe(true);
+    expect(next.callerFragments.some(f => f.key === "path_dir")).toBe(true);
   });
 
   it("same-type setTypeLock does not drop schema-scoped fragments", () => {
@@ -229,11 +229,11 @@ describe("reduceVizQuery", () => {
   });
 
   it("removeFragment removes a caller fragment by id", () => {
-    const initial = initVizQueryState({ types: ["task"], path_prefix: "Notes/" });
-    const frag = initial.callerFragments.find(f => f.key === "path_prefix");
+    const initial = initVizQueryState({ types: ["task"], path_dir: "Notes/" });
+    const frag = initial.callerFragments.find(f => f.key === "path_dir");
     expect(frag).toBeDefined();
     const next = reduceVizQuery(initial, { type: "removeFragment", id: frag!.id });
-    expect(next.callerFragments.some(f => f.key === "path_prefix")).toBe(false);
+    expect(next.callerFragments.some(f => f.key === "path_dir")).toBe(false);
   });
 });
 
@@ -319,11 +319,11 @@ describe("composeFromState", () => {
   });
 
   it("removeFragment recomposes without the removed fragment", () => {
-    const state = initVizQueryState({ types: ["task"], path_prefix: "Notes/" });
-    const frag = state.callerFragments.find(f => f.key === "path_prefix")!;
+    const state = initVizQueryState({ types: ["task"], path_dir: "Notes/" });
+    const frag = state.callerFragments.find(f => f.key === "path_dir")!;
     const next = reduceVizQuery(state, { type: "removeFragment", id: frag.id });
     const args = composeFromState(next, null);
-    expect(args.path_prefix).toBeUndefined();
+    expect(args.path_dir).toBeUndefined();
     expect(args.types).toEqual(["task"]);
   });
 

@@ -58,9 +58,9 @@ const TOPIC_EARLY_REFRESH_KEYS = [
 ] as const;
 
 describe('curator domain', () => {
-  it('is registered with 118 keys and config.ts-equivalent defaults', () => {
+  it('is registered with 117 keys and config.ts-equivalent defaults', () => {
     expect(DOMAINS).toContain('curator');
-    expect(descriptorsFor('curator')).toHaveLength(118);
+    expect(descriptorsFor('curator')).toHaveLength(117);
     expect(defaultsFor('curator')).toEqual({
       topicRequestMaxBytes: 204800, topicPageRequestMaxBytes: 98304, topicSourceExcerptMaxBytes: 24576,
       projectHomeProvenanceEnabled: false,
@@ -127,10 +127,7 @@ describe('curator domain', () => {
       conversationCaptureCoverageModel: null,
       conversationCaptureCoverageMaxTokens: 2000,
       conversationCaptureComposerMaxTokens: 6000,
-      reverifyEnabled: true,           // §4a: expire unsupported facts on a changed note
-      reconcileEnabled: true,          // §4c: nightly reconciliation kill switch
-      reconcilePairCap: 10,
-      reconcileModel: null,            // null = use `model`
+      memoryCheckEnabled: false, memoryCheckModel: null, memoryDailyBudgetCents: 30,
       orgSweepEnabled: false,
       orgTypePaths: [],
       orgTypeExcludePaths: [],

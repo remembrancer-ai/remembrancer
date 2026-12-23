@@ -84,6 +84,17 @@ async function providerLimitsStatus(deps: CoreDeps): Promise<Array<Record<string
   }
 }
 
+/** Whether memories are checked at night, and what waits to be. Best-effort: an older Engine has no such line. */
+async function memoryCheckLine({ engine, config }: CoreDeps): Promise<Record<string, unknown>> {
+  const nightly = { nightly: config.memoryCheckEnabled === true, ...(config.memoryCheckOffWhy === undefined ? {} : { nightly_off_because: config.memoryCheckOffWhy }) };
+  try {
+    const { due, unchecked } = await engine.checkQueue(1);
+    return { ...nightly, in_line: due, never_checked: unchecked };
+  } catch {
+    return nightly;
+  }
+}
+
 /** One wiki's status, small enough to poll while a rebuild runs. `kind` is how the wiki is registered under
  *  this title: a topic wiki (with its `source`) or a project wiki, or null when no wiki is registered under it. */
 async function wikiStatus(deps: CoreDeps, db: import('better-sqlite3').Database, project: string) {
@@ -154,6 +165,7 @@ export function makeCuratorStatusHandler(deps: CoreDeps, startedAt: Date): ToolH
       projects,
       aggregate: { window_hours: args.window_hours, ...aggregateUsage(db, sinceTs) },
       fallbacks: await fallbacksStatus(deps, db, sinceTs, now, args.window_hours),
+      memory_check: await memoryCheckLine(deps),
       requests: requestCounts(db),
       control: {
         paused: pausedWikis(db).map(r => ({ project: r.project_title, paused_at: r.paused_at, paused_by: r.paused_by })),

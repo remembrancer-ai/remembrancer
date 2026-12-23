@@ -26,6 +26,8 @@ const OVERLAP_TOKENS = 128;
 // plus the [CLS]/[SEP] specials re-added on re-tokenization. 32 tokens is
 // comfortable for any prefix + pathological BPE splits.
 const PREFIX_HEADROOM_TOKENS = 32;
+/** Short lines embedded together (`embed-lines`): eight is as fast as more, and keeps the arena small. */
+const LINES_AT_ONCE = 8;
 
 async function main(): Promise<void> {
   const modelsDir = process.argv[2];
@@ -81,6 +83,25 @@ async function main(): Promise<void> {
         const scores = await scorePairs(msg.pairs, offlineModels);
         console.log(`[embedder-worker] scored ${msg.pairs.length} pairs rss=${(process.memoryUsage().rss / 1024 / 1024).toFixed(0)}MB`);
         send({ type: 'score-pairs-result', requestId: msg.requestId, scores });
+      } catch (err) {
+        send({ type: 'embed-error', requestId: msg.requestId, error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+
+    if (msg.type === 'embed-lines') {
+      try {
+        // Lines of like length together, so a batch pads little.
+        const order = msg.lines.map((_, i) => i).sort((a, b) => msg.lines[a].length - msg.lines[b].length);
+        const vectors: number[][] = new Array(msg.lines.length);
+        for (let at = 0; at < order.length; at += LINES_AT_ONCE) {
+          const batch = order.slice(at, at + LINES_AT_ONCE);
+          const output = await extractor(batch.map(i => `search_document: ${msg.lines[i]}`), { pooling: 'mean', normalize: true });
+          const full = output.data as Float32Array;
+          const width = full.length / batch.length;
+          batch.forEach((i, row) => { vectors[i] = Array.from(full.slice(row * width, row * width + DIMENSIONS)); });
+        }
+        send({ type: 'embed-result', requestId: msg.requestId, vectors });
       } catch (err) {
         send({ type: 'embed-error', requestId: msg.requestId, error: err instanceof Error ? err.message : String(err) });
       }

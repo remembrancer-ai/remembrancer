@@ -70,7 +70,7 @@ type Row = { id: string; title: string; notes: number; out_of: number; why: stri
 const rowOf = (report: { data: { rows: Row[] } }, id: string): Row => report.data.rows.find(row => row.id === id)!;
 const ROW_IDS = [
   'untyped', 'task-status-missing', 'project-status-missing', 'meeting-people-missing',
-  'task-status-unknown', 'project-status-unknown', 'no-date', 'unclaimed-fields', 'missing-notes', 'duplicates',
+  'task-status-unknown', 'project-status-unknown', 'no-date', 'unclaimed-fields', 'missing-notes', 'duplicates', 'leftover-wiki-pages',
 ];
 
 describe('cleanup-report', () => {
@@ -142,6 +142,7 @@ describe('cleanup-report', () => {
     expect(report.data.clear).toEqual([
       { id: 'project-status-unknown', title: 'project status values the vault map does not know' },
       { id: 'duplicates', title: 'Notes with the same text as another note' },
+      { id: 'leftover-wiki-pages', title: 'Wiki pages left over from a second wiki of the same note' },
     ]);
     expect(report.data.not_checked).toEqual([]);
 

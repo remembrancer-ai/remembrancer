@@ -196,6 +196,30 @@ describe('the memory note', () => {
     if (plan.ok) expect(plan.ops.every((op) => op.kind === 'noop')).toBe(true);
   });
 
+  it('shows the owner\'s word and an open question, only where there is one, and leaves the block current', async () => {
+    const { db: database, service, server } = setup();
+    const id = await ownerMemory(server);
+    const untouched = renderMemoryNote(service.snapshotAll(), []).bytes;
+    expect(untouched).not.toMatch(/^(your_word|open_question):/m);
+    // Marked without the memory's revision moving, as the backfill and a newer source do.
+    database.prepare('UPDATE memories SET owner_word_json = ?, open_question_json = ? WHERE id = ?').run(
+      JSON.stringify({ at: '2026-06-01T10:00:00.000Z', act: 'brought_back', via: 'a chat', words: 'it still holds' }),
+      JSON.stringify({ since: '2026-06-09T05:00:00.000Z', says: 'Alpha ships in May', ask: 'When does Alpha ship?' }), id);
+    const snapshot = service.snapshotAll();
+    const rendered = renderMemoryNote(snapshot, []).bytes;
+    expect(rendered).toContain('your_word: \'brought back 2026-06-01 in a chat: "it still holds"\'');
+    expect(rendered).toMatch(/^open_question: .*2026-06-09: When does Alpha ship\? Alpha ships in May/m);
+    // A note rendered before the marks, one rendered with them and one whose question was blanked all read as unedited.
+    for (const bytes of [untouched, rendered, rendered.replace(/^open_question: .*$/m, 'open_question:')]) {
+      const parsed = parseMemoryNote(bytes);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      const plan = validateParsedMemoryNote(parsed, snapshot);
+      expect(plan).toMatchObject({ ok: true });
+      if (plan.ok) expect(plan.ops.every((op) => op.kind === 'noop')).toBe(true);
+    }
+  });
+
   it('treats the line as read-only', async () => {
     const { service, server } = setup();
     const id = await ownerMemory(server);

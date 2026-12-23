@@ -4,6 +4,7 @@ export {
   parseEnvelope, wrapEngineTools, mergeToolSets,
   type EngineToolInfo, type EngineCall, type ToolCallResultLike, type ResourceResultLike,
 } from './tools.js';
+export { userSentence, userTextsOf } from './owner-words.js';
 export { stampMemoryEvidence, CHAT_MODEL_META_KEY, type ConversationEvidence } from './evidence-stamp.js';
 export {
   guardWebFetch, createFetchAllowance, fetchAddressKey, addressesInText, UNKNOWN_FETCH_ADDRESS_MESSAGE,
@@ -38,7 +39,10 @@ export {
 export { assembleContext } from './context/assemble.js';
 export { coerceContext, pickEffectiveBoard, CONTEXT_CHIP_KEYS, type ContextChipKey } from './context/state.js';
 export { docRefProvider, boardProvider, nodesProvider } from './context/providers.js';
-export { memoriesProvider } from './context/memories-provider.js';
+export {
+  ConversationMemories, fetchQuestionMemories, questionOf, renderQuestionMemories, withQuestionMemories,
+  type QuestionAsked, type QuestionMemories,
+} from './question-memories.js';
 export { usageEventArgs, callBilling, combineBilling, type UsageEventArgsInput, type CallBilling } from './usage.js';
 export {
   firstExchangeText, sanitizeTitle, generateConversationTitle, runTitleFlow,

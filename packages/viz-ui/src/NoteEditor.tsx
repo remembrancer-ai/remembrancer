@@ -46,7 +46,7 @@ export interface NoteEditorTarget {
 const CONFLICT_CODES = new Set(['STALE_NODE', 'CONTENT_HASH_MISMATCH']);
 
 /** get-node's field details as plain values: `{ value, type, source }` → `value`. */
-function plainFields(fields: Record<string, unknown>): Record<string, unknown> {
+export function plainFields(fields: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(fields).map(([name, detail]) => [
     name,
     detail !== null && typeof detail === 'object' && 'value' in (detail as object) ? (detail as { value: unknown }).value : detail,
@@ -77,8 +77,11 @@ const fieldText = (value: unknown): string =>
 
 const failure = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-/** The field rows of one version of the note; remounted for every version read (see above). */
-function NoteFields({ node, fields, values, onCommitted, onReload, onOpenPreview }: {
+/**
+ * The field rows of one version of the note. A host that shows them without the editor gives them a
+ * `key` of the note's id and version, so they are drawn afresh for every version read (see above).
+ */
+export function NoteFields({ node, fields, values, onCommitted, onReload, onOpenPreview }: {
   node: CurrentNode;
   fields: readonly SchemaField[];
   values: Record<string, unknown>;
@@ -125,7 +128,7 @@ function NoteFields({ node, fields, values, onCommitted, onReload, onOpenPreview
       const text = fieldText(raw);
       content = (
         <button type="button" className="vz-note-editor-value" onClick={() => cellEdit.beginEdit(node.id, name)} aria-label={`Edit ${field.label ?? name}`}>
-          {isReferenceField(field) || isReferenceListField(field)
+          {text !== '' && (isReferenceField(field) || isReferenceListField(field))
             ? <RefValue raw={raw} isRef onOpenPreview={onOpenPreview} className="" />
             : isStatus(text, scale) ? <StatusPill value={text} />
             : text || <span className="vz-note-editor-muted">Empty</span>}

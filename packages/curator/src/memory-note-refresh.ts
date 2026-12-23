@@ -5,7 +5,7 @@ import type { Config } from './config.js';
  * Best-effort memory-note refresh phase (Task 9 of the durable-memory
  * markdown-projection plan).
  *
- * Called from `runSweep` AFTER `runReconcile` and BEFORE `writeJournalSafe`,
+ * Called from `runSweep` AFTER the memory check and BEFORE `writeJournalSafe`,
  * but ONLY when `opts.trigger === 'scheduled'`. CLI sweeps and on-demand
  * sweeps do NOT call refresh, even when `dryRun:false`.
  *

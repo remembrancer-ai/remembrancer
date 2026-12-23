@@ -71,8 +71,6 @@ describe('vector backfill (#300 item 3)', () => {
     expect(getMemoryRow(db, a)!.vec_id).not.toBeNull();
     expect(getMemoryRow(db, b)!.vec_id).not.toBeNull();
     expect(getMemoryRow(db, gone)!.vec_id).toBeNull();
-    const pairs = service.nearPairs({ near: 0, far: 1, limit: 10 });
-    expect(pairs.result.ok && pairs.result.data.skipped_unembedded).toBe(0);
   });
 
   it('lets vector dedup see a backfilled memory', async () => {

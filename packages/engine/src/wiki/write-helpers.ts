@@ -18,6 +18,7 @@ import {
   renderTasks,
 } from './render-live.js';
 import type { WikiConfig } from './config.js';
+import { WIKI_HOME_ORDER_SQL } from './home-order.js';
 
 export type WikiWriteTarget = 'home' | 'subpage';
 
@@ -63,7 +64,7 @@ export function findWikiTarget(
       JOIN node_types nt ON nt.node_id = n.id AND nt.schema_type = ?
       JOIN relationships r ON r.source_id = n.id AND r.rel_type = 'wiki_for' AND r.resolved_target_id = ?
       WHERE NOT EXISTS (SELECT 1 FROM relationships rp WHERE rp.source_id = n.id AND rp.rel_type = 'wiki_parent')
-      ORDER BY n.file_mtime IS NULL, n.file_mtime DESC, n.title ASC
+      ORDER BY ${WIKI_HOME_ORDER_SQL}
       LIMIT 1
     `).get(input.wikiType, input.projectId) as typeof row;
   } else {

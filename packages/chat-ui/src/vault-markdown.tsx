@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import Markdown, { defaultUrlTransform, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { PreviewRef } from './preview-ref.js';
@@ -126,10 +127,12 @@ function safeUrlTransform(url: string): string {
 }
 
 /** Markdown as the vault writes it. `className` wraps it in a div, for a host's own styling. */
-export function VaultMarkdown({ text, onOpenPreview, className }: {
+export function VaultMarkdown({ text, onOpenPreview, className, renderImage }: {
   text: string;
   onOpenPreview?: (ref: PreviewRef) => void;
   className?: string;
+  /** How a host shows `![alt](src)`, whose `src` is an address or a path in the vault. Without it, a plain image. */
+  renderImage?: (image: { src: string; alt: string }) => ReactNode;
 }) {
   const renderLink = useRenderVaultLink();
   const rendered = (
@@ -137,6 +140,7 @@ export function VaultMarkdown({ text, onOpenPreview, className }: {
       remarkPlugins={REMARK_PLUGINS}
       urlTransform={safeUrlTransform}
       components={{
+        ...(renderImage ? { img: ({ src, alt }) => <>{renderImage({ src: typeof src === 'string' ? src : '', alt: alt ?? '' })}</> } : {}),
         a: ({ href, children }) => {
           const title = parseVaultHref(href ?? '');
           if (title && onOpenPreview) {

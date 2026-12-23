@@ -70,8 +70,8 @@ outlasts the waits. `makeClient(call, { sleep })` takes the wait as a function, 
 
 Incoming `query-nodes` arguments are split into three kinds of state:
 
-- Filter-strip state the UI edits directly, such as search text, title, sort, and
-  limit.
+- Filter-strip state the UI edits directly, such as search text, title, folder, sort,
+  and limit.
 - A selected or inferred type lock.
 - Caller fragments carried verbatim for arguments the UI does not interpret.
 

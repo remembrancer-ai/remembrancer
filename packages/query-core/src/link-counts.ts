@@ -41,8 +41,8 @@ export function linkCountKindOf(column: LinkCountColumn): LinkCountKind {
 }
 
 /** Every order query-nodes can apply to a whole result. */
-export type ServerSortBy = "title" | "file_mtime" | "indexed_at" | LinkCountColumn;
-export const SERVER_SORT_BYS: readonly ServerSortBy[] = ["title", "file_mtime", "indexed_at", ...LINK_COUNT_COLUMNS];
+export type ServerSortBy = "title" | "file_mtime" | "indexed_at" | "created_at" | LinkCountColumn;
+export const SERVER_SORT_BYS: readonly ServerSortBy[] = ["title", "file_mtime", "indexed_at", "created_at", ...LINK_COUNT_COLUMNS];
 export function isServerSortBy(value: unknown): value is ServerSortBy {
   return typeof value === "string" && (SERVER_SORT_BYS as readonly string[]).includes(value);
 }

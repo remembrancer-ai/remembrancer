@@ -190,6 +190,12 @@ export function createSubprocessEmbedder(options: SubprocessEmbedderOptions): Em
       }
       return vectors[0];
     },
+    async embedLines(lines: readonly string[]): Promise<Float32Array[]> {
+      if (lines.length === 0) return [];
+      const vectors = await request<Float32Array[]>(requestId => ({ type: 'embed-lines', requestId, lines: [...lines] }));
+      if (vectors.length !== lines.length) throw new Error(`Embedder returned ${vectors.length} vectors for ${lines.length} lines`);
+      return vectors;
+    },
     async scorePairs(pairs: ReadonlyArray<readonly [string, string]>): Promise<number[]> {
       if (pairs.length === 0) return [];
       const scores = await request<number[]>(requestId => ({ type: 'score-pairs', requestId, pairs: pairs.map(([a, b]) => [a, b]) }));

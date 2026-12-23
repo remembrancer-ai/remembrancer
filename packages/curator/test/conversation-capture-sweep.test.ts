@@ -3147,6 +3147,64 @@ describe('live mutation, persistence, and recovery protocol', () => {
     ]);
   });
 
+  describe('a captured block whose note changed since (#892)', () => {
+    /** Captures one conversation into `linked-1`, then changes the captured text in the note. */
+    async function capturedThen(change: (body: string) => string) {
+      const db = captureDb();
+      const nodes = { 'linked-1': node('linked-1', { title: 'Linked note', body: 'Before.' }) };
+      const first = meta({ updated_at: '2026-08-26T05:00:00.000Z', linked_docs: ['linked-1'] });
+      const run = await runConversationCaptureSweep(liveDeps(fakeEngine([first], { [first.id]: messages() }, nodes), scriptedLlm([
+        planCapture([rawArtifact({ destination_node_id: 'linked-1' })]),
+        composed([{ markdown: 'Acme chose the modular vehicle, says Dana Whitfield.' }]),
+      ]).llm, db), { dryRun: false, trigger: 'scheduled', now: NOW });
+      expect(run).toMatchObject({ appended: 1, errors: 0 });
+      const written = String(nodes['linked-1'].body);
+      nodes['linked-1'].body = change(written);
+      expect(nodes['linked-1'].body).not.toBe(written);
+      // Looked at again because it changed since, with or without new words.
+      const later = meta({ updated_at: '2026-08-26T06:00:00.000Z', linked_docs: ['linked-1'] });
+      return { db, nodes, later };
+    }
+    const addLinks = (body: string): string => body.replace('Acme chose', '[[Acme]] chose').replace('Dana Whitfield', '[[Dana R. Whitfield|Dana Whitfield]]');
+
+    it('is still its own block when only links were added: no error, no model call, nothing written', async () => {
+      const { db, nodes, later } = await capturedThen(addLinks);
+      const linked = nodes['linked-1'].body;
+      const engine = fakeEngine([later], { [later.id]: messages() }, nodes);
+      const llm = scriptedLlm([]);
+      const again = await runConversationCaptureSweep(liveDeps(engine, llm.llm, db), { dryRun: false, trigger: 'scheduled', now: NOW });
+      expect(again).toMatchObject({ unchanged: 1, evaluated: 0, deferred: 0, errors: 0 });
+      expect(engine.liveMutations).toEqual([]);
+      expect(nodes['linked-1'].body).toBe(linked);
+    });
+
+    it('captures what the conversation says next, and keeps the links', async () => {
+      const { db, nodes, later } = await capturedThen(addLinks);
+      const next = await runConversationCaptureSweep(liveDeps(
+        fakeEngine([later], { [later.id]: messages(`A corrected durable explanation ${'z'.repeat(560)} ${SOURCE_URL}`) }, nodes),
+        scriptedLlm([
+          planCapture([rawArtifact({ destination_node_id: 'linked-1' })]),
+          coverage('uncovered'),
+          composed([{ markdown: 'Acme then chose the folding vehicle.' }]),
+        ]).llm, db,
+      ), { dryRun: false, trigger: 'scheduled', now: NOW });
+      expect(next).toMatchObject({ appended: 1, deferred: 0, errors: 0 });
+      const body = String(nodes['linked-1'].body);
+      expect(body.match(/ve:chat-curation:start/g)).toHaveLength(2);
+      expect(body).toContain('[[Acme]] chose the modular vehicle, says [[Dana R. Whitfield|Dana Whitfield]].');
+      expect(body).toContain('Acme then chose the folding vehicle.');
+    });
+
+    it('refuses a block whose words were edited, and says so', async () => {
+      const { db, nodes, later } = await capturedThen(body => addLinks(body).replace('modular', 'folding'));
+      const engine = fakeEngine([later], { [later.id]: messages() }, nodes);
+      const result = await runConversationCaptureSweep(liveDeps(engine, scriptedLlm([]).llm, db), { dryRun: false, trigger: 'scheduled', now: NOW });
+      expect(result).toMatchObject({ evaluated: 0, deferred: 1, errors: 1 });
+      expect(result.detail).toContain('linked-1: the captured text was edited in the note (cap-');
+      expect(engine.liveMutations).toEqual([]);
+    });
+  });
+
   it('fails closed when a linked-node capture marker is copied to the wrong linked node', async () => {
     const conversation = meta({ linked_docs: ['linked-1', 'linked-2'] });
     const previewEngine = fakeEngine([conversation], { [conversation.id]: messages() }, {
@@ -3897,7 +3955,7 @@ describe('live mutation, persistence, and recovery protocol', () => {
     `).run(conversation.id, inputHash, '2026-08-20T12:00:00.000Z', 'no-fitting-destination', 0, 0);
     setLastConversationCaptureAt(db, '2026-08-26T06:00:00.000Z');
     runMigrations(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(44);
+    expect(db.pragma('user_version', { simple: true })).toBe(46);
     expect(getConversationCaptureLedger(db, conversation.id)).toMatchObject({
       decision_evidence_hash: null, decision_evidence_version: null,
     });

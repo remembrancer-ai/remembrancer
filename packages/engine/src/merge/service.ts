@@ -27,6 +27,7 @@ import { anchorNamingKeys, candidateKeysForNode } from '../resolver/candidate-ke
 import { linkKey } from '../resolver/near-miss.js';
 import { refreshOnCreate } from '../resolver/refresh.js';
 import { captureLinkBindings } from '../undo/link-bindings.js';
+import { captureMemorySources } from '../undo/memory-sources.js';
 import { captureMemorySubjects } from '../undo/memory-subjects.js';
 import { resolveTarget, resolveWholeTarget } from '../resolver/resolve.js';
 import { getVaultSettings } from '../settings/vault.js';
@@ -34,6 +35,10 @@ import type { SyncLogger } from '../sync/sync-logger.js';
 import type { WriteLockManager } from '../sync/write-lock.js';
 import { validateProposedState } from '../validation/validate.js';
 import { bindNameMatches, moveSubjects } from '../memories/subjects.js';
+import { moveDueNote } from '../memories/attention.js';
+import { moveSources } from '../memories/sources.js';
+import { WIKI_HOME_ORDER_SQL } from '../wiki/home-order.js';
+import { textOutsideSections } from '../wiki/sections.js';
 
 /**
  * Merging notes (#645): one note is kept and one or more others are folded into it and removed.
@@ -58,6 +63,12 @@ import { bindNameMatches, moveSubjects } from '../memories/subjects.js';
  *    link to a merged note (its own, and those in the text it took over) naming itself.
  * 4. Every other note that linked to a merged note is written once, with those links naming
  *    the kept note. Links are found by their stored binding, never by matching text.
+ *
+ * A merged note's wiki (#883; owner, 2026-12-16) is not merged: a wiki is built from its note's
+ * evidence, which is all the kept note's now. Where the kept note has a wiki, the merged note's
+ * wiki pages are deleted in the same transaction, and links to its home name the kept note's
+ * home. Where it has none, the pages become its wiki: they are ordinary linking notes, whose
+ * `wiki_for` is rewritten in step 4.
  *
  * `planMerge` reads and decides; `runMerge` writes. A dry run runs the same writes against the
  * database only and rolls them back, so it reports what the real run would refuse.
@@ -117,12 +128,23 @@ interface NoteWrite {
 
 export interface MergeNoteRef { id: string; title: string; path: string }
 
+/** A merged note's wiki page the merge deletes, and what a person put on it that no rebuild brings back. */
+export interface MergeWikiPage extends MergeNoteRef {
+  pinned: boolean;
+  /** It holds text outside its marked sections. */
+  own_text: boolean;
+}
+
 export interface MergeFieldConflict {
   field: string;
   /** The kept note's value. */
   kept: unknown;
-  /** The merged notes' differing values. */
-  others: Array<{ note: string; value: unknown }>;
+  /**
+   * The merged notes' differing values. `written` is there where the value holds a link and its
+   * note keeps it as text: the value with its links, which is what to pass to `set_fields` to take
+   * it. The bare value would be saved as plain text.
+   */
+  others: Array<{ note: string; value: unknown; written?: unknown }>;
   /** kept: the kept note's value stays. set_fields: the caller's value replaces both. */
   resolved_by: 'kept' | 'set_fields';
 }
@@ -163,6 +185,14 @@ export interface MergeReport {
      */
     fields_left_alone: Array<{ id: string; path: string; field: string }>;
   };
+  wiki: {
+    /** Merged notes' wiki pages, deleted because the kept note has a wiki. Undo brings them back. */
+    removed: MergeWikiPage[];
+    /** A merged note's wiki pages, the kept note's wiki now because it had none. */
+    moved: MergeNoteRef[];
+    /** Notes that link to a removed sub-page. Those links name no note after the merge. */
+    links_left: number;
+  };
   /** Rows that pointed at a merged note by id and now point at the kept note. Undo does not move them back. */
   moved: { memories: number; board_links: number; conversation_links: number; transcripts: number };
 }
@@ -170,6 +200,10 @@ export interface MergeReport {
 export interface MergePlan {
   kept: NoteState;
   merged: NoteState[];
+  /** Merged notes' wiki pages, deleted with them. */
+  wikiPages: NoteState[];
+  /** The home that links to a removed home name now, by id; null when no home is removed. */
+  wikiHome: string | null;
   /** The kept note's one write; null when the merge changes nothing in it. */
   keptWrite: NoteWrite | null;
   sourceWrites: NoteWrite[];
@@ -182,6 +216,7 @@ const hasTable = (db: Database.Database, name: string): boolean =>
 const holdsNothing = (value: unknown): boolean =>
   value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const isTrue = (value: unknown): boolean => value === true || value === 1 || value === 'true';
 const refOf = (note: NoteState): MergeNoteRef => ({ id: note.id, title: note.title, path: note.file_path });
 
 function readNote(db: Database.Database, id: string): NoteState | null {
@@ -252,24 +287,71 @@ function withoutNewRepeats(before: Held, after: Held): Held {
   return { value: keep.map(index => (after.value as unknown[])[index]), raw: raw === null ? after.raw : JSON.stringify(keep.map(index => raw[index])) };
 }
 
+/** A value as its note writes it, when that holds a link: the raw text, read as a list where the value is one. */
+function writtenLinks(held: Held): { written?: unknown } {
+  if (held.raw === null || !held.raw.includes('[[')) return {};
+  if (typeof held.value === 'string') return { written: held.raw };
+  const items = rawItems(held);
+  return items === null ? {} : { written: items };
+}
+
 /** Raw text for a value a write changes, where the stored field had raw text: without it the write would render the old text. */
 function plainRaw(value: unknown): string | null {
   if (typeof value === 'string') return value;
   return Array.isArray(value) ? JSON.stringify(value) : null;
 }
 
+interface MergeWikis {
+  removed: NoteState[];
+  moved: NoteState[];
+  /** A removed home's id, and the home that links to it name instead. */
+  homes: Map<string, NoteState>;
+}
+
 /**
- * How the kept note is named in a link once the merged notes are gone: its file's name, or its
- * vault path when another remaining note also answers to that name.
+ * What becomes of the merged notes' wiki pages. The kept note has one wiki: its own, or else
+ * that of the first merged note that has one. The pages of every other are removed.
  */
-function keptLinkName(db: Database.Database, kept: NoteState, mergedIds: ReadonlySet<string>): string {
+function planWikis(db: Database.Database, kept: NoteState, merged: readonly NoteState[], wikiType: string | null): MergeWikis {
+  const plan: MergeWikis = { removed: [], moved: [], homes: new Map() };
+  if (wikiType === null) return plan;
+  // The home first, as everything that reads a wiki picks it.
+  const read = db.prepare<[string, string], { id: string; home: number }>(`
+    SELECT n.id, NOT EXISTS (SELECT 1 FROM relationships rp WHERE rp.source_id = n.id AND rp.rel_type = 'wiki_parent') AS home
+    FROM nodes n
+    JOIN node_types nt ON nt.node_id = n.id AND nt.schema_type = ?
+    JOIN relationships r ON r.source_id = n.id AND r.rel_type = 'wiki_for' AND r.resolved_target_id = ?
+    ORDER BY home DESC, ${WIKI_HOME_ORDER_SQL}`);
+  const homeOf = (pages: ReadonlyArray<{ id: string; home: number }>): NoteState | null =>
+    (pages[0]?.home === 1 ? readNote(db, pages[0].id) : null);
+  let home = homeOf(read.all(wikiType, kept.id));
+  for (const note of merged) {
+    const pages = read.all(wikiType, note.id);
+    if (pages.length === 0) continue;
+    const states = pages.flatMap(page => readNote(db, page.id) ?? []);
+    if (home === null) {
+      plan.moved.push(...states);
+      home = homeOf(pages);
+      continue;
+    }
+    plan.removed.push(...states);
+    for (const page of pages) if (page.home === 1) plan.homes.set(page.id, home);
+  }
+  return plan;
+}
+
+/**
+ * How a note is named in a link once the notes the merge removes are gone: its file's name, or
+ * its vault path when another remaining note also answers to that name.
+ */
+function linkNameOf(db: Database.Database, note: NoteState, goneIds: ReadonlySet<string>): string {
   const fold = (text: string): string => text.normalize('NFC').trim().toLowerCase();
-  const name = basename(kept.file_path, '.md');
+  const name = basename(note.file_path, '.md');
   const key = fold(name);
   const others = db.prepare('SELECT id, file_path, title FROM nodes').iterate() as IterableIterator<{ id: string; file_path: string; title: string | null }>;
   for (const other of others) {
-    if (other.id === kept.id || mergedIds.has(other.id)) continue;
-    if (fold(basename(other.file_path, '.md')) === key || (other.title !== null && fold(other.title) === key)) return kept.file_path;
+    if (other.id === note.id || goneIds.has(other.id)) continue;
+    if (fold(basename(other.file_path, '.md')) === key || (other.title !== null && fold(other.title) === key)) return note.file_path;
   }
   return name;
 }
@@ -412,7 +494,8 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
   if (ids.length === 0 || ids.length > MERGE_LIMITS.maxMerged) {
     throw new MergeError('INVALID_PARAMS', `merge: between 1 and ${MERGE_LIMITS.maxMerged} notes.`);
   }
-  const user = userNotesWhere({ vault: getVaultSettings(db), settingsDir });
+  const vault = getVaultSettings(db);
+  const user = userNotesWhere({ vault, settingsDir });
   const isUserNote = db.prepare<string[], { found: number }>(`SELECT 1 AS found FROM nodes n WHERE n.id = ? AND ${user.sql}`);
   const load = (id: string, role: string): NoteState => {
     const note = readNote(db, id);
@@ -434,35 +517,48 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
     }
   }
 
-  // ── Links: every link bound to a merged note names the kept note. Read before anything changes.
-  const keptName = keptLinkName(db, kept, mergedIds);
-  const keysOf = new Map(merged.map(note => [note.id, candidateKeysForNode({ file_path: note.file_path, title: note.title })]));
+  const wikis = planWikis(db, kept, merged, vault.wikiType);
+  const removedPages = new Set(wikis.removed.map(page => page.id));
+  const goneIds = new Set([...mergedIds, ...removedPages]);
+
+  // ── Links: every link bound to a merged note names the kept note, and every link to a removed
+  // wiki home names the home that stays. Read before anything changes.
+  const keptName = linkNameOf(db, kept, goneIds);
+  const destinations = new Map<string, { note: NoteState; name: string }>(merged.map(note => [note.id, { note: kept, name: keptName }]));
+  for (const [id, home] of wikis.homes) destinations.set(id, { note: home, name: linkNameOf(db, home, goneIds) });
+  const repointed = [...destinations.keys()];
+  const keysOf = new Map([...merged, ...wikis.removed].map(note => [note.id, candidateKeysForNode({ file_path: note.file_path, title: note.title })]));
   const edges = db.prepare(
     `SELECT source_id AS source, target, rel_type AS rel, context, resolved_target_id AS bound FROM relationships
-     WHERE resolved_target_id IN (${ids.map(() => '?').join(', ')})`,
-  ).all(...ids) as Array<{ source: string; target: string; rel: string; context: string | null; bound: string }>;
+     WHERE resolved_target_id IN (${repointed.map(() => '?').join(', ')})`,
+  ).all(...repointed) as Array<{ source: string; target: string; rel: string; context: string | null; bound: string }>;
   // A link in a note's text reads the same wherever it is written, so one map serves every text.
   // A field value is a link only where that note's own field holds one: the same words in
   // another note's field may be plain text, and are left alone.
   const bodyTargets = new Map<string, string>();
   const ownLinks = new Map<string, OwnLinks>();
   const anchored = new Map<string, string>();
-  const withAnchor = (anchor: string): string => {
-    if (anchor === '') return keptName;
-    let text = anchored.get(anchor);
+  // A link written as a path reads as the path, so the note's name is shown in its place.
+  const shownAs = new Map<string, string>();
+  const withAnchor = (bound: string, anchor: string): string => {
+    const { note, name } = destinations.get(bound)!;
+    const key = `${note.id}${anchor}`;
+    let text = anchored.get(key);
     if (text === undefined) {
       // A link is read whole before it is read as a note and a heading, so `Alpha#Goals` names
       // a note of that very name where there is one. The kept note's path with `.md` names
       // only the kept note (as a rename and link repair write it, #613).
-      const whole = resolveWholeTarget(db, keptName + anchor);
-      text = whole !== null && whole.id !== kept.id && !mergedIds.has(whole.id) ? kept.file_path + anchor : keptName + anchor;
-      anchored.set(anchor, text);
+      const whole = anchor === '' ? null : resolveWholeTarget(db, name + anchor);
+      const path = name === note.file_path || (whole !== null && whole.id !== note.id && !goneIds.has(whole.id));
+      text = (path ? note.file_path : name) + anchor;
+      anchored.set(key, text);
+      if (path) shownAs.set(text, note.title);
     }
     return text;
   };
   for (const edge of edges) {
     // A link to a heading or block in the merged note keeps its anchor: the text it points into moves with the note.
-    const replacement = withAnchor(anchorNamingKeys(edge.target, keysOf.get(edge.bound)!));
+    const replacement = withAnchor(edge.bound, anchorNamingKeys(edge.target, keysOf.get(edge.bound)!));
     let own = ownLinks.get(edge.source);
     if (!own) ownLinks.set(edge.source, own = { body: new Map(), fields: new Map() });
     // A link in a note's text is stored under `wiki-link`. So is a link in a field of that very
@@ -515,8 +611,8 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
         return written.alias === null ? `[[${ref}]]` : `[[${ref}${bar}${written.alias}]]`;
       }
       if (written.alias !== null) return `[[${replacement}${bar}${written.alias}]]`;
-      // A link written as a path reads as the path: show the note's name in its place.
-      return replacement.startsWith(kept.file_path) ? `[[${replacement}${bar}${kept.title}]]` : `[[${replacement}]]`;
+      const shown = shownAs.get(replacement);
+      return shown === undefined ? `[[${replacement}]]` : `[[${replacement}${bar}${shown}]]`;
     });
   };
 
@@ -545,7 +641,7 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
       if (fileHeld.has(field)) {
         if (same(fileHeld.get(field), held.value)) continue;
         const conflict = conflicts.get(field) ?? { field, kept: fileHeld.get(field), others: [], resolved_by: 'kept' as const };
-        conflict.others.push({ note: note.id, value: held.value });
+        conflict.others.push({ note: note.id, value: held.value, ...writtenLinks(held) });
         conflicts.set(field, conflict);
       } else if (!mine || holdsNothing(mine.value)) {
         fields.set(field, held);
@@ -561,7 +657,7 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
         combinedFields.push({ field, from: note.id, added: next.added });
       } else {
         const conflict = conflicts.get(field) ?? { field, kept: mine.value, others: [], resolved_by: 'kept' as const };
-        conflict.others.push({ note: note.id, value: held.value });
+        conflict.others.push({ note: note.id, value: held.value, ...writtenLinks(held) });
         conflicts.set(field, conflict);
       }
     }
@@ -650,7 +746,7 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
   const sourceWrites: NoteWrite[] = [];
   const leftAlone: MergeReport['links']['fields_left_alone'] = [];
   for (const [id, own] of ownLinks) {
-    if (id === kept.id || mergedIds.has(id)) continue;
+    if (id === kept.id || goneIds.has(id)) continue;
     const source = readNote(db, id);
     if (!source) continue;
     const held = new Map(source.fields);
@@ -669,6 +765,12 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
   }
   sourceWrites.sort((a, b) => (a.note.file_path < b.note.file_path ? -1 : a.note.file_path > b.note.file_path ? 1 : 0));
 
+  // Links to a removed sub-page have no page to name instead.
+  const subPages = wikis.removed.filter(page => !wikis.homes.has(page.id)).map(page => page.id);
+  const linksLeft = new Set(subPages.length === 0 ? [] : (db.prepare(
+    `SELECT DISTINCT source_id AS id FROM relationships WHERE resolved_target_id IN (${subPages.map(() => '?').join(', ')})`,
+  ).all(...subPages) as Array<{ id: string }>).filter(source => !removedPages.has(source.id)).map(source => (mergedIds.has(source.id) ? kept.id : source.id)));
+
   const placeholders = ids.map(() => '?').join(', ');
   const count = (sql: string, params: readonly string[] = ids): number => (db.prepare(sql).get(...params) as { count: number }).count;
   const countIn = (table: string, column: string): number =>
@@ -676,6 +778,8 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
   return {
     kept,
     merged,
+    wikiPages: wikis.removed,
+    wikiHome: [...wikis.homes.values()][0]?.id ?? null,
     keptWrite,
     sourceWrites,
     report: {
@@ -691,6 +795,13 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
         written_as: keptName,
         fields_left_alone: leftAlone.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.field < b.field ? -1 : 1)),
       },
+      wiki: {
+        removed: wikis.removed.map(page => ({
+          ...refOf(page), pinned: isTrue(page.fields.get('wiki_pinned')?.value), own_text: textOutsideSections(page.body) !== '',
+        })),
+        moved: wikis.moved.map(refOf),
+        links_left: linksLeft.size,
+      },
       moved: {
         memories: count(`SELECT COUNT(*) AS count FROM memories WHERE node_id IN (${placeholders}) OR evidence_node_id IN (${placeholders})`, [...ids, ...ids]),
         board_links: countIn('board_links', 'doc_node_id'),
@@ -701,14 +812,20 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
   };
 }
 
+/** Every note whose file a merge works from: those it rewrites and those it removes. */
+export function filesUsed(plan: MergePlan): NoteState[] {
+  return [plan.kept, ...plan.merged, ...plan.wikiPages, ...plan.sourceWrites.map(write => write.note)];
+}
+
 /**
  * Refuse a merge while a file it would rewrite or remove holds text the Engine has not read,
  * or is missing: the merge works from the database, so that text would be lost. The watcher
  * reads an edit within seconds, and the caller tries again. Checked for the kept note, the
- * merged notes and every note whose links are rewritten, in a preview too.
+ * merged notes, the wiki pages removed with them and every note whose links are rewritten, in a
+ * preview too.
  */
 export function assertFilesAsIndexed(vaultPath: string, plan: MergePlan): void {
-  for (const note of [plan.kept, ...plan.merged, ...plan.sourceWrites.map(write => write.note)]) {
+  for (const note of filesUsed(plan)) {
     const content = readFileIfExists(safeVaultPath(vaultPath, note.file_path));
     // A file that is gone is a change the Engine has not read either. The kept note matters
     // most: an exact copy folded into it needs no write, so no write would notice, and the
@@ -747,6 +864,10 @@ function moveRows(db: Database.Database, keptId: string, mergedIds: readonly str
   for (const id of mergedIds) {
     db.prepare('UPDATE memories SET node_id = ? WHERE node_id = ?').run(keptId, id);
     db.prepare('UPDATE memories SET evidence_node_id = ? WHERE evidence_node_id = ?').run(keptId, id);
+    moveSources(db, keptId, id);
+    // What a merged note raised about a memory, for the check or for the owner, stands in the kept one.
+    moveDueNote(db, keptId, id);
+    db.prepare("UPDATE memories SET open_question_json = json_set(open_question_json, '$.node_id', ?) WHERE json_valid(open_question_json) AND json_extract(open_question_json, '$.node_id') = ?").run(keptId, id);
     // A memory about a merged note is about the kept note now (#554).
     if (hasTable(db, 'memory_subjects')) moveSubjects(db, keptId, id);
     // A board or conversation linked to both notes keeps its one link to the kept note.
@@ -774,15 +895,22 @@ export function runMerge(
 
   const transaction = db.transaction((): MergeRun => {
     // Where each link to a merged note is bound now, for an undo to bind it there again (#665).
-    if (undo) captureLinkBindings(db, undo.operation_id, plan.merged.map(note => note.id));
+    if (undo) captureLinkBindings(db, undo.operation_id, [...plan.merged, ...plan.wikiPages].map(note => note.id));
     // Subjects that reach a merged note only by name are linked to it first, so they move with it (#554).
     bindNameMatches(db, plan.merged.map(note => note.id));
     // The memory subjects linked to the merged notes, for an undo to put back (#554).
     if (undo) captureMemorySubjects(db, undo.operation_id, plan.kept.id, plan.merged.map(note => note.id));
+    if (undo) captureMemorySources(db, undo.operation_id, plan.kept.id, plan.merged.map(note => note.id));
     moveRows(db, plan.kept.id, plan.merged.map(note => note.id));
     for (const note of plan.merged) {
       executeDeletion(db, writeLock, vaultPath, {
         source: 'tool', node_id: note.id, file_path: note.file_path, unlink_file: false, reason: `merged into ${plan.kept.id}`,
+        merged_into: plan.kept.id,
+      }, undo, { suppressObservers: dryRun });
+    }
+    for (const page of plan.wikiPages) {
+      executeDeletion(db, writeLock, vaultPath, {
+        source: 'tool', node_id: page.id, file_path: page.file_path, unlink_file: false, reason: `wiki page of a note merged into ${plan.kept.id}`,
       }, undo, { suppressObservers: dryRun });
     }
 
@@ -820,6 +948,8 @@ export function runMerge(
     // write nothing for a note the merge left unchanged, and a restored note takes only links
     // bound to nothing.
     diagnostics.push(...refreshOnCreate(db, plan.kept.id));
+    // Two wiki homes can share a name too.
+    if (plan.wikiHome !== null) diagnostics.push(...refreshOnCreate(db, plan.wikiHome));
     // The rewrites change link targets only, so they share one set of catalogs, built after the
     // kept note has its final types and aliases (as a rename's rewrites do, #575). A note whose
     // write changes what it puts in the catalogs builds its own, and the next ones start a new set.
@@ -859,18 +989,19 @@ export interface KeptFile {
 }
 
 /**
- * Remove the merged notes' files, once the merge has committed. A file is read again first: one
- * saved since the merge began (by Obsidian, which no Engine lock holds back) holds text the
- * merge never saw, so it is left in place and reported. Returns the files that were kept.
+ * Remove the files of the merged notes and of their removed wiki pages, once the merge has
+ * committed. A file is read again first: one saved since the merge began (by Obsidian, which no
+ * Engine lock holds back) holds text the merge never saw, so it is left in place and reported.
+ * Returns the files that were kept.
  */
 export function removeMergedFiles(deps: MergeDeps, plan: MergePlan): KeptFile[] {
   const kept: KeptFile[] = [];
   // The kept note's file was there when the merge began. If it has gone since, the merged
   // notes' files may be the only text left, and none is removed.
   if (readFileIfExists(safeVaultPath(deps.vaultPath, plan.kept.file_path)) === null) {
-    return plan.merged.map(note => ({ path: note.file_path, why: 'kept_note_missing' as const }));
+    return [...plan.merged, ...plan.wikiPages].map(note => ({ path: note.file_path, why: 'kept_note_missing' as const }));
   }
-  for (const note of plan.merged) {
+  for (const note of [...plan.merged, ...plan.wikiPages]) {
     const absolute = safeVaultPath(deps.vaultPath, note.file_path);
     deps.writeLock.withLockSync(absolute, () => {
       try {

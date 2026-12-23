@@ -32,7 +32,6 @@ import {
 import {
   armTopicRefreshBaselineRetry,
   commitTopicRefreshBaseline,
-  deleteTopicRefreshState,
   explicitTopicRefreshSources,
   observedTopicRefreshSources,
   replaceExplicitTopicRefreshSources,
@@ -40,7 +39,7 @@ import {
   storeTopicProbeCache,
   topicRefreshState,
 } from './db/topic-refresh.js';
-import { registerWikiRoot, getWikiRoot, deleteWikiRoot, projectWikiRoots, topicWikiRoots, type WikiRootRow } from './db/wiki-roots.js';
+import { registerWikiRoot, getWikiRoot, projectWikiRoots, topicWikiRoots, type WikiRootRow } from './db/wiki-roots.js';
 import { moveWikiTitle } from './db/wiki-title.js';
 import { subpageTitle, RETIRED_SPINE_LABELS } from './spine.js';
 import { isStale } from './staleness.js';
@@ -56,13 +55,14 @@ import {
 import {
   insertPageRequest, pendingRequests, getPageRequest, markRequestFulfilled, markRequestFailed,
   pinnedPageNodeIds, repairFulfilledRequestTargets, retargetFulfilledRequests,
-  deletePageRequests, type PageRequestRow,
+  type PageRequestRow,
 } from './db/requests.js';
 import { buildStatusTracker } from './wiki-status.js';
-import { isPaused, pausedWikis, activeCorrections, clearWikiControl, setPaused } from './db/control.js';
+import { isPaused, pausedWikis, activeCorrections, setPaused } from './db/control.js';
 import type { CurateResult, ExistingWiki, ProjectEvidence, ProjectRef, TokenUsage, TopicSpec, WikiCatalogPage } from './types.js';
 import { isCadenceDue, parseCadence } from './cadence.js';
 import { truncate } from './evidence.js';
+import { MemoryNight } from './memory-check/night.js';
 import { runMemorySweep } from './memory-sweep.js';
 import { runConversationSweep } from './conversation-sweep.js';
 import {
@@ -70,7 +70,6 @@ import {
   type ConversationCaptureSweepResult,
 } from './conversation-capture-sweep.js';
 import { runOrgSweep } from './org-sweep.js';
-import { runReconcile } from './reconcile.js';
 import { startDossier } from './dossier/build.js';
 import { runDossierRebuilds } from './dossier/freshness.js';
 import { runLinkSweep } from './link-sweep.js';
@@ -79,12 +78,14 @@ import { runFieldGuessSweep } from './field-guess/sweep.js';
 import type { RunBudgetFactory } from './budget.js';
 import type { FieldGuessSweepResult } from './field-guess/types.js';
 import type { ActionRecorder, JournalRunContext } from './journal/recorder.js';
+import { unsettledPairsSafe } from './db/reconcile.js';
 import { budgetRefusalDetail, type BudgetGate } from './budget.js';
-import { deleteEvidenceManifest, readEvidenceManifest, writeEvidenceManifest, type EvidenceManifest } from './db/evidence-manifests.js';
-import { deletePageNoteStates, pageNoteEntries, readPageNoteStates, writePageNoteStates, type PageNoteState } from './db/page-note-states.js';
-import { keptBothPairs } from './db/reconcile.js';
-import { deleteDeferredCreates, readDeferredCreates, recordDeferredCreates, type DeferredCreates } from './db/deferred-creates.js';
-import { deleteStageCheckpoint, stageCheckpointStore } from './db/stage-checkpoints.js';
+import { readEvidenceManifest, writeEvidenceManifest, type EvidenceManifest } from './db/evidence-manifests.js';
+import { pageNoteEntries, readPageNoteStates, writePageNoteStates, type PageNoteState } from './db/page-note-states.js';
+import { readDeferredCreates, recordDeferredCreates, type DeferredCreates } from './db/deferred-creates.js';
+import { stageCheckpointStore } from './db/stage-checkpoints.js';
+import { forgetWiki } from './db/wiki-forget.js';
+import { closeOwnWikiBuilds, closeWikiBuild, openWikiBuild, startWikiBuild, type WikiBuildKind } from './db/wiki-builds.js';
 import type { StageCheckpointStore } from './stage-checkpoints.js';
 import { writeJournalEntry, type JournalScope } from './journal/writer.js';
 import { clearWikiField, type WikiFieldClear } from './wiki-field.js';
@@ -225,12 +226,13 @@ function recordFieldGuessPreAdmissionFailure(deps: CoreDeps, opts: SweepOpts): v
 }
 
 /** Journal-entry write, best-effort — requires both the recorder and the DB. */
-async function writeJournalSafe(deps: CoreDeps, scope: JournalScope, label: string): Promise<void> {
+async function writeJournalSafe(deps: CoreDeps, scope: JournalScope, label: string, questions = false): Promise<void> {
   if (!deps.db || !deps.recorder) return;
-  await writeJournalEntry(
+  const entry = [
     { engine: deps.engine, llm: deps.llm, config: deps.config, db: deps.db, recorder: deps.recorder, usage: deps.usage },
     scope, label,
-  );
+  ] as const;
+  await (questions ? writeJournalEntry(...entry, undefined, { questions }) : writeJournalEntry(...entry));
 }
 
 /** One human line for a project/topic curation's summary event. */
@@ -347,17 +349,6 @@ function pageNoteStatesSafe(deps: CoreDeps, pageIds: readonly string[]): Readonl
   } catch (err) {
     warn('page note states unavailable', err);
     return new Map();
-  }
-}
-
-/** The build's unsettled memory conflicts (#474 idea 4). Best effort: a failed read shows none. */
-function memoryConflictsSafe(deps: CoreDeps, memoryIds: readonly number[]): ReadonlyArray<readonly [number, number]> {
-  if (!deps.db) return [];
-  try {
-    return keptBothPairs(deps.db, memoryIds);
-  } catch (err) {
-    warn('memory conflicts unavailable', err);
-    return [];
   }
 }
 
@@ -868,7 +859,7 @@ async function fulfillOne(
   let res = await curateRequestedPage(deps.engine, deps.llm, deps.config, project, spec, false, requestSource(deps, project.title), {
     ...(store ? { store } : {}), kind: projectRequest ? 'project' : 'topic',
     // The memory pairs nothing has settled, as a full build shows them (#631).
-    ...(projectRequest && deps.db ? { readConflicts: (memoryIds: readonly number[]) => memoryConflictsSafe(deps, memoryIds) } : {}),
+    ...(projectRequest && deps.db ? { readConflicts: (memoryIds: readonly number[]) => unsettledPairsSafe(deps.db!, memoryIds) } : {}),
   });
   const durationMs = Date.now() - t0;
   const db = deps.db;
@@ -939,6 +930,40 @@ export function isPlainDryRun(opts: { readonly dryRun: boolean; readonly preview
   return opts.dryRun && !(opts.preview ?? false);
 }
 
+/** One build's record in `wiki_builds` (#873). */
+interface BuildOnRecord {
+  readonly runRef: string;
+  /** Its turn in the lane came, and this is the title it is built under. */
+  started(title: string): void;
+}
+
+/** Runs `write` on the build record. Best-effort, like every record of a run: it never fails a build. */
+function buildRecordSafe(deps: CoreDeps, project: string, write: (db: Database.Database) => void): void {
+  if (!deps.db) return;
+  try {
+    write(deps.db);
+  } catch (err) {
+    warn(`build record not kept for ${project}`, err);
+  }
+}
+
+/**
+ * Keeps a live build on record from before it is queued until it ends, written or not (#873), so a
+ * crash or a power loss that cuts it off is reported after the restart (`src/cut-off-builds.ts`). A
+ * dry run writes nothing, so it has no record.
+ */
+async function onRecord<T>(deps: CoreDeps, project: string, opts: { readonly dryRun: boolean; readonly trigger: RunTrigger },
+  kind: WikiBuildKind, work: (record: BuildOnRecord) => Promise<T>): Promise<T> {
+  const runRef = randomUUID();
+  if (opts.dryRun) return work({ runRef, started: () => {} });
+  buildRecordSafe(deps, project, db => openWikiBuild(db, { runRef, project, kind, trigger: opts.trigger }));
+  try {
+    return await work({ runRef, started: title => buildRecordSafe(deps, project, db => startWikiBuild(db, runRef, title)) });
+  } finally {
+    buildRecordSafe(deps, project, db => closeWikiBuild(db, runRef));
+  }
+}
+
 /** `work` in the build lane, or at once for a plain dry run (#774). */
 function inLaneUnlessPlainDryRun<T>(deps: CoreDeps, label: string, opts: { readonly dryRun: boolean; readonly preview?: boolean | undefined },
   work: () => Promise<T>): Promise<T> {
@@ -961,15 +986,20 @@ function inOwnContext<T>(deps: CoreDeps, journal: JournalRunContext, work: () =>
  * the curation ran rather than when it drained off a backlogged queue — keeping
  * lastSweepAt (catch-up source) honest under concurrent on-demand + sweep load.
  */
-async function curateTimed(deps: CoreDeps, requested: ProjectRef, opts: CurateOpts, budgetSpent: string | null = null): Promise<CurateResult> {
-  const { engine, llm, config, queue } = deps;
+function curateTimed(deps: CoreDeps, requested: ProjectRef, opts: CurateOpts, budgetSpent: string | null = null): Promise<CurateResult> {
+  return onRecord(deps, requested.title, opts, 'build', record => curateOnRecord(deps, requested, opts, budgetSpent, record));
+}
+
+async function curateOnRecord(deps: CoreDeps, requested: ProjectRef, opts: CurateOpts, budgetSpent: string | null,
+  { runRef, started }: BuildOnRecord): Promise<CurateResult> {
+  const { engine, llm, config } = deps;
   let durationMs = 0;
   let ts = new Date().toISOString(); // overwritten at work-start inside the thunk
-  const runRef = randomUUID();
   const plain = isPlainDryRun(opts);
   const result = await inLaneUnlessPlainDryRun(deps, requested.title, opts, async () => {
     // A rename is followed here, in the queue, so the title below is the one its state now lives under.
     const project = resolveProjectRenames(deps, [requested], opts.dryRun)[0]!;
+    started(project.title);
     ts = new Date().toISOString();
     const t0 = Date.now();
     if (!plain) {
@@ -993,7 +1023,7 @@ async function curateTimed(deps: CoreDeps, requested: ProjectRef, opts: CurateOp
           priorManifest: evidenceManifestSafe(deps, project.title), deferred: deferredCreatesSafe(deps, project.title),
           checkpoints: stageCheckpointsFor(deps, project.title, opts.dryRun),
           ...(deps.db ? { readPageNoteStates: (pageIds: readonly string[]) => pageNoteStatesSafe(deps, pageIds),
-            readMemoryConflicts: (memoryIds: readonly number[]) => memoryConflictsSafe(deps, memoryIds) } : {}),
+            readMemoryConflicts: (memoryIds: readonly number[]) => unsettledPairsSafe(deps.db!, memoryIds) } : {}),
           ...(budgetSpent === null ? {} : { budgetSpent }),
           buildStatus: status.hooks });
       await status.finish(res);
@@ -1144,6 +1174,7 @@ async function curateTopicInLane(
   root: ProjectRef,
   spec: TopicSpec,
   opts: CurateOpts,
+  { runRef, started }: BuildOnRecord,
   budget: TopicRefreshAssessmentBudget = topicRefreshAssessmentBudget(
     deps.config.topicEarlyRefreshAssessmentCap,
   ),
@@ -1152,7 +1183,7 @@ async function curateTopicInLane(
   const { engine, llm, config } = deps;
   let durationMs = 0;
   const ts = new Date().toISOString();
-  const runRef = randomUUID();
+  started(root.title);
   let refreshEvidence: NonNullable<RunContext['refreshEvidence']> | undefined;
   const plain = isPlainDryRun(opts);
   const result = await (async () => {
@@ -1278,12 +1309,12 @@ export function curateTopicTimed(
   ),
   catalogEvidence?: ProjectEvidence & { readonly existing_wiki: ExistingWiki },
 ): Promise<CurateResult> {
-  return inLaneUnlessPlainDryRun(
+  return onRecord(deps, root.title, opts, 'build', record => inLaneUnlessPlainDryRun(
     deps,
     root.title,
     opts,
-    () => curateTopicInLane(deps, root, spec, opts, budget, catalogEvidence),
-  );
+    () => curateTopicInLane(deps, root, spec, opts, record, budget, catalogEvidence),
+  ));
 }
 
 export interface CreateOrUpdateWikiArgs {
@@ -1624,14 +1655,9 @@ async function createOrUpdateWikiInLane(
       const spec: TopicSpec = { brief: brief ?? undefined, source, cadence };
       let result: CurateResult;
       try {
-        result = await curateTopicInLane(
-          deps,
-          root,
-          spec,
-          { dryRun: false, force: true, trigger: 'on-demand' },
-          undefined,
-          validatedCatalogEvidence,
-        );
+        const opts: CurateOpts = { dryRun: false, force: true, trigger: 'on-demand' };
+        result = await onRecord(deps, args.topic, opts, 'build',
+          record => curateTopicInLane(deps, root, spec, opts, record, undefined, validatedCatalogEvidence));
       } catch (error) {
         if (!sourceMembershipChanged) throw error;
         await writeJournalSafe(deps, { kind: 'run-refs', runRefs: [preRef] }, `on-demand: ${args.topic}`);
@@ -1717,16 +1743,16 @@ function startTopicBuild(deps: CoreDeps, builds: BackgroundBuilds, topic: string
  * caller, before the queue; the run leaves it as it was. A live run gets its journal entry.
  */
 async function curateTopicOnDemand(deps: CoreDeps, title: string, opts: CurateOpts): Promise<CurateResult> {
-  const result = await inLaneUnlessPlainDryRun(deps, title, opts, async () => {
+  const result = await onRecord(deps, title, opts, 'build', record => inLaneUnlessPlainDryRun(deps, title, opts, async () => {
     const row = wikiRootSafe(deps, title);
     if (row?.kind === 'topic') {
-      return curateTopicInLane(deps, { id: row.root_node_id, title: row.root_title, file_path: '', status: null }, topicSpecOf(row), opts);
+      return curateTopicInLane(deps, { id: row.root_node_id, title: row.root_title, file_path: '', status: null }, topicSpecOf(row), opts, record);
     }
     // An error, as for a project wiki removed while its build waited: a skip would be recorded without its reason.
     const removed: CurateResult = { project: title, outcome: 'error', detail: `"${title}" was removed before its build started`, dryRun: opts.dryRun };
     if (!opts.dryRun) recordRunSafe(deps, removed, opts.trigger, 0, new Date().toISOString());
     return removed;
-  });
+  }));
   if (!opts.dryRun) {
     await writeJournalSafe(deps, { kind: 'run-refs', runRefs: result.runRef ? [result.runRef] : [] },
       `${opts.trigger === 'cli' ? 'CLI' : 'on-demand'}: ${title}`);
@@ -1759,19 +1785,23 @@ export async function createOrUpdateWiki(
     catch (err) { return { ok: false, error: { code: 'INVALID_CADENCE', message: err instanceof Error ? err.message : String(err) } }; }
   }
   const laneFree = deps.queue.state.depth === 0;
+  const turn = new LaneTurn();
   const done = deps.queue.enqueue(
     args.topic,
-    () => createOrUpdateWikiInLane(
-      deps,
-      db,
-      args,
-      normalizedSources.nodeIds,
-      explicitCadence,
-      normalizedAdds.nodeIds,
-    ),
+    () => {
+      turn.came();
+      return createOrUpdateWikiInLane(
+        deps,
+        db,
+        args,
+        normalizedSources.nodeIds,
+        explicitCadence,
+        normalizedAdds.nodeIds,
+      );
+    },
   ).then((res): CreateOrUpdateWikiResponse => res.ok && res.topic !== undefined ? { ...res, paused: pausedSafe(deps, res.topic) } : res);
   if (!deps.builds || laneFree) return done;
-  return answerOrQueued(deps, deps.builds, done, args.topic, waitingFor => ({
+  return answerOrQueued(deps, deps.builds, done, turn, args.topic, waitingFor => ({
     ok: true, topic: args.topic, outcome: 'queued', created: false, waiting_for: waitingFor,
     detail: `${QUEUED_BEHIND(waitingFor)} the wiki is created or changed, and built if it needs it. ${QUEUED_OUTCOME}` }));
 }
@@ -1784,6 +1814,24 @@ const QUEUED_BEHIND = (waitingFor: string): string =>
   `queued behind other work in the Curator (now: ${waitingFor}). Nothing has been checked or changed yet: when its turn comes,`;
 const QUEUED_OUTCOME = 'Do not call again to check: curator-status with project shows the outcome, a refusal included.';
 
+/** A request's turn in the lane: from when it comes, the request may have changed something. */
+class LaneTurn {
+  private hasCome = false;
+  private tell: () => void = () => {};
+
+  /** Called by the request's work, before anything else it does. */
+  came(): void {
+    this.hasCome = true;
+    this.tell();
+  }
+
+  /** Runs `tell` when the turn comes, before the work goes on; at once if it has come. */
+  onCome(tell: () => void): void {
+    this.tell = tell;
+    if (this.hasCome) tell();
+  }
+}
+
 type LateAnswer = { readonly ok: boolean; readonly error?: { readonly code: string; readonly message: string } };
 
 /**
@@ -1793,7 +1841,7 @@ type LateAnswer = { readonly ok: boolean; readonly error?: { readonly code: stri
  * here would have to foresee what the requests ahead of it change. What goes wrong then has no caller
  * left to tell, so it is recorded as a run. `missing` words an answer that leaves out the promised build.
  */
-async function answerOrQueued<T extends LateAnswer>(deps: CoreDeps, builds: BackgroundBuilds, done: Promise<T>, title: string,
+async function answerOrQueued<T extends LateAnswer>(deps: CoreDeps, builds: BackgroundBuilds, done: Promise<T>, turn: LaneTurn, title: string,
   queued: (waitingFor: string) => T, missing: (answer: T) => string | null = () => null): Promise<T> {
   done.catch(() => {}); // thrown below, or recorded once this has replied
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1802,7 +1850,12 @@ async function answerOrQueued<T extends LateAnswer>(deps: CoreDeps, builds: Back
   if (answer !== null) return answer;
   const record = (detail: string): void =>
     recordRunSafe(deps, { project: title, outcome: 'error', dryRun: false, detail }, 'on-demand', 0, new Date().toISOString());
-  builds.follow(projectBuildKeys(title), `queued request for the wiki of ${title}`, done.then(late => {
+  // Its caller is gone from here on, so a crash would lose it without a word (#873).
+  const settled = onRecord(deps, title, { dryRun: false, trigger: 'on-demand' }, 'request', request => {
+    turn.onCome(() => request.started(title));
+    return done;
+  });
+  builds.follow(projectBuildKeys(title), `queued request for the wiki of ${title}`, settled.then(late => {
     if (late.ok) {
       const unbuilt = missing(late);
       if (unbuilt !== null) record(unbuilt);
@@ -1813,7 +1866,10 @@ async function answerOrQueued<T extends LateAnswer>(deps: CoreDeps, builds: Back
   }, (err: unknown) => {
     record(`${NOT_APPLIED}: ${err instanceof Error ? err.message : String(err)}`);
     throw err;
-  }), detail => record(`${NOT_APPLIED}: ${detail}`));
+  }), detail => {
+    record(`${NOT_APPLIED}: ${detail}`);
+    buildRecordSafe(deps, title, db => closeOwnWikiBuilds(db, title));
+  });
   return queued(deps.queue.state.current ?? 'other work');
 }
 
@@ -1888,17 +1944,7 @@ export async function removeWiki(deps: CoreDeps, args: RemoveWikiArgs): Promise<
       // Cleared before deregistering: a wiki-field check reads the registry before the notes,
       // so one that sees this wiki gone also sees the field gone and doesn't register it again.
       wikiField = root.kind === 'project' && flagField !== null ? await clearProjectWikiField(deps, root, flagField) : null;
-      const outcome = db.transaction(() => {
-        const removed = deleteWikiRoot(db, args.topic);
-        const control = clearWikiControl(db, args.topic);
-        const pageRequests = deletePageRequests(db, args.topic);
-        deleteTopicRefreshState(db, args.topic);
-        deleteEvidenceManifest(db, args.topic);
-        deletePageNoteStates(db, args.topic);
-        deleteDeferredCreates(db, args.topic);
-        deleteStageCheckpoint(db, args.topic);
-        return { removed, cleared: { ...control, page_requests: pageRequests } };
-      })();
+      const outcome = forgetWiki(db, args.topic);
       const home = `${args.topic}${WIKI_PAGE_SUFFIX}`;
       const pages = subpages === null
         ? `deregistered — the vault keeps "${home}" and any "${args.topic} — …" sub-pages; delete those yourself if you want them gone`
@@ -1983,7 +2029,11 @@ function recordingFailure(deps: CoreDeps, project: string, trigger: RunTrigger, 
 function recordingInterruption(deps: CoreDeps, project: string, trigger: RunTrigger): (detail: string) => void {
   const ts = new Date().toISOString();
   const t0 = Date.now();
-  return detail => recordRunSafe(deps, { project, outcome: 'error', dryRun: false, detail }, trigger, Date.now() - t0, ts);
+  return detail => {
+    recordRunSafe(deps, { project, outcome: 'error', dryRun: false, detail }, trigger, Date.now() - t0, ts);
+    // Reported here, so the next start has nothing left to report (#873).
+    buildRecordSafe(deps, project, db => closeOwnWikiBuilds(db, project));
+  };
 }
 
 function inFlightDetail(what: string, build: InFlightBuild): string {
@@ -2010,13 +2060,14 @@ export async function createProjectWiki(deps: CoreDeps, args: CreateProjectWikiA
       home_created: false, first_build: 'in_progress', detail: inFlightDetail(`A build for "${args.project}"`, inFlight) };
   }
   const laneFree = deps.queue.state.depth === 0;
-  const done = registerAndBuild(deps, db, args);
+  const turn = new LaneTurn();
+  const done = registerAndBuild(deps, db, args, turn);
   // A dry run doesn't use the lane, and the wiki-field check (`stillWanted`) has no person waiting.
   if (!deps.builds || laneFree || args.dryRun || args.stillWanted) return done;
   // curator-status is asked by title. The call gives that or the note's path, whose file name is the
   // title; a node id is followed as it is, since reading the note could hold the reply up.
   const title = args.project.replace(/^.*\//, '').replace(/\.md$/i, '');
-  return answerOrQueued(deps, deps.builds, done, title,
+  return answerOrQueued(deps, deps.builds, done, turn, title,
     waitingFor => ({ ok: true, project: title, project_id: null, dry_run: false, created: false, home_created: false,
       first_build: 'queued', waiting_for: waitingFor,
       detail: `${QUEUED_BEHIND(waitingFor)} the wiki is registered, and its first build runs if it needs one`
@@ -2026,10 +2077,11 @@ export async function createProjectWiki(deps: CoreDeps, args: CreateProjectWikiA
 }
 
 /** create-project-wiki's work: registers the wiki in the lane, then starts its first build. */
-async function registerAndBuild(deps: CoreDeps, db: Database.Database, args: CreateProjectWikiArgs): Promise<CreateProjectWikiResponse> {
+async function registerAndBuild(deps: CoreDeps, db: Database.Database, args: CreateProjectWikiArgs, turn: LaneTurn): Promise<CreateProjectWikiResponse> {
   const { engine } = deps;
   // Its dry run (the dialog's free check) only reads, so it doesn't wait behind a build (#774).
   const opened = await inLaneUnlessPlainDryRun(deps, `create wiki: ${args.project}`, { dryRun: args.dryRun }, async () => {
+    turn.came();
     let evidence: Awaited<ReturnType<Engine['projectEvidence']>>;
     try {
       evidence = await engine.projectEvidence(args.project, deps.config.meetingReads);
@@ -2333,33 +2385,42 @@ async function runSweepInContext(deps: CoreDeps, opts: SweepOpts): Promise<Curat
     // --- Memory sweep (v1.6) — final phase, after all wiki work, best-effort. ---
     // runMemorySweep never rejects by construction; the catch is belt-and-braces so
     // a future regression there still cannot fail the nightly run.
+    // With the memory check on, a live run's notes are read by it instead, together with the
+    // questions about what is already remembered; the phases below use the time until the answers
+    // are in, and `finish` uses them after those phases.
+    let night: MemoryNight | 'under way' | null = null;
     try {
-      await runMemorySweep(deps, { dryRun: opts.dryRun, trigger: opts.trigger });
+      night = await MemoryNight.open(deps, { dryRun: opts.dryRun, trigger: opts.trigger });
+      if (night === 'under way') console.log('[curator] memory check: another sweep is at it, so this one leaves memories alone');
+      else if (!night) await runMemorySweep(deps, { dryRun: opts.dryRun, trigger: opts.trigger });
     } catch (err) {
       warn('memory sweep failed', err);
     }
     // --- Conversation memory sweep — settled VEfO conversations, after the note
-    // sweep (notes get first claim on the night) and before reconciliation (so
-    // tonight's new memories are eligible for tonight's adjudication).
+    // sweep (notes get first claim on the night).
     // runConversationSweep never rejects by construction; the catch is
     // belt-and-braces so a future regression there still cannot fail the run.
     try {
-      await runConversationSweep(deps, { dryRun: opts.dryRun, trigger: opts.trigger });
+      if (night !== 'under way') await runConversationSweep(night ? { ...deps, llm: night.llm, fits: request => (night as MemoryNight).fits(request) } : deps, { dryRun: opts.dryRun, trigger: opts.trigger });
     } catch (err) {
       warn('conversation sweep failed', err);
     }
+    // After the chats, which are read at once: what is asked now holds its money until it is answered.
+    if (night && night !== 'under way') await night.ask();
     // --- Organization sweep — after the memory sweep, best-effort. ---
     try {
       await runOrgSweep(deps, { dryRun: opts.dryRun, trigger: opts.trigger });
     } catch (err) {
       warn('org sweep failed', err);
     }
-    // --- Reconciliation (§4c) — cross-source memory adjudication, best-effort,
-    // LAST so its journal actions land in the same nightly entry. ---
+    // --- The memory check's answers, best-effort, last of the memory phases so that its changes
+    // land in the same nightly entry. ---
     try {
-      await runReconcile(deps, { dryRun: opts.dryRun, trigger: opts.trigger });
+      if (night === 'under way') { /* The other sweep's. */ }
+      else if (night) await night.finish();
+      else if (deps.config.memoryCheckEnabled === true) console.log('[curator] memory check: no part of a dry run; preview it with check-memories');
     } catch (err) {
-      warn('reconcile failed', err);
+      warn('memory check failed', err);
     }
     // --- Dossier rebuilds (#714) — after the memory phases, so tonight's memories are in: the
     // dossiers whose note says `dossier: on-change` and that are behind, at most 5, from the daily
@@ -2415,7 +2476,8 @@ async function runSweepInContext(deps: CoreDeps, opts: SweepOpts): Promise<Curat
   if (!opts.dryRun) {
     const label = opts.trigger === 'scheduled' ? 'nightly sweep'
       : opts.trigger === 'cli' ? 'CLI sweep' : 'on-demand sweep';
-    await writeJournalSafe(deps, { kind: 'all-unjournaled' }, label);
+    // The entry read in the morning is the one that asks.
+    await writeJournalSafe(deps, { kind: 'all-unjournaled' }, label, opts.trigger === 'scheduled');
   }
   return results;
 }
@@ -2488,6 +2550,9 @@ export async function triggerCuration(
   return runSweep(deps, { dryRun: args.dryRun, preview: args.preview ?? false, force: args.force, trigger, limit: args.limit ?? null });
 }
 
+/** What an on-demand sweep's own runs are recorded under. */
+const ON_DEMAND_SWEEP = 'On-demand sweep';
+
 /** A curate-project-wiki call answered without waiting for the curation. */
 export interface QueuedCuration {
   readonly status: 'queued' | 'in_progress';
@@ -2526,8 +2591,11 @@ export async function startOnDemandCuration(
   if (project === null) {
     const limit = args.limit ?? null;
     const queued = builds.start(key, 'on-demand sweep', null,
-      recordingFailure(deps, 'On-demand sweep', trigger, () => runSweep(deps, { ...opts, limit })),
-      recordingInterruption(deps, 'On-demand sweep', trigger));
+      recordingFailure(deps, ON_DEMAND_SWEEP, trigger, () => onRecord(deps, ON_DEMAND_SWEEP, opts, 'sweep', record => {
+        record.started(ON_DEMAND_SWEEP);
+        return runSweep(deps, { ...opts, limit });
+      })),
+      recordingInterruption(deps, ON_DEMAND_SWEEP, trigger));
     return queued.started
       ? { status: 'queued', project, queued_at: queued.build.since, detail: `Queued a sweep of the active project wikis`
         + `${limit === null ? '' : ` (at most ${limit})`}. It can take a while; curator-status shows each outcome. `

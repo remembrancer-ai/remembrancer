@@ -62,6 +62,16 @@ describe('settings as features, over MCP (#756)', () => {
     }
   });
 
+  it('says when nobody knows what the memory check\'s model costs, so that it does not run', async () => {
+    const h = handlers();
+    const check = async () => (parse(await h['get-settings']({ domain: 'curator' })).data.features as Row[]).find(r => r.feature === 'checking-memories')!;
+    expect((await check()).notices).toBeUndefined();
+    await h['update-settings']({ domain: 'curator', patch: { memoryCheckEnabled: true, memoryCheckModel: 'Alpha' } });
+    expect((await check()).notices).toEqual([expect.stringMatching(/^Alpha has no price in its model note, .* nothing is checked at night/)]);
+    await h['update-settings']({ domain: 'curator', patch: { memoryCheckEnabled: false } });
+    expect((await check()).notices).toBeUndefined();
+  });
+
   it('follows the stored settings: a change through update-settings shows in the feature and its notices', async () => {
     const h = handlers();
     await h['update-settings']({ domain: 'curator', patch: { memorySweepEnabled: true } });
@@ -71,12 +81,16 @@ describe('settings as features, over MCP (#756)', () => {
       notices: ['memorySweepEnabled is on, but memorySweepTypes and memorySweepPaths are both empty, so the sweep reads no notes'],
     });
 
-    await h['update-settings']({ domain: 'curator', patch: { memorySweepTypes: ['meeting'] } });
+    await h['update-settings']({ domain: 'curator', patch: { memoryCheckEnabled: true, memorySweepTypes: ['meeting'] } });
     rows = parse(await h['get-settings']({ domain: 'curator' })).data.features as Row[];
     const notes = rows.find(r => r.feature === 'memories-from-notes')!;
     expect(notes.state).toEqual({ id: 'on', label: 'On' });
     expect(notes.notices).toBeUndefined();
-    expect(notes.summary).toMatch(/^changed meeting notes, up to 50 notes and 10 memories a night \(3 per note\), re-checking a note's memories when it changes; Claude Sonnet 4\.6, 4,000 tokens a call$/);
+    expect(notes.summary).toBe('changed meeting notes, up to 50 notes a night, 3 memories from each; Claude Sonnet 4.6, 4,000 tokens a call');
+    await h['update-settings']({ domain: 'curator', patch: { memoryCheckEnabled: false } });
+    rows = parse(await h['get-settings']({ domain: 'curator' })).data.features as Row[];
+    expect(rows.find(r => r.feature === 'memories-from-notes')!.summary)
+      .toMatch(/^changed meeting notes, up to 50 notes and 10 memories a night \(3 per note\); Claude Sonnet 4\.6, 4,000 tokens a call$/);
   });
 
   it('reads the vault map: no project status field turns the stale-project nudge off', async () => {

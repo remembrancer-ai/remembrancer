@@ -64,6 +64,12 @@ describe('which model each job uses (#568)', () => {
     expect(modelKeyChain('curator', 'fieldGuessModel')).toEqual(['fieldGuessModel']);
   });
 
+  it('checks memories on the model that reads notes, unless it has its own', () => {
+    expect(modelKeyChain('curator', 'memoryCheckModel')).toEqual(['memoryCheckModel', 'memorySweepModel', 'model']);
+    expect(row(table({ curator: { memorySweepModel: '[[Beta]]' } }), 'memory-check'))
+      .toMatchObject({ source: 'inherited', inherited_from: 'memorySweepModel', model: { title: 'Beta' } });
+  });
+
   it('declares a fallback on every nullable Curator model setting, and only there', () => {
     for (const d of CURATOR_DESCRIPTORS) {
       const nullableModel = d.type.kind === 'model-ref' && d.type.nullable === true;
@@ -150,7 +156,7 @@ describe('which model each job uses (#568)', () => {
     const after = table({ curator: { model: '[[Claude Sonnet 4.6]]', memorySweepModel: '[[Beta]]' } });
     const moved = modelJobChanges(before, after);
     const inheriting = MODEL_JOBS.filter(job => job.domain === 'curator' && job.key !== null
-      && job.key !== 'memorySweepModel' && modelKeyChain('curator', job.key).at(-1) === 'model' && job.key !== 'model')
+      && !modelKeyChain('curator', job.key).includes('memorySweepModel') && modelKeyChain('curator', job.key).at(-1) === 'model' && job.key !== 'model')
       .map(job => job.job);
     expect(moved.map(m => m.job).sort()).toEqual(inheriting.sort());
     expect(moved.find(m => m.job === 'wiki-pages')).toEqual({ job: 'wiki-pages', label: 'Wiki pages', from: 'Alpha', to: 'Claude Sonnet 4.6' });

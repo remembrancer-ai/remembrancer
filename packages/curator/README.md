@@ -211,6 +211,7 @@ Curator exposes these tools:
 | `type-notes` | `curate:trigger` | Give untyped notes a type each, chosen by a model from the note's own text: preview the count, a sample and the cost, run it under its own dollar limit, follow it, and undo it. See [Typing notes on demand](#typing-notes-on-demand) |
 | `guess-memory-subjects` | `curate:trigger` | Have a model name who or what each memory with no subjects is about: preview the count, a sample of up to 100 memories with how each name would resolve and the cost, run it under its own dollar limit, follow it, and undo it. See [Naming who memories are about](#naming-who-memories-are-about) |
 | `extract-memories` | `curate:trigger` | Read a chosen set of notes for durable facts, as the nightly memory sweep does with changed notes: preview the count, the facts a sample of notes would give and both shares of the cost (the model's and the Engine's checks), run it under its own dollar limit, follow it, and undo it. See [Memories from chosen notes](#memories-from-chosen-notes) |
+| `check-memories` | `curate:trigger` | Ask for the nightly memory check now: preview its changes with nothing written, take them all or all but some, run it and have the changes made as it goes, follow it, and take a run or one memory back. See [The memory check](#the-memory-check) |
 | `build-dossier` | `curate:trigger` | Build or rebuild a person's or a company's dossier, a captured wiki page named "<Name> Dossier" written from the memories about them and the notes that link to them, each line dated and sourced. `dry_run` (the default) is free; a live build is one call from the daily cap (two when the subject has rules on what may be said: the second checks the lines), queued so the call replies at once. See [Dossiers](#dossiers) |
 | `remove-dossier` | `curate:trigger` | Remove a dossier: delete its page through the Engine (one undo operation, returned with the call that brings it back) and forget its record. Takes the note or the page; `dry_run` (the default) says which page would go. Refuses a page that is not a dossier, and one being built. See [Dossiers](#dossiers) |
 | `refresh-wiki-page` | `curate:trigger` | Rebuild that one page, given the preview's guard, a request UUID, and `confirm_paid: true`. One paid model call; a sub-page with rules on what to say also gets a check of them after each draft, and one more draft if the first breaks a rule, so at most four |
@@ -252,6 +253,21 @@ A project wiki follows its project note, not its title. When a project is rename
 the wiki's registration and its title-keyed state (pause flag, corrections, page requests,
 evidence manifest, deferred creates) to the new title. This happens at the next sweep or
 curation of that project, or as soon as a title-based tool names the project by its new title.
+
+When the Engine's `merge-nodes` folds a project into another, Curator drops the merged project's
+registration, pause flag and page requests, and gives its active corrections to the kept project.
+It looks for such projects at startup and every 15 minutes: registered ones whose note is gone and
+that the Engine logged as merged. This makes no model call, and the kept wiki is not refreshed.
+
+Curator never registers the kept project itself. If only the merged project had a wiki, its pages
+are the kept project's now, but nothing maintains them until `create-project-wiki` registers it.
+That finds the pages and queues a build. Keeping the project that has the wiki avoids the step.
+Undoing the merge in the Engine does not bring the registration back either, and
+`create-project-wiki` does. A dossier's record moves to the kept note while its page is still
+there, and is dropped when it is not.
+
+A project deleted any other way, or merged in Obsidian, keeps its registration until
+`remove-wiki`. Topic wikis are not followed.
 
 The server serializes all of its work through one `CurationQueue`, so its scheduled and
 on-demand curations never overlap. The queue is in-process: a CLI run has its own and can
@@ -363,7 +379,7 @@ maps onto the model's own thinking budget. Rules, each checked before any paid c
 is known to stop at a budget, which so far means a Qwen model on OpenRouter (`qwen/…`): the
 answer keeps a quarter of the call's output limit, at least 1,000 tokens, and reasoning may
 use the rest (`src/llm/reasoning-budget.ts`). It covers every call, not only the wiki
-stages: memory and conversation sweeps, conversation capture, reconciliation, the
+stages: memory and conversation sweeps, conversation capture, the memory check, the
 organization sweep, dossiers, evals. It replaces the effort the call would have sent, as a
 set budget does; a call with reasoning turned off (`none`) or a limit under 2,000 tokens is
 sent as before, and so is every other model. DeepSeek V4.1 Flash is left out because it was
@@ -490,7 +506,7 @@ midnight UTC. Curator treats that limit as a second budget:
     gives no reset time, the stop lasts at most an hour.
 - **Wikis.** The refused wiki is `skipped_budget`, so no failure hold follows. While the wiki
   models' provider is stopped, sweeps start no paid wiki work.
-- **Sweep stages.** The memory, conversation, org and reconcile stages stop at the first budget
+- **Sweep stages.** The memory, conversation, org and memory-check stages stop at the first budget
   refusal of either kind. They report one line, and the items they did not reach are deferred,
   not counted as errors.
 
@@ -515,7 +531,8 @@ and the next run on the same inputs resumes at the first missing stage. Topic wi
 checkpointed: a topic run records its evidence selections as each stage runs, which reuse would
 skip. "Same inputs" covers the
 evidence, the existing wiki, the planning and page models, limits and prompts, and whether
-provenance capture is on. Any change starts over. With provenance capture, a finished page's
+provenance capture is on. Another note that only links to one the build read is no change. Any
+other change starts over. With provenance capture, a finished page's
 staged derivation is left for that next run instead of being failed. The page is reused only
 while that derivation is still staged and its lease runs past the reuse margin; otherwise it
 is generated again. Nothing reaches the vault until a run writes the whole wiki. A
@@ -786,14 +803,16 @@ The daily sweep runs in a single queue and performs these phases in order:
 5. Apply the configured project-staleness policy: a project whose wiki has not been
    rebuilt in `staleProjectDays` gets the `staleProjectStatus` status (`backlog` by
    default). An empty `staleProjectStatus` turns this off.
-6. Run the opt-in memory and conversation-memory sweeps.
+6. Run the opt-in memory and conversation-memory sweeps. With the memory check on
+   (`memoryCheckEnabled`), the questions about new notes go out here, after the chats are read.
 7. Run the opt-in organization sweep.
-8. Reconcile near-duplicate or contradictory memories (`reconcileEnabled`, on by default).
-   A pair the Engine marks `subjects_apart` (two memories about different things of one
-   kind) is never sent to the model or merged; it is recorded as kept apart (#718).
+8. With the memory check on, use the answers about the notes and check memories: see
+   [The memory check](#the-memory-check). This waits for answers for up to two hours.
 9. Run the opt-in link sweep, when it is on the daily schedule (below).
 10. Refresh the canonical memory projection.
-11. Append the Curator journal entry.
+11. Append the Curator journal entry: what the memory check changed that is news, up to three questions
+    only you can settle, then what each function did. The other memory changes are folded at the end.
+    While the memory check is off and memories wait for it, a line says so, once a month.
 
 Phases 3 to 5 run only when `wikiReconciliationMode` is `live`. Its default is `off` (see
 [Scheduled wiki mutation safety](#scheduled-wiki-mutation-safety)), so with default
@@ -1168,11 +1187,80 @@ job), stopping and continuing, and the journal all hold. What is its own:
 - **Checked** with a stand-in for the model only, before its first preview on the real
   vault.
 
+### The memory check
+
+`memoryCheckEnabled` has a model read the memories that may be wrong beside the
+notes that can settle them: each one's own source, the newest notes about the same thing, and the
+memories nearest to it. It takes the place of three older checks: the merge check when a memory is
+saved, the nightly comparison of similar memories and the re-check of a note's memories when the
+note changed. Those compared memories with each other and never opened a note.
+
+**On or off.** A new install starts with it on. An install from before the check starts with it off: ask
+for a preview (`check-memories`, below), look at the changes, say which ones you disagree with, and turn
+it on when you trust it. Nothing changes at night, and nothing is spent on it, until then.
+
+**What it may do.** Leave a memory as it is, reword it, bring it up to date from a newer note, mark
+it as over ("until <date>", with what replaced it), or mark it as open for you to settle. It retires
+a memory only when it repeats another or its own source never said it. What you said yourself is
+never changed, nor what you have shown in every chat, and nothing newer changes a rule. The Engine decides what a verdict may do
+(`packages/engine/src/memories/check-pass.ts`), so a wrong answer from the model can't go past that.
+Every change can be undone, except that a memory retired because you had ruled out what it says comes back only with your word.
+
+**Each night,** after the notes and chats are read:
+1. New notes are compared with what is remembered, and the memories they put in doubt go in line.
+2. The memories in line are checked: those a new note, an edited note or a chat raised, then those
+   never checked, the ones chats have shown first. One that stands is checked again after 90 days,
+   or 30 while chats still show it.
+3. It stops at `memoryDailyBudgetCents` (30) for the day. That covers the Curator's memory work: reading
+   notes and chats, the checks, and any comparison the Engine makes for what the Curator saves. What you
+   say in a chat is compared as it is saved; the Engine pays for that, and it is counted apart.
+   `dailyBudgetCents` still holds over everything.
+
+One night's memory work goes on at a time: a second sweep started meanwhile leaves memories alone.
+
+**Half price.** On Anthropic's own API the work goes out as message batches, which cost half and
+usually come back within the hour. The night waits for them for up to two hours. What comes later is
+picked up every 15 minutes and used then, and a batch the provider has no answers to after three days
+is given up (after 29, if it couldn't be asked).
+An answer that is paid for is kept until it has been used, also when the Engine is away meanwhile.
+Other providers are asked call by call, at the full price.
+
+**Which model.** `memoryCheckModel`, else `memorySweepModel`, else `model`. It was chosen and measured
+on Claude Haiku 5.5: about 0.1 cent a memory in a batch. On a dearer model the same limit covers fewer
+memories. A note or a chat is never read in part: one whose reading could cost more than the whole
+night's limit stays unread, and the journal names it; one there is no room for tonight waits, and
+shorter ones go ahead. A note too long to compare is skipped, with a line in the log. The check counts
+as off with a model whose price isn't known (the limit couldn't hold), whose provider has no key, or on
+which checking one memory could cost more than the night's limit; `check-memories` `status` says why.
+New memories are then compared as they are saved, as with the check off.
+
+**By hand:** `check-memories`.
+- `preview` checks and changes nothing (at most 50 changes and 30 cents unless you say otherwise). It
+  looks at about three memories for each change still wanted, then at more, until it has them.
+  `status` lists each proposed change with its old and new wording and the passage it rests on.
+- `apply` makes them, less the ones in `except`, once all of the run's answers are in. A memory or a
+  note that changed since is left alone.
+- `run` makes the changes as it goes. What it finds past its number of changes waits for `apply`.
+- `undo` takes back a whole run, a nightly one included, or single memories. A run that is still going
+  stops: it asks nothing more, and the provider is told to stop on what is still out.
+
+These runs count toward `runDailyBudgetCents`, not the nightly limit. The journal has one line for
+each change.
+
+**With the check off,** a new memory is compared with the others when it is saved, and nothing checks
+it after that until someone runs `check-memories`. The comparison at save time also stays on wherever
+the check hasn't run in the last three days, so a stopped Curator leaves no gap.
+
+**What the older nightly comparison had left open** is not lost. Its verdicts that two memories differ,
+or that you brought one back, stop the check from merging those two. The pairs it could not settle go
+in line for the check, 100 a night; with the check off, 100 each time `check-memories` runs without
+named memories.
+
 ### Memories from chosen notes
 
-The nightly memory sweep reads the notes that changed, at most 50 a night, and keeps at
-most 25 facts (`memorySweepExtractionCap`, `memorySweepCap`): sized for a vault that is
-caught up. It reads the newest notes first, by when the vault first saw each note, so what the
+The nightly memory sweep reads the notes that changed, at most 50 a night, and, with the memory
+check off, keeps at most 25 facts (`memorySweepExtractionCap`, `memorySweepCap`): sized for a vault
+that is caught up. It reads the newest notes first, by when the vault first saw each note, so what the
 caps leave for a later night is the oldest: an old note that a small edit (a link the link sweep
 added, say) just touched waits behind recent meetings. A newly organized vault of a few thousand notes would take months, and the only
 way round it was raising those caps by hand. `extract-memories` (#659) reads a set of
@@ -1196,11 +1284,15 @@ decisions, 2026-11-20):
   read again at night until it changes. The Engine's `query-nodes` returns each note's
   `content_hash` when asked (`select`), so this is known from the listing.
 - **The same call per note** (`extractNoteFacts`, shared with the sweep): the sweep's
-  prompt, its ALREADY KNOWN block, the owner's name, the note's date, and the note's
-  earlier facts to re-check. Facts its text no longer supports are retired, as at night.
+  prompt, the owner's name and the note's date. A
+  memory whose quote is not in the note word for word is left out and counted (`unquoted`;
+  `left_out` in the preview's sample). The note's earlier facts are not in the call: they go in line
+  for the memory check. With the nightly check off they stay as they are until someone runs
+  `check-memories`.
   `facts_per_note` defaults to `memorySweepNoteCap` (3) and goes up to 10. There is no cap
   on facts per run: the limit is the brake.
-- **One limit pays for both shares.** Each memory a run writes is checked by the Engine's
+- **One limit pays for both shares.** Where the nightly check runs, it compares what a run writes with
+  what is there, and the Engine's share is nothing. Elsewhere each memory a run writes is checked by the Engine's
   consolidation model against the memories already there, on the Engine's key. The run
   names itself on every `create-memory` (its ref, the source `memory-extraction-run` and
   the purpose `memory-consolidation-run`), so the Engine records each check under that
@@ -1216,7 +1308,7 @@ decisions, 2026-11-20):
   It is an estimate, not a ceiling: a check against many close memories (a busy project)
   costs more than the average, by about a third on the first production run (#707).
 - **Minutes.** The preview's `estimated_minutes` is the sample's model time per note for
-  every note, plus about 20 seconds for each expected fact: the Engine writes a run's
+  every note, plus, where the Engine compares each memory as it is saved, about 20 seconds for each expected fact: the Engine writes a run's
   memories one at a time, each with its check, and the sample times only the model's
   calls. The first two production runs took 14 and 26 seconds a memory (#707).
 - **`types` means all of them.** query-nodes reads several kinds in `types` as a note
@@ -1224,7 +1316,8 @@ decisions, 2026-11-20):
   or leave `types` out to take every kind the sweep reads; when such a query matches
   nothing, `scope_note` says why (#707).
 - **The Engine's key running out** stops the run, as it stops the sweep: the rest would be
-  added unchecked. Memories already added that way wait for `replay-memory-consolidation`.
+  added unchecked. Memories already added that way wait for the memory check
+  (`check-memories`, or the night's own).
 - **Undo** (newest memory first, by id, then the facts it retired): a memory the run wrote is retired if it is still live,
   the memories it replaced come back if each is still retired in its favour, and the note
   it came from is no longer marked read (if the ledger still holds the text the run read),
@@ -1280,8 +1373,11 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   whose day has passed (a deadline gone by, a meeting held) to History unless a newer source
   says it is still open (owner, 2026-11-21). No privacy filter.
 - **Past facts in History** (#717; owner, 2026-11-21: "yes, 10 newest", contradictions only).
-  A dossier also reads the 10 newest memories about the note that a newer memory contradicted
-  (`list-memories subject_of` with `expire_reasons`), each with the memory that replaced it.
+  A dossier also reads the 10 newest memories about the note that a newer memory contradicted,
+  each with the memory that replaced it: since #903 these are ended memories (live, with an end,
+  read among the subject's memories), and before it, memories retired as contradicted
+  (`list-memories subject_of` with `expire_reasons`). An ended fact nothing replaced, and an
+  ended rule, are left out.
   An update is no past fact: the newer memory says everything the older did, and a hand edit
   records the same reason; nor is a duplicate or a deletion. A contradiction is either a change
   ("works at Northwind", then "works at Contoso") or a correction ("an internal colleague", then
@@ -1503,8 +1599,7 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
 
 The safe default is `off`. Change the value in `Settings/Curator/Wikis.md` only after reviewing
 manual and scheduled dry-run output. The setting does not override explicit on-demand tool
-arguments. It is also separate from `reconcileEnabled`, which controls memory-pair
-reconciliation.
+arguments.
 
 ## How curation stays safe
 
@@ -1605,7 +1700,7 @@ Dataview query:
 | `paused` | Paused; nothing changed since its last build |
 | `paused-behind` | Paused, and its notes changed since its last build: a refresh would change it |
 | `building` | A build is under way |
-| `failed` | The last build started and did not finish |
+| `failed` | The last build started and did not finish. A paused wiki keeps its paused status instead, unless no build has ever written it |
 
 `wiki_curated_at` beside it is the last build. Sub-pages carry no status.
 
@@ -1680,6 +1775,21 @@ The package keeps two hard boundaries:
 
 1. Open-ended narrative synthesis belongs in Curator; Engine remains deterministic.
 2. Curator mutates vault state only through typed Engine MCP methods in `src/engine.ts`.
+
+**A build cut off by a crash** (#873), a kill or a power loss is reported after the restart. Every
+live wiki build is recorded in the Curator's database (`wiki_builds`) before it is queued and
+removed when it ends. At startup, and every 15 minutes after, a build whose process is gone gets:
+
+- an error run, which `curator-status` with `project` shows as the wiki's latest. It says whether the
+  build had started, what it had spent as far as the ledger knows, and how to build the wiki again;
+- a line in the server log and a Curator Journal entry of its own ("restart: <wiki>"), written with no
+  model call;
+- `failed` on a home left at `building`, or a paused wiki's own status.
+
+Nothing is started again by itself, since the build may have been paid for. One that had written its
+pages before the stop is recorded as written. An on-demand sweep, and a create still waiting for its
+turn in the queue, are reported the same way. A build that a normal shutdown gives up on is recorded
+as the Curator stops.
 
 ## State, observability, and spend
 
@@ -1836,7 +1946,7 @@ npm run eval:capture -w vault-curator -- --live --fixture partially-captured-ans
 npm run eval:field-guess-live -w vault-curator
 ```
 
-To compare models for the memory, reconcile and typing jobs in one table, run
+To compare models for the memory, memory-check and typing jobs in one table, run
 `npm run eval:models -- --models "<ref>,<ref>" --runs 3` from the repository root
 (`docs/model-prompts.md`, "Comparing models for a job"). `eval:extraction` and
 `eval:conversation` take `--judge-model "<ref>"` to keep one judge across models.

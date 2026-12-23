@@ -8,13 +8,22 @@ import { interpretSchema } from '../src/viz-interpret.js';
 
 /**
  * The viz prompts' examples come from the vault map (#449). With the map at its defaults, or read
- * from an Engine older than the map, every prompt and schema is the text from before the map.
+ * from an Engine older than the map, every prompt and schema is the default text below.
  */
 
-// The rules block as it was before the map (main at 9fa25d25).
-const RULES_BEFORE_THE_MAP = `- kind: table (compare fields in columns), kanban (cards grouped by a field), list (simple checkbox view), calendar (month grid plotted by a date field). Default to table; use kanban when the request implies grouping, calendar when it centers on dates.
+// The rules block with the map at its defaults. #890 rewrote how a field is filtered (2026-12-20).
+const DEFAULT_RULES = `- kind: table (compare fields in columns), kanban (cards grouped by a field), list (simple checkbox view), calendar (month grid plotted by a date field). Default to table; use kanban when the request implies grouping, calendar when it centers on dates.
 - title: short human label for the card header, e.g. 'tasks · status != done'.
-- query: query-nodes arguments. types (array) scopes to node types; fields holds per-field operator filters ({"status":{"eq":"open"}} — operators: eq, ne, one_of, exists, contains, gt, gte, lt, lte, includes); query is free-text hybrid search — topical text ONLY, never a substitute for a field filter; also available: path_prefix, title_contains, sort_by (title|file_mtime|indexed_at), sort_order, limit.
+- query: query-nodes arguments. types (array) scopes to node types, spelled as in the vocabulary; several show the notes of any of them. Leave it out only when the request names no kind of note. fields holds per-field filters ({"status":{"eq":"open"}}); query is free-text hybrid search — topical text ONLY, never a substitute for a field filter (names, dates and times such as "this week" or "upcoming" are field filters); a request for a topic that names no kind of note is the topic in query, with no types; also available: path_prefix (a folder, e.g. "Projects/"), title_contains, sort_by (title|file_mtime|indexed_at, or a field of the type), sort_order, limit.
+- How a field is filtered depends on its kind, given after its name in the vocabulary. Any other operator finds nothing:
+  - enum: eq, ne, one_of.
+  - string: contains, eq, ne, one_of.
+  - number: eq, ne, one_of, gt, gte, lt, lte.
+  - date: eq, ne, gt, gte, lt, lte.
+  - boolean: eq true or false.
+  - list: includes, with one value ({"includes":"<value>"}).
+  - link (names another note: a person, a company, a project): contains, with the name as the request gives it ({"contains":"<name>"}).
+  - any kind: exists true (has a value) or false (empty).
 - Dates are ISO YYYY-MM-DD strings. For a day that should move with the calendar, write $today, with whole days added or taken off when needed ($today+7d, $today-1d), as the value of eq, ne, gt, gte, lt or lte; the view fills in the real day each time it is read, so it stays right tomorrow. Use it for every relative phrase: due today is {"eq":"$today"}, overdue is {"lt":"$today"}, the next seven days is {"gte":"$today","lt":"$today+7d"}. Write a fixed date only when the request names one (today's date is below).
 - display_fields: the 2-4 fields that matter for this view (8 max).
 - group_by: the field rows are grouped by: a kanban's columns (kanban defaults to status), or a table's or list's sections, one per value (only when asked for; omit it for no sections). date_field: the calendar's date field — required for kind calendar. end_date_field: optional, for items that run from one date to another (a start and an end): the date field where each item ends; the item then shows on every day between.
@@ -31,29 +40,34 @@ const SCHEMA_BEFORE_THE_MAP = {
     query: {
       type: 'object',
       additionalProperties: true,
-      description: 'query-nodes arguments: types, fields (operator filters), query (hybrid search), path_prefix, path_dir, sort_by, sort_order, limit, offset, title_contains, title_eq, and other query-nodes args (join_filters, without_*, references, node_ids, modified_since, link_counts). A table that sorts or filters by a link count shows the Links in / Links out / Unresolved links columns.',
+      description: 'query-nodes arguments: types, fields (operator filters), query (hybrid search), path_prefix, path_dir, sort_by, sort_order, limit, offset, title_contains, title_eq, and other query-nodes args (join_filters, without_*, references, node_ids, modified_since, created_since, full_text, full_text_words, search_mode, link_counts, where). A table that sorts or filters by a link count shows the Links in / Links out / Unresolved links columns.',
       properties: {
-        types: { type: 'array', items: { type: 'string' } },
+        types: { type: 'array', items: { type: 'string' }, description: 'The view shows notes of any of these types.' },
         query: { type: 'string' },
         fields: { type: 'object' },
         path_prefix: { type: 'string' },
         path_dir: { type: 'string' },
-        sort_by: { type: 'string', enum: ['title', 'file_mtime', 'indexed_at', 'inlink_count', 'outlink_count', 'unresolved_link_count'] },
+        sort_by: { type: 'string', enum: ['title', 'file_mtime', 'indexed_at', 'created_at', 'inlink_count', 'outlink_count', 'unresolved_link_count'] },
         sort_order: { type: 'string', enum: ['asc', 'desc'] },
         limit: { type: 'number' },
         offset: { type: 'number' },
         title_contains: { type: 'string' },
         title_eq: { type: 'string' },
         join_filters: { type: 'array', items: { type: 'object' } },
-        without_joins: { type: 'array', items: { type: 'string' } },
+        without_joins: { type: 'array', items: { type: 'object' } },
         without_types: { type: 'array', items: { type: 'string' } },
         without_titles: { type: 'array', items: { type: 'string' } },
         without_fields: { type: 'array', items: { type: 'string' } },
         without_node_ids: { type: 'array', items: { type: 'string' } },
         without_path_prefix: { type: 'string' },
-        references: { type: 'array', items: { type: 'string' } },
+        references: { type: 'object', description: 'Notes linked to one note: {target, rel_type?, direction?}.' },
         node_ids: { type: 'array', items: { type: 'string' } },
         modified_since: { type: 'string' },
+        created_since: { type: 'string' },
+        full_text: { type: 'string', description: 'Exact text in the title or body.' },
+        full_text_words: { type: 'string', description: 'Whole words, in order, in the title or body.' },
+        without_title_contains: { type: 'string' },
+        search_mode: { type: 'string', enum: ['fts', 'semantic', 'hybrid'] },
       },
     },
     display_fields: { type: 'array', items: { type: 'string' }, description: 'Fields to show (max 8), e.g. ["status","due","project"].' },
@@ -85,25 +99,27 @@ const NONE: VizVaultNames = { ...OTHER, taskType: null, taskStatusField: null, d
 const NOW = new Date('2026-07-25T10:00:00');
 
 describe('with the vault map at its defaults', () => {
-  it('the rules block is the text from before the map', () => {
-    expect(VIZ_SPEC_RULES).toBe(RULES_BEFORE_THE_MAP);
-    for (const names of [undefined, DEFAULT_VAULT_NAMES, OLDER_ENGINE]) expect(vizSpecRules(names)).toBe(RULES_BEFORE_THE_MAP);
+  it('the rules block is the default text', () => {
+    expect(VIZ_SPEC_RULES).toBe(DEFAULT_RULES);
+    for (const names of [undefined, DEFAULT_VAULT_NAMES, OLDER_ENGINE]) expect(vizSpecRules(names)).toBe(DEFAULT_RULES);
   });
 
   it('the interpreter and board-plan prompts carry it unchanged', () => {
     for (const vault of [undefined, OLDER_ENGINE]) {
       const vocab = { types: [], ...(vault ? { vault } : {}) };
       expect(buildInterpretSystem(vocab, NOW)).toBe(buildInterpretSystem({ types: [] }, NOW));
-      expect(buildInterpretSystem(vocab, NOW)).toContain(`Spec rules:\n${RULES_BEFORE_THE_MAP}\n`);
-      expect(buildBoardPlanSystem(vocab, [], NOW)).toContain(`Spec rules (for add_viz / replace_viz specs):\n${RULES_BEFORE_THE_MAP}\n`);
+      expect(buildInterpretSystem(vocab, NOW)).toContain(`Spec rules:\n${DEFAULT_RULES}\n`);
+      expect(buildBoardPlanSystem(vocab, [], NOW)).toContain(`Spec rules (for add_viz / replace_viz specs):\n${DEFAULT_RULES}\n`);
     }
   });
 
   it('the present-viz schema is the schema from before the map', () => {
     expect(PRESENT_VIZ_SCHEMA).toEqual(SCHEMA_BEFORE_THE_MAP);
     expect(presentVizSchema(OLDER_ENGINE)).toEqual(SCHEMA_BEFORE_THE_MAP);
+    // The interpreter's is that one without `pin`, and with a sort by any field (#890).
     const { pin: _pin, ...props } = SCHEMA_BEFORE_THE_MAP.properties;
-    expect(interpretSchema(OLDER_ENGINE)).toEqual({ ...SCHEMA_BEFORE_THE_MAP, properties: props });
+    const sort_by = { type: 'string', description: 'title, file_mtime, indexed_at, or a field of the type.' };
+    expect(interpretSchema(OLDER_ENGINE)).toEqual({ ...SCHEMA_BEFORE_THE_MAP, properties: { ...props, query: { ...props.query, properties: { ...props.query.properties, sort_by } } } });
   });
 
   it('a kanban without group_by still fetches status', () => {
@@ -117,7 +133,7 @@ describe('with a vault\'s own names', () => {
   it('the examples use them and teach none of the default names', () => {
     const rules = vizSpecRules(OTHER);
     expect(rules).toContain(`e.g. 'todos · state != finished'.`);
-    expect(rules).toContain('({"state":{"eq":"doing"}} — operators:');
+    expect(rules).toContain('per-field filters ({"state":{"eq":"doing"}})');
     expect(rules).toContain("a kanban's columns (kanban defaults to state)");
     expect(rules).not.toMatch(/tasks|status|"open"|done/);
     expect(buildInterpretSystem({ types: [], vault: OTHER }, NOW)).toContain(rules);
@@ -152,7 +168,7 @@ describe('with none', () => {
   it('the examples are neutral', () => {
     const rules = vizSpecRules(NONE);
     expect(rules).toContain(`e.g. '<type> · <field> != <value>'.`);
-    expect(rules).toContain('({"<field>":{"eq":"<value>"}} — operators:');
+    expect(rules).toContain('per-field filters ({"<field>":{"eq":"<value>"}})');
     expect(rules).toContain("a kanban's columns (set it for kanban)");
     expect(rules).not.toMatch(/tasks|todos|status|state/);
     const p = presentVizSchema(NONE).properties;

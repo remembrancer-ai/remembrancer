@@ -3,8 +3,7 @@ import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestDb } from '../helpers/db.js';
 import { registerMemoriesTools } from '../../src/mcp/tools/memories.js';
-import { MemoryService, insertMemoryRow, insertMemoryVector, markConsolidationPending } from '../../src/memories/service.js';
-import { ConsolidationReplay } from '../../src/memories/consolidation-replay.js';
+import { MemoryService, insertMemoryRow, insertMemoryVector } from '../../src/memories/service.js';
 import { memoriesBearingOn } from '../../src/memories/bearing.js';
 import { parseMemoryNote, renderMemoryNote, validateParsedMemoryNote } from '../../src/memories/note-format.js';
 import type { Embedder } from '../../src/search/embedder.js';
@@ -271,29 +270,6 @@ describe('backfill-memory-dates (#706)', () => {
   });
 });
 
-describe('consolidation replay caps a verdict date at the note day (#706)', () => {
-  it("brings a contradiction's date after the note day back to it, for both memories", async () => {
-    const t = setup({
-      embeddings: {},
-      verdict: (input) => ({ operation: 'contradict', target_id: input.candidates[0]!.id, reason: 'moved', valid_at: '2026-12-01T00:00:00.000Z' }),
-    });
-    const now = '2026-01-01T00:00:00.000Z';
-    const base = { source: 'curator', scope: 'vault', node_id: null, category: null, metadata_json: null, created_at: now, updated_at: now, valid_at: now };
-    // Said in 2020, before the note, so the older-note guard lets the replay replace it.
-    const said = '2020-01-01T00:00:00.000Z';
-    const older = insertMemoryRow(db!, { ...base, created_at: said, updated_at: said, valid_at: said, content: 'older', evidence_kind: 'conversation', evidence_node_id: null, evidence_hash: null, evidence_ref: 'c#1' });
-    insertMemoryVector(db!, older, vec(0));
-    const replayed = insertMemoryRow(db!, { ...base, content: 'replayed', evidence_kind: 'note', evidence_node_id: 'old', evidence_hash: 'h', evidence_ref: null });
-    insertMemoryVector(db!, replayed, vec(at(0.2)));
-    markConsolidationPending(db!, replayed, 'test', now);
-    const replay = ConsolidationReplay.for(t.service);
-    await callTool(t.server, 'replay-memory-consolidation', { action: 'start', dry_run: false });
-    await replay.settled();
-    expect(t.row(replayed).valid_at).toBe(OLD_DAY);
-    expect(t.row(older).invalid_at).toBe(OLD_DAY);
-  });
-});
-
 describe('an older note does not replace what a chat said (#706 follow-up)', () => {
   const embeddings = { said: vec(0), noted: vec(at(0.2)) };
   /** A chat-drawn memory written at `writtenAt`, then a memory from the 2021 note the verdict aims at it. */
@@ -334,22 +310,5 @@ describe('an older note does not replace what a chat said (#706 follow-up)', () 
     const said = await t.fromChat('said');
     expect(said.data.operation).toBe('contradict');
     expect(t.row(noted.data.id).superseded_by).toBe(said.data.id);
-  });
-
-  it('replay keeps both when its memory is from a note older than the chat it would replace', async () => {
-    const t = setup({ embeddings: {}, verdict: (input) => ({ operation: 'contradict', target_id: input.candidates[0]!.id, reason: 'conflict' }) });
-    const now = '2026-11-01T00:00:00.000Z';
-    const base = { source: 'curator', scope: 'vault', node_id: null, category: null, metadata_json: null, created_at: now, updated_at: now, valid_at: now };
-    const said = insertMemoryRow(db!, { ...base, content: 'said', evidence_kind: 'conversation', evidence_node_id: null, evidence_hash: null, evidence_ref: 'c#1' });
-    insertMemoryVector(db!, said, vec(0));
-    const noted = insertMemoryRow(db!, { ...base, content: 'noted', valid_at: OLD_DAY, evidence_kind: 'note', evidence_node_id: 'old', evidence_hash: 'h', evidence_ref: null });
-    insertMemoryVector(db!, noted, vec(at(0.2)));
-    markConsolidationPending(db!, noted, 'test', now);
-    const replay = ConsolidationReplay.for(t.service);
-    await callTool(t.server, 'replay-memory-consolidation', { action: 'start', dry_run: false });
-    await replay.settled();
-    const status = await callTool(t.server, 'replay-memory-consolidation', {});
-    expect(status.data.outcomes).toMatchObject({ kept_both: 1, contradict: 0 });
-    expect(t.row(said).expired_at).toBeNull();
   });
 });

@@ -30,7 +30,7 @@ explicit approval first.
 
 ## Repository map
 
-Remembrancer (formerly Vault Engine) is one product with three deployable surfaces and
+Remembrancer (formerly Vault Engine) is one product with four deployable surfaces and
 shared libraries. Package, folder and tool names keep the old name; "vault" still means
 the user's folder of notes. New installs name their services `remembrancer-engine` and
 `remembrancer-curator`; an installation made before the rename keeps `vault-engine` and
@@ -43,11 +43,14 @@ notes, MCP tools and code keep their plain names.
 - `packages/curator` (`vault-curator`) — autonomous wiki/memory/organization service;
   an MCP client of the Engine and an MCP server for external callers.
 - `packages/obsidian-plugin` (`vault-obsidian`) — thin Obsidian client over HTTP.
+- `packages/web-app` (`@vault/web-app`) — the browser client. The Engine serves its built files
+  at `/app` and relays its Curator and model calls (`packages/engine/src/web-app/`); it changes
+  vault state only through MCP tools.
 - `packages/contract` (`@vault/contract`) — shared MCP response-envelope wire types;
   it has zero runtime dependencies.
 - `packages/query-core`, `packages/viz-ui`, `packages/board-core`,
   `packages/conversation-core`, `packages/chat-core`, `packages/chat-ui`,
-  `packages/settings-registry`, and `packages/pricing` — internal `@vault/*` libraries
+  `packages/client-core`, `packages/settings-registry`, and `packages/pricing` — internal `@vault/*` libraries
   composed by the surfaces.
 - `packages/mcp-app` (`@vault/mcp-app`) — the MCP App UIs the Engine serves with a tool
   result (query-nodes today), each built into one self-contained HTML file from

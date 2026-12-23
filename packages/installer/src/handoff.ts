@@ -16,6 +16,7 @@ import {
 import { withSpinner, type Prompter } from './prompter.js';
 import { engineTokenCommand, publicAccessGuide } from './public-access.js';
 import { dollars } from './review.js';
+import { SAMPLE_PROJECT, SAMPLE_THEME, sampleProjectNote } from './sample.js';
 import { mcpServerName, plannedUnits } from './service-manager.js';
 import { SORTING_REQUEST, sortingCommand, unsortedNotes, unsortedWords, type UnsortedNotes } from './sorting.js';
 import { saveState, type InstallState } from './state.js';
@@ -58,7 +59,8 @@ export async function runHandoffStage(deps: HandoffDeps, state: InstallState, pa
   const status = installerCommand(deps.host, 'status', plan.data_dir);
   // Verification's own search check: anything but a pass means the index is not ready.
   const searchReady = state.stages.verify?.checks.find(check => check.id === 'search')?.status === 'pass';
-  deps.prompter.note(firstThingToTry(plan, handoff.obsidian_plugin === 'installed', { status, searchReady }).join('\n'), 'First thing to try');
+  const sample = plan.vault ? await deps.host.pathExists(sampleProjectNote(plan.vault.path)) : false;
+  deps.prompter.note(firstThingToTry(plan, handoff.obsidian_plugin === 'installed', { status, searchReady }, sample).join('\n'), 'First thing to try');
   deps.prompter.note(nextSteps(plan, guide, status).join('\n'), 'Next steps');
 }
 
@@ -146,6 +148,8 @@ function connectSomething(plan: InstallState['plan'], plugin: ObsidianPluginOutc
   const [engineName, curatorName] = [mcpServerName(units.engine), mcpServerName(units.curator)];
   return [
     ...obsidianLines(plan, plugin, formerPlugin),
+    `In a browser: open http://localhost:${plan.services.engine_port}/app/ on this computer and sign in with ${curator ? 'Engine\'s' : 'the'} owner password, shown below. It has your notes, search, chat, boards${curator ? ', wikis' : ''} and every setting.`,
+    '',
     'An AI client on this computer: Claude Code signs in to each service with its owner password. Paste:',
     `  claude mcp add --transport http --scope user ${engineName} ${engine}`,
     `  claude mcp login ${engineName}`,
@@ -200,11 +204,15 @@ function obsidianLines(plan: InstallState['plan'], plugin: ObsidianPluginOutcome
  *
  * `search`: the status command, and whether the search index had finished when the install
  * was verified. Grouping similar notes needs it; the list of what is unsorted does not.
+ *
+ * `sample`: whether the vault holds the tidy sample (#610), whose project and theme are named.
+ * Nothing is built for it: the owner chose a suggestion over a paid build at install.
  */
 export function firstThingToTry(
   plan: InstallState['plan'],
   pluginInstalled: boolean,
   search: { status: string; searchReady: boolean } = { status: 'vault-installer status', searchReady: true },
+  sample = false,
 ): string[] {
   const map = plan.vault_map ?? null;
   const unsorted = unsortedNotes(plan.structure);
@@ -214,7 +222,14 @@ export function firstThingToTry(
     ? [`Its first build is a paid call that counts against Curator's daily cap (${dollars(plan.curator.daily_budget_cents)}).`]
     : [];
   const suggestion: string[] = [];
-  if (plan.curator && project?.type && project.from === 'vault') {
+  if (sample && plan.curator && project?.type) {
+    suggestion.push(
+      `Start a wiki for the fullest project in the sample. Ask Claude Code: "Create a project wiki for ${SAMPLE_PROJECT}."`,
+      ...(pluginInstalled ? [`Or, in Obsidian, open ${SAMPLE_PROJECT} and run "Remembrancer: Create project wiki".`] : []),
+      ...cost,
+      `For a wiki across all the projects, ask: "Make a topic wiki about ${SAMPLE_THEME}."`,
+    );
+  } else if (plan.curator && project?.type && project.from === 'vault') {
     suggestion.push(
       `Start a wiki for one of your projects. Ask Claude Code: "Create a project wiki for <one of your ${project.type} notes>."`,
       ...(pluginInstalled ? [`Or, in Obsidian, open one of your ${project.type} notes and run "Remembrancer: Create project wiki".`] : []),
@@ -228,7 +243,7 @@ export function firstThingToTry(
     );
   } else {
     suggestion.push(
-      'Search your notes. Ask Claude Code: "Search my notes for <something you wrote about>."',
+      `Search your notes. Ask Claude Code: "Search my notes for ${sample ? SAMPLE_THEME : '<something you wrote about>'}."`,
       ...(pluginInstalled ? ['Or, in Obsidian, run "Remembrancer: Search vault" from the command palette.'] : []),
     );
   }

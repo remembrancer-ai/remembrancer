@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ProviderSpendLimitError } from '../src/provider-limits.js';
-import { EXTRACT_TOOL, EXTRACT_SYSTEM_PROMPT, parseExtractedFacts, parseUnsupportedIds, buildExtractionUser, noteDate, noteDateLine } from '../src/memory-sweep.js';
+import { EXTRACT_SYSTEM_PROMPT, buildExtractionUser, noteDate, noteDateLine } from '../src/memory-sweep.js';
 import type { Memory } from '../src/types.js';
 import Database from 'better-sqlite3';
 import { ENGINE_KEY_SPENT_STOP, newestNotesFirst, runMemorySweep, SWEEP_EXTRACTION_CAP, type MemorySweepDeps } from '../src/memory-sweep.js';
@@ -12,11 +12,7 @@ import type { Config } from '../src/config.js';
 import type { LlmClient } from '../src/llm/types.js';
 import { renderCaptureBlock } from '../src/conversation-capture-markers.js';
 import { CONVERSATION_EXTRACT_SYSTEM_PROMPT } from '../src/conversation-sweep.js';
-import { ownerName } from '../src/memory-extract.js';
-
-const known: Memory[] = [
-  { id: 1, source: 'curator', scope: 'vault', node_id: null, content: 'Avery lives in Chicago', category: 'fact', created_at: 't', updated_at: 't' },
-];
+import { EXTRACT_TOOL, isQuotedFrom, noteFactsTool, ownerName, parseExtractedFacts, parseNoteFacts } from '../src/memory-extract.js';
 
 describe('parseExtractedFacts', () => {
   it('parses facts, defaults category, drops malformed, caps at noteCap', () => {
@@ -51,7 +47,7 @@ describe('parseExtractedFacts', () => {
       { content: 'Not text.', category: 'fact' },
     ]);
     expect(JSON.stringify(EXTRACT_TOOL.schema)).toContain('"true_since"');
-    expect(EXTRACT_SYSTEM_PROMPT).toContain('give that time in true_since as the note words it');
+    expect(EXTRACT_SYSTEM_PROMPT).toContain('that time as the note words it');
   });
 
   it('keeps a rule label, and the schema and prompt offer it (#626)', () => {
@@ -59,7 +55,7 @@ describe('parseExtractedFacts', () => {
       .toEqual([{ content: 'Never call it NCL', category: 'rule' }]);
     const facts = EXTRACT_TOOL.schema.properties as Record<string, { items: { properties: { category: { enum: string[] } } } }>;
     expect(facts.facts!.items.properties.category.enum).toEqual(['fact', 'preference', 'rule', 'note']);
-    expect(EXTRACT_SYSTEM_PROMPT).toContain('Give each one the category "rule".');
+    expect(EXTRACT_SYSTEM_PROMPT).toContain('category: "rule" when someone gives an instruction on what may or may not be said, shared or claimed');
     expect(CONVERSATION_EXTRACT_SYSTEM_PROMPT).toContain('Give each one the category "rule".');
   });
 
@@ -74,15 +70,14 @@ describe('parseExtractedFacts', () => {
     expect(out[2]!.subjects).toHaveLength(20);
     const facts = EXTRACT_TOOL.schema.properties as Record<string, { items: { properties: Record<string, unknown> } }>;
     expect(facts.facts!.items.properties.subjects).toMatchObject({ type: 'array', items: { type: 'string' } });
-    expect(EXTRACT_SYSTEM_PROMPT).toContain('by its full name as the note gives it');
-    expect(EXTRACT_SYSTEM_PROMPT).toContain('Never list the vault\'s owner');
+    expect(EXTRACT_SYSTEM_PROMPT).toContain('each by its full name as the note gives it. Never the vault\'s owner');
     expect(CONVERSATION_EXTRACT_SYSTEM_PROMPT).toContain('Never list the user.');
   });
 
   it('names the vault owner at the top of the request, when the vault map has one (#554)', () => {
     const note = { title: 'Standup', file_path: 'Meetings/standup.md', body: 'Body' };
-    expect(buildExtractionUser(note, [], 3, null, [], new Date(), undefined, 'Avery Stone')).toMatch(/^VAULT OWNER \(never a subject\): Avery Stone\nNOTE: Standup/);
-    expect(buildExtractionUser(note, [], 3, null)).toMatch(/^NOTE: Standup/);
+    expect(buildExtractionUser(note, 3, null, new Date(), undefined, 'Avery Stone')).toMatch(/^VAULT OWNER \(never a subject\): Avery Stone\nNOTE: Standup/);
+    expect(buildExtractionUser(note, 3, null)).toMatch(/^NOTE: Standup/);
     expect(ownerName('[[Avery Stone|me]]')).toBe('Avery Stone');
     expect(ownerName('  ')).toBeNull();
     expect(ownerName(null)).toBeNull();
@@ -95,38 +90,86 @@ describe('parseExtractedFacts', () => {
   });
 });
 
+describe('a note\'s facts carry its own words', () => {
+  const body = 'Dana Cole joined on 2026-03-02 as **lead engineer**.\n\n- [[Northwind Traders|Northwind]] pays yearly, "for now".\n- She is on leave through January 9.';
+
+  it('finds the words whatever their markup, links, letter case and line breaks', () => {
+    expect(isQuotedFrom('Dana Cole joined on 2026-03-02 as lead engineer.', body)).toBe(true);
+    expect(isQuotedFrom('northwind pays yearly, “for now”', body)).toBe(true);
+    expect(isQuotedFrom('[[Northwind Traders|Northwind]] pays yearly', body)).toBe(true);
+    expect(isQuotedFrom('lead engineer. Northwind pays', body)).toBe(true);
+    expect(isQuotedFrom('Dana Cole joined … as lead engineer', body)).toBe(true);
+  });
+
+  it('finds words as a reader sees them: Markdown links, footnotes, tags, entities and accents written in two ways', () => {
+    expect(isQuotedFrom('Acme pays yearly', '[Acme](https://acme.example/a_(b)) pays yearly.')).toBe(true);
+    expect(isQuotedFrom('[Acme](https://acme.example) pays yearly', '[Acme](https://acme.example) pays yearly.')).toBe(true);
+    expect(isQuotedFrom('Dana owns pricing and sales', 'Dana owns pricing[^1] and sales<br>Lee owns the rest')).toBe(true);
+    expect(isQuotedFrom('Acme & Sons pays', 'Acme &amp; Sons pays yearly')).toBe(true);
+    expect(isQuotedFrom('Ren\u00e9e Cole owns pricing', 'Rene\u0301e Cole owns pricing')).toBe(true);
+  });
+
+  it('finds words inside a sentence written without spaces, but not too few of them', () => {
+    expect(isQuotedFrom('東京に住んでいる', '田中さんは東京に住んでいる。')).toBe(true);
+    expect(isQuotedFrom('ทำงานที่กรุงเทพ', 'เขาทำงานที่กรุงเทพ')).toBe(true);
+    expect(isQuotedFrom('東京', '田中さんは東京に住んでいる。')).toBe(false);
+  });
+
+  it('does not find other words, words out of order, part of a word, or nothing', () => {
+    expect(isQuotedFrom('Dana Cole leads engineering', body)).toBe(false);
+    expect(isQuotedFrom('as lead engineer joined', body)).toBe(false);
+    expect(isQuotedFrom('ana Cole joined', body)).toBe(false);
+    expect(isQuotedFrom('Dana Cole joined … as chief engineer', body)).toBe(false);
+    expect(isQuotedFrom('…', body)).toBe(false);
+    // One word says nothing of what is claimed, and parts out of their order make a new sentence.
+    expect(isQuotedFrom('Northwind', body)).toBe(false);
+    expect(isQuotedFrom('lead engineer … Dana Cole joined', body)).toBe(false);
+  });
+
+  it('keeps what the note says of a fact, and drops one it does not say word for word', () => {
+    const { facts, unquoted } = parseNoteFacts({ facts: [
+      { content: 'Dana Cole is on leave through January 9.', quote: 'She is on leave through January 9', said_by: ' the note ', standing: 'settled', reach: 'Dana Cole', category: 'fact', subjects: ['Dana Cole'], until: '2027-01-09' },
+      { content: 'Dana Cole leads engineering.', quote: 'Dana leads engineering' },
+      { content: 'No words given.' },
+      { content: 'Northwind pays yearly.', quote: 'Northwind pays yearly', standing: 'certain', until: 'spring' },
+    ] }, body, 5);
+    expect(facts).toEqual([
+      { content: 'Dana Cole is on leave through January 9.', category: 'fact', subjects: ['Dana Cole'], quote: 'She is on leave through January 9', said_by: 'the note', standing: 'settled', reach: 'Dana Cole', until: '2027-01-09' },
+      { content: 'Northwind pays yearly.', category: 'fact', quote: 'Northwind pays yearly' },
+    ]);
+    expect(unquoted).toBe(2);
+  });
+
+  it('explains every field to an install whose own prompt may not, and sends the tested tool otherwise', () => {
+    const fields = (own: boolean) => Object.values(((noteFactsTool(own).schema.properties as Record<string, { items: { properties: Record<string, { description?: string }> } }>).facts!).items.properties);
+    expect(fields(true).every(field => field.description)).toBe(true);
+    expect(fields(false).filter(field => field.description)).toHaveLength(2);
+  });
+
+  it('caps the facts after the check, and reads nonsense as nothing', () => {
+    const given = { facts: [{ content: 'Made up.', quote: 'never said' }, { content: 'One.', quote: 'Dana Cole joined' }, { content: 'Two.', quote: 'Dana Cole joined' }] };
+    expect(parseNoteFacts(given, body, 1).facts.map(f => f.content)).toEqual(['One.']);
+    for (const nothing of [null, 'text', {}, { facts: 'x' }]) expect(parseNoteFacts(nothing, body, 3)).toEqual({ facts: [], unquoted: 0 });
+  });
+});
+
 describe('buildExtractionUser', () => {
   const note = { title: 'Standup 2026-07-08', file_path: 'Meetings/standup.md', body: 'Body text here' };
 
-  it('includes known block, title, path, cap, and body', () => {
-    const user = buildExtractionUser(note, known, 3, null);
-    expect(user).toContain('ALREADY KNOWN');
-    expect(user).toContain('- Avery lives in Chicago');
+  it('includes title, path, cap, and body, and no list of what is known', () => {
+    const user = buildExtractionUser(note, 3, null);
+    expect(user).not.toContain('ALREADY KNOWN');
     expect(user).toContain('NOTE: Standup 2026-07-08');
     expect(user).toContain('PATH: Meetings/standup.md');
     expect(user).toContain('at most 3 facts');
     expect(user).toContain('Body text here');
   });
 
-  it('omits the known block when there are no known memories', () => {
-    expect(buildExtractionUser(note, [], 3, null)).not.toContain('ALREADY KNOWN');
-  });
-
   it('truncates the body at bodyCharCap', () => {
     const long = { ...note, body: 'x'.repeat(100) };
-    const user = buildExtractionUser(long, [], 3, 10);
+    const user = buildExtractionUser(long, 3, 10);
     expect(user).toContain('x'.repeat(10) + '\n…[truncated]');
     expect(user).not.toContain('x'.repeat(11));
-  });
-
-  it('renders the verify block with ids, before ALREADY KNOWN (spec: re-verify block construction)', () => {
-    const prior = [{ id: 41, content: 'stale fact' }] as never;
-    const out = buildExtractionUser({ title: 'A', file_path: 'A.md', body: 'body' }, known, 3, null, prior);
-    expect(out).toContain('PREVIOUSLY EXTRACTED FROM THIS NOTE (verify)');
-    expect(out).toContain('[id 41] stale fact');
-    expect(out.indexOf('PREVIOUSLY EXTRACTED')).toBeLessThan(out.indexOf('ALREADY KNOWN'));
-    // no prior → no block (pre-existing calls unaffected)
-    expect(buildExtractionUser({ title: 'A', file_path: 'A.md', body: 'b' }, known, 3, null)).not.toContain('PREVIOUSLY EXTRACTED');
   });
 });
 
@@ -161,9 +204,9 @@ describe('note dates (old notes describe the past)', () => {
 
   it('puts the date line in the user block only when the note has a date', () => {
     const note = { title: 'Weekly Summary', file_path: 'Notes/w.md', body: 'b' };
-    expect(buildExtractionUser({ ...note, date: '2020-10-30' }, [], 3, null, [], now))
+    expect(buildExtractionUser({ ...note, date: '2020-10-30' }, 3, null, now))
       .toContain('PATH: Notes/w.md\nNOTE DATE: 2020-10-30 (about 6 years before today)\nPER-NOTE CAP');
-    expect(buildExtractionUser(note, [], 3, null, [], now)).not.toContain('NOTE DATE');
+    expect(buildExtractionUser(note, 3, null, now)).not.toContain('NOTE DATE');
   });
 
   it('tells the model to date facts from old notes that may have changed', () => {
@@ -172,28 +215,20 @@ describe('note dates (old notes describe the past)', () => {
   });
 });
 
-describe('parseUnsupportedIds', () => {
-  it('keeps only integer candidate ids', () => {
-    expect(parseUnsupportedIds({ unsupported_ids: [41, 999, 'x', 41.5] }, new Set([41, 42]))).toEqual([41]);
-    expect(parseUnsupportedIds({}, new Set([41]))).toEqual([]);
-    expect(parseUnsupportedIds(null, new Set())).toEqual([]);
-  });
-});
-
 describe('EXTRACT_TOOL schema', () => {
   it('uses only the Fireworks-safe schema subset', () => {
-    const json = JSON.stringify(EXTRACT_TOOL.schema);
-    for (const banned of ['oneOf', 'pattern', 'minLength', 'maxItems', 'anyOf']) {
-      expect(json).not.toContain(banned);
+    for (const tool of [EXTRACT_TOOL, noteFactsTool(), noteFactsTool(true)]) {
+      for (const banned of ['oneOf', 'pattern', 'minLength', 'maxItems', 'anyOf']) {
+        expect(JSON.stringify(tool.schema)).not.toContain(banned);
+      }
+      expect(tool.name).toBe('extract_memories');
     }
-    expect(EXTRACT_TOOL.name).toBe('extract_memories');
-    expect(EXTRACT_SYSTEM_PROMPT).toContain('durable');
   });
 });
 
 const USAGE = { input: 1, output: 1, cacheWrite: 0, cacheRead: 0 };
 
-interface FakeNote { id: string; title: string; file_path: string; body: string; hash: string; facts: string[]; mtime?: number; created?: number; fields?: Record<string, unknown> }
+interface FakeNote { id: string; title: string; file_path: string; body: string; hash: string; facts: string[]; quote?: string; mtime?: number; created?: number; fields?: Record<string, unknown> }
 
 function sweepConfig(over: Partial<Config> = {}): Config {
   return {
@@ -202,7 +237,6 @@ function sweepConfig(over: Partial<Config> = {}): Config {
     fieldGuessModelError: null, fieldGuessCap: 25, fieldGuessMaxTokens: 2000,
     memorySweepEnabled: true, memorySweepTypes: ['meeting'], memorySweepPaths: [],
     memorySweepCap: 10, memorySweepNoteCap: 3, memorySweepMaxTokens: 4000, memorySweepModel: null, memorySweepSince: null,
-    reverifyEnabled: true, reconcileEnabled: true, reconcilePairCap: 10, reconcileModel: null,
     ...over,
   } as Config;
 }
@@ -215,10 +249,7 @@ function fakes(
   opts: {
     truncated?: boolean;
     createError?: Error;
-    priorFacts?: Record<string, Array<{ id: number; content: string }>>;
-    expireError?: Error;
-    priorFetchError?: Error;
-    pendingMerge?: number | Error;
+    readAgainError?: Error;
   } = {},
 ) {
   const writes: Array<Record<string, unknown>> = [];
@@ -235,25 +266,15 @@ function fakes(
       truncated: opts.truncated ?? false,
     }),
     listMemoriesWithTotal: async () => ({ memories: [], total: 5 }),
-    consolidationPendingTotal: async () => {
-      if (opts.pendingMerge instanceof Error) throw opts.pendingMerge;
-      return opts.pendingMerge ?? 0;
-    },
     getNode: async (id: string) => {
       const n = notes.find(x => x.id === id);
       if (!n) throw new Error('missing');
       return { id: n.id, title: n.title, types: [], fields: n.fields ?? {}, body: n.body, metadata: { content_hash: n.hash } };
     },
-    listMemories: async (f: { evidence_node_id?: string }) => {
-      calls.push(`listMemories:${f.evidence_node_id}`);
-      if (opts.priorFetchError) throw opts.priorFetchError;
-      return (opts.priorFacts?.[f.evidence_node_id ?? ''] ?? []).map(p => ({
-        id: p.id, content: p.content, source: 'curator', scope: 'vault', updated_at: 'T',
-      }));
-    },
-    expireMemory: async (a: { id: number; reason: string }) => {
-      calls.push(`expire:${a.id}:${a.reason}`);
-      if (opts.expireError) throw opts.expireError;
+    noteReadAgain: async (id: string) => {
+      calls.push(`read-again:${id}`);
+      if (opts.readAgainError) throw opts.readAgainError;
+      return 1;
     },
     createMemory: async (args: Record<string, unknown>) => {
       calls.push(`create:${args.content as string}`);
@@ -262,16 +283,14 @@ function fakes(
       return { id: writes.length };
     },
   } as unknown as Engine;
-  const llm: LlmClient & { unsupported?: number[] } = {
-    unsupported: undefined,
+  const llm: LlmClient = {
     structuredCall: async (req) => {
       llmCallCount += 1;
       users.push(req.user);
       const n = notes.find(x => req.user.includes(`NOTE: ${x.title}`));
       return {
         output: {
-          facts: (n?.facts ?? []).map(content => ({ content })),
-          ...(llm.unsupported ? { unsupported_ids: llm.unsupported } : {}),
+          facts: (n?.facts ?? []).map(content => ({ content, quote: n!.quote ?? n!.body.split('\n')[0] })),
         },
         usage: USAGE,
       };
@@ -289,40 +308,6 @@ function db(): Database.Database {
 function deps(engine: Engine, llm: LlmClient, config: Config, d?: Database.Database): MemorySweepDeps {
   return { engine, llm, config, queue: new CurationQueue(), db: d };
 }
-
-describe('memory sweep merge backlog (#354)', () => {
-  const note: FakeNote = { id: 'a', title: 'A', file_path: 'Meetings/A.md', body: 'body a', hash: 'ha', facts: ['Fact from A'] };
-  const run = async (pendingMerge?: number | Error) => {
-    const f = fakes([note], pendingMerge === undefined ? {} : { pendingMerge });
-    const summary = vi.fn();
-    const recorder = { setContext: () => {}, summary } as unknown as MemorySweepDeps['recorder'];
-    const result = await runMemorySweep({ ...deps(f.engine, f.llm, sweepConfig(), db()), recorder }, { dryRun: false, trigger: 'scheduled' });
-    return { result, line: summary.mock.calls[0]?.[1] as string, metadata: summary.mock.calls[0]?.[2] as Record<string, unknown> };
-  };
-
-  it('shows the memories still waiting for a replay in the summary and its metadata', async () => {
-    const { result, line, metadata } = await run(12);
-    expect(result.pendingMerge).toBe(12);
-    expect(line).toContain('12 waiting for replay-memory-consolidation');
-    expect(metadata['pendingMerge']).toBe(12);
-  });
-
-  it('adds nothing to the line when the backlog is empty', async () => {
-    const { line, metadata } = await run(0);
-    expect(line).not.toContain('replay-memory-consolidation');
-    expect(metadata['pendingMerge']).toBe(0);
-  });
-
-  it('finishes the sweep when the count is unavailable', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const { result, line, metadata } = await run(new Error('engine down'));
-      expect(result).toMatchObject({ written: 1, pendingMerge: null });
-      expect(line).not.toContain('replay-memory-consolidation');
-      expect('pendingMerge' in metadata).toBe(false);
-    } finally { warn.mockRestore(); }
-  });
-});
 
 describe('runMemorySweep', () => {
   const noteA: FakeNote = { id: 'a', title: 'A', file_path: 'Meetings/A.md', body: 'body a', hash: 'ha', facts: ['Fact from A'] };
@@ -388,7 +373,7 @@ describe('runMemorySweep', () => {
 
     it('stops at the first spent-key warning: the note is ledgered, the rest deferred, no provider text kept', async () => {
       const f = fakes(notes());
-      failMergesFrom(f, 2, 'consolidation failed, so this memory was added without merging and queued for replay-memory-consolidation: 403 Key limit exceeded (daily limit). Manage it using <url> $1.00 of $1.00 used');
+      failMergesFrom(f, 2, 'consolidation failed, so this memory was added without merging and put in line for the nightly check: 403 Key limit exceeded (daily limit). Manage it using <url> $1.00 of $1.00 used');
       const d = db();
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       try {
@@ -404,7 +389,7 @@ describe('runMemorySweep', () => {
 
     it('counts any other failure and keeps going', async () => {
       const f = fakes(notes());
-      failMergesFrom(f, 1, 'consolidation failed, so this memory was added without merging and queued for replay-memory-consolidation: no JSON object in consolidation response');
+      failMergesFrom(f, 1, 'consolidation failed, so this memory was added without merging and put in line for the nightly check: no JSON object in consolidation response');
       const d = db();
       const r = await runMemorySweep(deps(f.engine, f.llm, sweepConfig(), d), { dryRun: false, trigger: 'scheduled' });
       expect(f.llmCalls()).toBe(4);
@@ -516,22 +501,6 @@ describe('runMemorySweep', () => {
       { id: 'd', title: 'D', file_path: 'D.md', file_mtime: 5, created_at: 0 },
     ];
     expect([...refs].sort(newestNotesFirst).map(r => r.id)).toEqual(['b', 'c', 'a', 'd']);
-  });
-
-  it('re-verify: a run-cap-deferred note still expires its unsupported priors (expiry precedes the cap check)', async () => {
-    // Mirrors the run-cap test above (cap 1, noteA fits + noteB overflows and defers),
-    // plus a prior fact on noteB reported unsupported — deferral withholds noteB's
-    // NEW facts, but its stale-prior expiry must still happen this run.
-    const f = fakes([noteA, noteB], { priorFacts: { b: [{ id: 41, content: 'stale fact about B' }] } });
-    f.llm.unsupported = [41];
-    const d = db();
-    const res = await runMemorySweep(deps(f.engine, f.llm, sweepConfig({ memorySweepCap: 1 }), d), { dryRun: false, trigger: 'scheduled' });
-    expect(res.written).toBe(1);          // note A fits (1 fact, cap 1)
-    expect(res.deferred).toBe(1);         // note B deferred whole
-    expect(res.expired).toBe(1);          // B's stale prior still retires despite deferral
-    expect(f.calls).toContain('expire:41:evidence-changed');
-    expect(ledgerHash(d, 'b')).toBeUndefined(); // deferred → unledgered → retried next run
-    expect(lastSweepAt(d)).toBeNull();    // incomplete pass → watermark not advanced
   });
 
   it('dry-run: previews only — no writes, no ledger, no watermark', async () => {
@@ -712,57 +681,36 @@ describe('runMemorySweep', () => {
     expect(res.errors).toBeGreaterThan(0);
   });
 
-  it('re-verify: expires unsupported prior facts (evidence-changed) BEFORE persisting new ones', async () => {
-    const f = fakes([noteA], { priorFacts: { a: [{ id: 41, content: 'stale fact' }, { id: 42, content: 'still-good fact' }] } });
-    f.llm.unsupported = [41]; // harness knob: structuredCall returns { facts, unsupported_ids: [41] }
-    const res = await runMemorySweep(deps(f.engine, f.llm, sweepConfig(), db()), { dryRun: false, trigger: 'scheduled' });
-    expect(res).toMatchObject({ written: 1, expired: 1, reverifiedNotes: 1, errors: 0 });
-    const expireIdx = f.calls.indexOf('expire:41:evidence-changed');
-    const createIdx = f.calls.findIndex(c => c.startsWith('create:'));
-    expect(expireIdx).toBeGreaterThanOrEqual(0);
-    expect(expireIdx).toBeLessThan(createIdx); // expire BEFORE persist
-    expect(f.calls).not.toContain('expire:42:evidence-changed');
-  });
-
-  it('re-verify: ids outside the candidate list are discarded (validation posture)', async () => {
-    const f = fakes([noteA], { priorFacts: { a: [{ id: 41, content: 'prior' }] } });
-    f.llm.unsupported = [41, 999];
-    const res = await runMemorySweep(deps(f.engine, f.llm, sweepConfig(), db()), { dryRun: false, trigger: 'scheduled' });
-    expect(res.expired).toBe(1);
-    expect(f.calls.filter(c => c.startsWith('expire:'))).toEqual(['expire:41:evidence-changed']);
-  });
-
-  it('re-verify: an expiry failure counts as an error and leaves the note unledgered', async () => {
-    const f = fakes([noteA], { priorFacts: { a: [{ id: 41, content: 'prior' }] }, expireError: new Error('engine down') });
-    f.llm.unsupported = [41];
+  it('puts what a note gave before in line for the memory check, before what it gives now is saved', async () => {
+    const f = fakes([noteA]);
     const d = db();
-    const res = await runMemorySweep(deps(f.engine, f.llm, sweepConfig(), d), { dryRun: false, trigger: 'scheduled' });
-    expect(res.errors).toBeGreaterThan(0);
-    expect(ledgerHash(d, 'a')).toBeUndefined(); // retries next run
+    expect(await runMemorySweep(deps(f.engine, f.llm, sweepConfig(), d), { dryRun: false, trigger: 'scheduled' })).toMatchObject({ written: 1, errors: 0 });
+    expect(f.calls).toEqual(['read-again:a', 'create:Fact from A']);
+    expect(ledgerHash(d, 'a')).toBe('ha');
+
+    const failing = fakes([noteA], { readAgainError: new Error('engine down') });
+    const d2 = db();
+    expect(await runMemorySweep(deps(failing.engine, failing.llm, sweepConfig(), d2), { dryRun: false, trigger: 'scheduled' })).toMatchObject({ written: 1, errors: 1 });
+    expect(ledgerHash(d2, 'a')).toBeUndefined(); // read again next time, so that they are
+
+    const dry = fakes([noteA]);
+    await runMemorySweep(deps(dry.engine, dry.llm, sweepConfig(), db()), { dryRun: true, trigger: 'scheduled' });
+    expect(dry.calls).toEqual([]);
   });
 
-  it('re-verify: a prior-facts fetch failure fails the note BEFORE extraction (Decision 6)', async () => {
-    const f = fakes([noteA], { priorFetchError: new Error('engine down') });
+  it('sends each fact with the note\'s words for it, and leaves out one the note does not say', async () => {
+    const said: FakeNote = { ...noteA, body: 'Dana Cole runs the pilot.', facts: ['Dana Cole runs the pilot.'], quote: 'Dana Cole runs the pilot' };
+    const madeUp: FakeNote = { ...noteB, facts: ['Lee Park runs the pilot.'], quote: 'Lee Park runs the pilot' };
+    const f = fakes([said, madeUp]);
     const d = db();
-    const res = await runMemorySweep(deps(f.engine, f.llm, sweepConfig(), d), { dryRun: false, trigger: 'scheduled' });
-    expect(res.errors).toBeGreaterThan(0);
-    expect(f.llmCalls()).toBe(0);                              // no extraction call for the note
-    expect(f.calls.some(c => c.startsWith('create:'))).toBe(false); // and so no persist
-    expect(ledgerHash(d, 'a')).toBeUndefined();                 // retries next run
-  });
-
-  it('re-verify: reverifyEnabled=false fetches no priors and expires nothing', async () => {
-    const f = fakes([noteA], { priorFacts: { a: [{ id: 41, content: 'prior' }] } });
-    await runMemorySweep(deps(f.engine, f.llm, sweepConfig({ reverifyEnabled: false }), db()), { dryRun: false, trigger: 'scheduled' });
-    expect(f.calls.filter(c => c.startsWith('listMemories:') || c.startsWith('expire:'))).toEqual([]);
-  });
-
-  it('re-verify: dry-run adjudicates but never expires', async () => {
-    const f = fakes([noteA], { priorFacts: { a: [{ id: 41, content: 'prior' }] } });
-    f.llm.unsupported = [41];
-    const res = await runMemorySweep(deps(f.engine, f.llm, sweepConfig(), db()), { dryRun: true, trigger: 'scheduled' });
-    expect(f.calls.filter(c => c.startsWith('expire:'))).toEqual([]);
-    expect(res.expired).toBe(0);
+    const summary = vi.fn();
+    const recorder = { setContext: () => {}, summary } as unknown as MemorySweepDeps['recorder'];
+    const res = await runMemorySweep({ ...deps(f.engine, f.llm, sweepConfig(), d), recorder }, { dryRun: false, trigger: 'scheduled' });
+    expect(res).toMatchObject({ written: 1, unquoted: 1, errors: 0 });
+    expect(f.writes).toHaveLength(1);
+    expect(f.writes[0]).toMatchObject({ content: 'Dana Cole runs the pilot.', evidence: { kind: 'note', node_id: 'a', hash: 'ha', quote: 'Dana Cole runs the pilot' } });
+    expect(ledgerHash(d, 'b')).toBe('hb'); // read, with nothing worth keeping
+    expect(summary.mock.calls[0]?.[1]).toContain('1 dropped because the note does not say it in those words');
   });
 });
 

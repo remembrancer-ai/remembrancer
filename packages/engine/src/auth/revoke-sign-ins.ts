@@ -14,7 +14,7 @@ export interface RevokedSignIns {
 
 /**
  * End every connection made through the sign-in page: revoke the tokens of every client
- * that is not a service client, and delete the authorization codes still waiting to be
+ * that is not a service client, sign every browser out of the web app, and delete the authorization codes still waiting to be
  * exchanged. Service tokens are left alone.
  *
  * Changing the owner password does not do this. A token issued under the old password
@@ -24,7 +24,8 @@ export interface RevokedSignIns {
  */
 export function revokeSignIns(db: Database.Database): RevokedSignIns {
   return db.transaction((): RevokedSignIns => {
-    const live = 'revoked = 0 AND substr(client_id, 1, length(@prefix)) != @prefix';
+    // A web app sign-in carries the app's service id but came through the owner password.
+    const live = "revoked = 0 AND (type = 'web' OR substr(client_id, 1, length(@prefix)) != @prefix)";
     const { clients } = db.prepare(`SELECT COUNT(DISTINCT client_id) AS clients FROM oauth_tokens WHERE ${live}`)
       .get({ prefix: SERVICE_PREFIX }) as { clients: number };
     const tokens = db.prepare(`UPDATE oauth_tokens SET revoked = 1 WHERE ${live}`).run({ prefix: SERVICE_PREFIX }).changes;

@@ -277,6 +277,8 @@ export interface StripState {
   sort_order: "asc" | "desc";
   limit: number;
   link_counts?: LinkCountRules;
+  /** The folder the view's notes are in (`path_prefix`); absent when none is set (#890). */
+  path_prefix?: string;
 }
 
 /** An incoming query-nodes arg fragment the UI carries VERBATIM: visible as a

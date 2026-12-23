@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { sanitizeQueryArgs, sanitizeVizInput, createPresentVizTool, deriveVizTitle, synthesizeVizSpec, vizArgs, PRESENT_VIZ_SCHEMA, type VizSpec } from '../src/viz-emit.js';
+import { presentedViz, sanitizeQueryArgs, sanitizeVizInput, createPresentVizTool, deriveVizTitle, synthesizeVizSpec, vizArgs, PRESENT_VIZ_SCHEMA, type VizSpec } from '../src/viz-emit.js';
 import { boardProvider } from '../src/context/providers.js';
 import { interpretSchema } from '../src/viz-interpret.js';
 
@@ -314,5 +314,52 @@ describe('days that follow today are Engine\'s to read (#843)', () => {
       : envelope({ ok: true, data: { nodes: [], total: 0 }, warnings: [] }));
     await boardProvider.build({ call: call as never, manifest: { activeBoardId: 'b1' }, state: { doc: false, board: true, nodes: [] }, estimateTokens: text => text.length });
     expect(call.mock.calls.filter(([name]) => name === 'query-nodes').map(([, args]) => args['fields'])).toEqual([spec.query.fields]);
+  });
+});
+
+describe('a chat view of several types (#890)', () => {
+  const any = { any: [{ types: ['task'] }, { types: ['project'] }] };
+  const input = (query: Record<string, unknown>) => ({ kind: 'table', title: 'Both', query, display_fields: ['status'] });
+
+  it('shows notes of any of them: the tool counts what the card then draws', async () => {
+    const asked: Array<Record<string, unknown>> = [];
+    const tool = createPresentVizTool(async (_name, args) => {
+      asked.push(args);
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, data: { nodes: [], total: 46 }, warnings: [] }) }] };
+    });
+    const given = input({ types: ['task', 'project'], fields: { status: { eq: 'in-progress' } } });
+    const output = await tool.execute!(given as never, {} as never) as { ok: boolean; data: { count: number } };
+    expect(output.data.count).toBe(46);
+    expect(asked[0]).toMatchObject({ where: any, fields: { status: { eq: 'in-progress' } } });
+    expect(asked[0]).not.toHaveProperty('types');
+    const parts: Array<{ data: { spec: VizSpec } }> = [];
+    emitVizParts({ write: (part) => { parts.push(part as never); } }, [{ toolCallId: 'c', toolName: 'present-viz', input: given, output }], () => {});
+    expect(parts[0]!.data.spec.query).toEqual({ where: any, fields: { status: { eq: 'in-progress' } } });
+  });
+
+  it('leaves one type a list, keeps another condition beside several, and refuses more than Engine takes', () => {
+    expect(presentedViz(input({ types: ['task'] }))).toMatchObject({ spec: { query: { types: ['task'] } } });
+    const where = { any: [{ fields: { due: { exists: true } } }, { fields: { scheduled: { exists: true } } }] };
+    expect(presentedViz(input({ types: ['task', 'project'], where }))).toMatchObject({ spec: { query: { where: { all: [where, any] } } } });
+    expect(presentedViz(input({ types: Array.from({ length: 9 }, (_, i) => `t${i}`) }))).toEqual({ error: 'a view can show at most 8 types' });
+  });
+
+  it('a card made from a query-nodes call keeps every condition of it, one added later too (#899)', () => {
+    const call = { full_text: 'sign-off', full_text_words: 'Ark', created_since: '2026-12-01', without_title_contains: ['draft'],
+      query: 'plan', search_mode: 'semantic', sort_by: 'created_at', sort_order: 'desc', some_later_filter: { a: 1 } };
+    expect(synthesizeVizSpec({ ...call, include_fields: ['status'], select: ['title'] })).toMatchObject({ query: call, display_fields: ['status'] });
+    expect(synthesizeVizSpec({ ...call, include_fields: ['status'], select: ['title'] })!.query).toEqual(call);
+  });
+
+  it('present-viz keeps them too, and drops an argument Engine does not have', () => {
+    const query = { types: ['task'], full_text: 'sign-off', created_since: '2026-12-01', sort_by: 'created_at', references: { target: 'Atlas', rel_type: 'project' } };
+    expect(presentedViz(input({ ...query, made_up: 1 }))).toMatchObject({ spec: { query } });
+    expect((presentedViz(input({ ...query, made_up: 1 })) as { spec: VizSpec }).spec.query).not.toHaveProperty('made_up');
+  });
+
+  it('a card made from a query-nodes call keeps its where, or it would show every note', () => {
+    expect(synthesizeVizSpec({ where: any, fields: { status: { eq: 'open' } } })).toMatchObject({ title: 'task + project', query: { where: any, fields: { status: { eq: 'open' } } } });
+    // The call itself is left as it was: its card shows the rows the model was given.
+    expect(synthesizeVizSpec({ types: ['task', 'project'] })?.query).toEqual({ types: ['task', 'project'] });
   });
 });

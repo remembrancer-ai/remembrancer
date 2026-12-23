@@ -11,14 +11,14 @@ import { DEFAULT_TYPE_KEY, resolveTypeKey, setTypeKey } from './parser/type-key.
 import {
   upgradeToPhase2, upgradeToPhase3, upgradeToPhase4, upgradeToPhase6, upgradeToVersionStamps,
   addCreatedAt, upgradeForContentChangedAt, upgradeForOverrides, upgradeForAiGuessableFields, upgradeToEnumGroups, ensureMetaTable, upgradeForResolvedTargetId,
-  addUndoTables, addNodeTypesSortOrder, addSchemaUndoSnapshots, addGlobalFieldUndoSnapshots, addUndoLinkBindings, addUndoMemorySubjects,
+  addUndoTables, addNodeTypesSortOrder, addSchemaUndoSnapshots, addGlobalFieldUndoSnapshots, addUndoLinkBindings, addUndoMemorySources, addUndoMemorySubjects,
   addUiHints, upgradeForAttachmentTranscripts, upgradeForMaterializedTranscripts,
   upgradeForArchiveLog, upgradeForExtractionCacheLastUsed, upgradeBoardsStore,
   upgradeBoardLinksStore, resetBoardsAfterSingleViewSplit, upgradeConversationsStore, upgradeConversationLinks, addUsageEvents,
   upgradeToMemories, upgradeToMemoriesV2, upgradeToMemoriesV3, upgradeToRicherFts,
   upgradeToMemoryNoteReceipts,
   upgradeToMemoryHistory,
-  upgradeToMemoryConsolidationPending, upgradeToMemoryChangedBy, upgradeToMemorySubjects, upgradeToMemoryMergeScores, upgradeToOAuthReuseTimes,
+  retireMemoryConsolidationPending, upgradeToMemoryChangedBy, upgradeToMemoryOwnerWord, upgradeToMemorySubjects, upgradeToMemoryMergeScores, upgradeToMemorySources, upgradeToMemoriesForQuestions, upgradeToMemoryChecks, upgradeToOAuthReuseTimes,
   upgradeToFallbackEvents,
   dropRetiredNodeFacts,
   upgradeToProvenance,
@@ -31,6 +31,7 @@ import { parseArgs } from './transport/args.js';
 import { sendConsoleToStderr } from './transport/stdio-logs.js';
 import { startHttpTransport } from './transport/http.js';
 import { createAuthSchema } from './auth/schema.js';
+import { webAppConfigFromEnv } from './web-app/config.js';
 import { ownerPasswordWarning, validateAuthEnv } from './auth/env.js';
 import { fullIndex, indexProgressLog } from './indexer/indexer.js';
 import { rereadTypeKeyValues, typesRereadLog } from './indexer/types-reread.js';
@@ -42,6 +43,7 @@ import { startNormalizer, runNormalizerSweep } from './sync/normalizer.js';
 import { startUndoCleanup } from './undo/cleanup.js';
 import { editSessions } from './undo/edit-session.js';
 import { startMaintenance } from './db/maintenance.js';
+import { startNoteLinesSync } from './search/note-lines.js';
 import { startDeepgramConfirmations } from './usage/deepgram-confirm.js';
 import { startOpenRouterReconciliation } from './usage/openrouter-reconcile.js';
 import { IndexMutex } from './sync/mutex.js';
@@ -69,6 +71,7 @@ import { backfillProviderPricedEstimates } from './usage/provider-priced-estimat
 import { startUsageCsvReports } from './usage/csv-reports.js';
 import { createConsolidator } from './mcp/tools/memory-consolidation.js';
 import { wikiTimeZone } from './wiki/today.js';
+import { markEarlierOwnerWordsOnce } from './memories/earlier-owner-words.js';
 import { MemoryService } from './memories/service.js';
 import { MergeScoreRecorder } from './memories/merge-scores.js';
 import { MemoryNoteReceipts } from './memories/note-receipts.js';
@@ -80,7 +83,7 @@ import {
   ModelCatalog, resolveEngineModelEntry as resolveEntryFromCatalog,
 } from './settings/models.js';
 import { SettingsIngest } from './settings/ingest.js';
-import { seedSettingsOnBoot, seedModelsOnBoot, migrateVisionSettingsOnBoot, warnStaleEnv } from './settings/seed.js';
+import { seedSettingsOnBoot, seedModelsOnBoot, migrateVisionSettingsOnBoot, startMemoryCheckOnNewInstall, warnStaleEnv } from './settings/seed.js';
 import { setMemoryNotePath, setSettingsChangeHook, setSettingsNoteResolver, setToolWriteHook } from './settings/hook.js';
 import { safeVaultPath } from './pipeline/safe-path.js';
 import { sha256 } from './indexer/hash.js';
@@ -125,6 +128,7 @@ addSchemaUndoSnapshots(db);
 addGlobalFieldUndoSnapshots(db);
 addUndoLinkBindings(db);
 addUndoMemorySubjects(db); // memory subjects a merge moved, for its undo (#554)
+addUndoMemorySources(db); // and the memory sources
 addUiHints(db);
 upgradeForAttachmentTranscripts(db);
 upgradeForMaterializedTranscripts(db);
@@ -141,9 +145,18 @@ upgradeToMemoriesV2(db);
 upgradeToMemoriesV3(db);
 upgradeToMemoryNoteReceipts(db); // durable-memory markdown projection ledger
 upgradeToMemoryHistory(db); // reactivation + in-place edit history (#300)
-upgradeToMemoryConsolidationPending(db); // memories added without consolidation, for replay (#346)
 upgradeToMemoryChangedBy(db); // which chat client last wrote a memory (#532)
+upgradeToMemoryOwnerWord(db); // what the owner settled, which no automatic check changes
+{
+  // Once: what they had already ruled on in the memory note and in chats keeps counting.
+  const earlier = markEarlierOwnerWordsOnce(db);
+  if (earlier && earlier.marked > 0) console.log(`[memories] ${earlier.marked} memories marked as already settled by the owner: ${JSON.stringify(earlier.by)}`);
+}
 upgradeToMemorySubjects(db); // what each memory is about (#554)
+upgradeToMemoriesForQuestions(db); // always_show, when each was shown, the note lines
+upgradeToMemoryChecks(db); // when each was last checked against its sources, and what is due
+retireMemoryConsolidationPending(db); // those a failed merge check left uncompared go in line for it
+upgradeToMemorySources(db); // a source's own words, and further sources
 upgradeToMemoryMergeScores(db); // merge scores of the record-only trial (#775)
 upgradeToOAuthReuseTimes(db); // when a token was revoked and a code exchanged (#533)
 upgradeToProvenance(db); // independent retained-input domain
@@ -208,6 +221,7 @@ const resolveMemoryConsolidationEntry = () =>
 // engine domain empty and mark it seeded, permanently skipping the real
 // first-boot migration. Gate them behind !args.normalize.
 if (!args.normalize) {
+  startMemoryCheckOnNewInstall(db);
   seedSettingsOnBoot(db, settingsService, process.env as Record<string, string | undefined>);
   warnStaleEnv(process.env as Record<string, string | undefined>);
 }
@@ -460,6 +474,7 @@ const memoryService = new MemoryService(db, {
   ...(embedderRef ? { embedder: embedderRef } : {}),
   ...(memoryConsolidator ? { consolidator: memoryConsolidator } : {}),
   ...(mergeScores ? { mergeScores } : {}),
+  settingsDir,
 });
 // Memory note ingest: compose the existing settings change hook so both
 // SettingsIngest and MemoryNoteIngest see watcher events; each filters exact
@@ -626,6 +641,8 @@ let normalizer = startNormalizer(vaultPath, db, writeLock, syncLogger, {
 });
 let undoCleanup = startUndoCleanup(db, { retentionHours: settingsService.engine().undoRetentionHours });
 const editSessionSweep = editSessions.startSweep();
+const noteLines = startNoteLinesSync(db, settingsDir);
+settingsService.onChange('vault', noteLines.again);
 let maintenance = startMaintenance(db, dbPath, {
   enabled: settingsService.engine().backupsEnabled,
   backupIntervalHours: settingsService.engine().backupIntervalHours,
@@ -721,11 +738,13 @@ if (args.transport === 'http' || args.transport === 'both') {
   const weakPassword = ownerPasswordWarning(authEnv.ownerPassword);
   if (weakPassword) console.warn(`[vault-engine] ${weakPassword}`);
   createAuthSchema(db);
+  const webApp = webAppConfigFromEnv(process.env as Record<string, string | undefined>);
+  for (const warning of webApp.warnings) console.warn(`[vault-engine] ${warning}`);
   await startHttpTransport(serverFactory, args.port, {
     db,
     ownerPassword: authEnv.ownerPassword,
     issuerUrl: authEnv.issuerUrl,
-  }, { vaultPath, dir: attachmentDir });
+  }, { vaultPath, dir: attachmentDir }, { webApp: webApp.config });
 }
 
 async function shutdown(): Promise<void> {
@@ -747,6 +766,7 @@ async function shutdown(): Promise<void> {
   await mutex.onIdle();
   await embeddingIndexer?.drain();
   mergeScores?.stop();
+  noteLines.stop();
   await embedderRef?.shutdown();
   db.close();
   process.exit(0);

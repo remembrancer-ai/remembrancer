@@ -1,5 +1,5 @@
 import type { LinkCountKind, QueryArgs, ServerSortBy } from "@vault/query-core";
-import { LINK_COUNT_COLUMN, LINK_COUNT_COLUMNS, LINK_COUNT_KINDS, LINK_COUNT_LABEL, isLinkCountColumn, isServerSortBy, linkCountKindOf, queryUsesLinkCounts, widgetForField } from "@vault/query-core";
+import { anyTypeWhere, anyTypesOf, LINK_COUNT_COLUMN, LINK_COUNT_COLUMNS, LINK_COUNT_KINDS, LINK_COUNT_LABEL, isLinkCountColumn, isServerSortBy, linkCountKindOf, queryUsesLinkCounts, widgetForField } from "@vault/query-core";
 import type { Schema } from "@vault/query-core";
 import { DEFAULT_VIEW_VOCABULARY, calendarDateFields, namedFields, viewStatusField, type ViewVocabulary } from "./view-vocabulary.js";
 
@@ -184,6 +184,8 @@ export const SORT_OPTIONS: readonly SortOption[] = [
   { key: 'file_mtime:desc', label: 'Newest first',    sort_by: 'file_mtime', sort_order: 'desc' },
   { key: 'file_mtime:asc',  label: 'Oldest first',     sort_by: 'file_mtime', sort_order: 'asc'  },
   { key: 'indexed_at:desc', label: 'Recently indexed', sort_by: 'indexed_at', sort_order: 'desc' },
+  { key: 'created_at:desc', label: 'Recently added', sort_by: 'created_at', sort_order: 'desc' },
+  { key: 'created_at:asc',  label: 'First added',    sort_by: 'created_at', sort_order: 'asc'  },
   { key: 'title:asc',       label: 'Title A–Z',   sort_by: 'title',      sort_order: 'asc'  },
   { key: 'title:desc',      label: 'Title Z–A',   sort_by: 'title',      sort_order: 'desc' },
   { key: 'inlink_count:asc',  label: 'Fewest links in',  sort_by: 'inlink_count',  sort_order: 'asc'  },
@@ -373,8 +375,25 @@ export function groupsByDay(field: string, types: readonly string[], schemas: Re
   return values.length > 0 && values.every((v) => typeof v === 'string' && ISO_DAY_START.test(v));
 }
 
+/** The types a view's query shows: its `types`, or the several it names as "any of" (#890). */
+export function specTypes(query: Record<string, unknown>): string[] {
+  const types = Array.isArray(query.types) ? query.types : anyTypesOf(query.where) ?? [];
+  return types.filter((t): t is string => typeof t === 'string');
+}
+
+/** The view limited to other types, its filters and columns kept (#890): one type, notes of any of
+ *  several, or every type. A filter on a field the new types don't share stays in the query, and shows
+ *  as one that can only be removed. */
+export function specWithTypes(spec: VizSpec, types: readonly string[]): VizSpec {
+  const { types: _types, where, ...query } = spec.query;
+  const others = where === undefined || anyTypesOf(where) ? {} : { where };
+  const limit = types.length > 1 ? { where: anyTypeWhere(types) } : { ...others, ...(types.length === 1 ? { types: [...types] } : {}) };
+  return { ...withoutColumnSort(spec), query: { ...query, ...limit } };
+}
+
 export function specForTypeChange(spec: VizSpec, nextType: string): VizSpec {
-  return { ...withoutColumnSort(spec), query: { ...spec.query, types: [nextType] }, display_fields: [] };
+  // Not beside the types the view named before: "any of them" and the new type would both have to hold.
+  return { ...specWithTypes(spec, [nextType]), display_fields: [] };
 }
 
 /**

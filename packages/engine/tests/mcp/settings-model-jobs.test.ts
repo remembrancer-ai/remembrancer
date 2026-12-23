@@ -79,7 +79,7 @@ describe('which model each job uses, over MCP (#568)', () => {
     const moved = preview.data.model_jobs_moved as Array<{ job: string; from: string; to: string }>;
     expect(moved.map(m => m.job)).toEqual([
       'wiki-planning', 'wiki-pages', 'wiki-home', 'topic-refresh-check', 'conversation-sweep',
-      'conversation-capture', 'conversation-capture-coverage', 'memory-reconcile', 'note-typing', 'journal',
+      'conversation-capture', 'conversation-capture-coverage', 'note-typing', 'journal',
     ]);
     expect(moved[0]).toMatchObject({ from: 'Claude Sonnet 4.6', to: 'Alpha' });
     expect(service.version('curator')).toBe(version);

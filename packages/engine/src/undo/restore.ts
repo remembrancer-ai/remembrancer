@@ -31,6 +31,7 @@ import { assertFieldGuessCandidateIdentityBudget } from '../field-guess/candidat
 import { keptFileFields, readFileFields, type FileField } from '../pipeline/kept-file-fields.js';
 import { snapshotFileOnlyFields } from './file-only-fields.js';
 import { restoreLinkBindings } from './link-bindings.js';
+import { restoreMemorySources } from './memory-sources.js';
 import { restoreMemorySubjects } from './memory-subjects.js';
 import { notifyToolWrite, settingsNoteDomain } from '../settings/hook.js';
 
@@ -306,6 +307,7 @@ export function restoreOperation(
       restoreLinkBindings(db, operation_id);
       // Memory subjects the operation moved off those notes go back to them (#554).
       restoreMemorySubjects(db, operation_id);
+      restoreMemorySources(db, operation_id);
 
       markUndone(db, operation_id);
     });

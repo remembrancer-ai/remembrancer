@@ -3,6 +3,7 @@ import { PAST_FACT_REASONS, isPastFact, pastFactEnd, pastFactStart } from './pas
 import type { CoreDeps } from '../core.js';
 import { vaultOf } from '../config.js';
 import { localDate } from '../date-line.js';
+import { endedAt } from '../ended-facts.js';
 import { wikiRootFor } from '../db/wiki-roots.js';
 import { EngineError } from '../engine.js';
 import { fieldValue, truncate } from '../evidence.js';
@@ -250,11 +251,18 @@ export async function readDossierMemories(engine: Pick<CoreDeps['engine'], 'list
   for (const memory of [...rules.memories, ...preferences.memories, ...newest.memories]) if (!about.has(memory.id)) about.set(memory.id, memory);
   const all = [...about.values()];
   const total = newest.total;
-  // Kept only as the Engine marks them (an Engine without the filter ignores it and lists live
-  // memories), each with the memory that replaced it: the page model writes one only when that
-  // memory says the fact changed, not that it was wrong (#717; owner, 2026-11-21, after dates
-  // proved unable to tell the two apart). One whose replacement can't be read is left out.
-  const candidates = past.memories.filter(memory => isPastFact(memory) && !about.has(memory.id) && memory.superseded_by);
+  // An ended fact (#903) is live but past: it goes with the past facts, never with the live ones.
+  // A rule that ended no longer holds, so it is left out. Retired ones are kept only as the Engine
+  // marks them (an Engine without the filter ignores it and lists live memories). Each comes with
+  // the memory that replaced it: the page model writes one only when that memory says the fact
+  // changed, not that it was wrong (#717; owner, 2026-11-21, after dates proved unable to tell the
+  // two apart). One whose replacement can't be read is left out, and so is an ended fact nothing
+  // replaced.
+  const current = all.filter(memory => endedAt(memory) === null);
+  const candidates = [
+    ...all.filter(memory => endedAt(memory) !== null && memory.category !== RULE_CATEGORY && memory.superseded_by),
+    ...past.memories.filter(memory => isPastFact(memory) && !about.has(memory.id) && memory.superseded_by),
+  ];
   const asked = [...new Set(candidates.map(memory => memory.superseded_by!))];
   let replacements = new Map<number, Memory>();
   if (asked.length > 0) {
@@ -265,19 +273,21 @@ export async function readDossierMemories(engine: Pick<CoreDeps['engine'], 'list
     }
   }
   const replacedBy = new Map<number, Memory>();
-  const shownPast: Memory[] = [];
+  const withReplacement: Memory[] = [];
   for (const memory of candidates) {
     const replacement = replacements.get(memory.superseded_by!);
     if (!replacement) continue;
-    replacedBy.set(memory.id, replacement);
     // The day it ended goes with it, for the page.
-    shownPast.push({ ...memory, invalid_at: pastFactEnd(memory, replacement) });
+    withReplacement.push({ ...memory, invalid_at: pastFactEnd(memory, replacement) });
   }
+  // The newest, as many as the past listing reads: ended facts come from the live listing too.
+  const shownPast = newestFirst(withReplacement).slice(0, DOSSIER_LIMITS.past);
+  for (const memory of shownPast) replacedBy.set(memory.id, replacements.get(memory.superseded_by!)!);
   return {
-    owner: owner.memories.filter(memory => !about.has(memory.id)),
-    rules: newestFirst(all.filter(memory => memory.category === RULE_CATEGORY)),
-    facts: newestFirst(all.filter(memory => memory.category !== RULE_CATEGORY)),
-    past: newestFirst(shownPast),
+    owner: owner.memories.filter(memory => !about.has(memory.id) && endedAt(memory) === null),
+    rules: newestFirst(current.filter(memory => memory.category === RULE_CATEGORY)),
+    facts: newestFirst(current.filter(memory => memory.category !== RULE_CATEGORY)),
+    past: shownPast,
     replacedBy,
     total,
     omitted: total === null ? 0 : Math.max(0, total - all.length),
@@ -350,8 +360,10 @@ export function renderDossierEvidence(input: {
   };
   const day = memoryDay(input.timeZone);
   const label = (memories: readonly Memory[]): Memory[] => withSourceLabels(memories, input.sourceTitles, day);
+  // A past fact's line says when it ended in its own words, "(until <day>)" (#903).
   const memories: DossierMemories = { ...input.memories, owner: label(input.memories.owner),
-    rules: label(input.memories.rules), facts: label(input.memories.facts), past: label(input.memories.past ?? []), replacedBy: input.memories.replacedBy ?? new Map() };
+    rules: label(input.memories.rules), facts: label(input.memories.facts),
+    past: withSourceLabels(input.memories.past ?? [], input.sourceTitles, day, { showEnd: false }), replacedBy: input.memories.replacedBy ?? new Map() };
   const name = subject.title;
   const lines: string[] = [];
 

@@ -1,10 +1,11 @@
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
+import { resolvePricing } from '@vault/pricing';
 import {
   validateDomainPatch, effectiveSettings, descriptorsFor, defaultsFor, deviationsOnly, normalizeModelRef,
   modelJobs, MODEL_JOB_DOMAINS, settingsFeatures, FEATURE_DOMAINS,
   vaultAliasFor, vaultAliasesOf, vaultAliasValues, settingsNotesOf, settingsNotesForKeys, settingsNoteForIssue,
-  settingsNoteOfKey, settingsNotePath,
+  settingsNoteOfKey, RETIRED_SETTINGS, settingsNotePath,
 } from '@vault/settings-registry';
 import type {
   SettingsDomain, SettingIssue, EngineSettings, WikiSettings, ModelCatalogEntry, VaultAlias, VaultSettings,
@@ -359,6 +360,7 @@ export class SettingsService {
       },
       stored: { curator: storedOf('curator'), engine: storedOf('engine') },
       jobs: this.modelJobs(MODEL_JOB_DOMAINS, jobsStored),
+      unpriced: ({ title, model }) => resolvePricing(model, this.modelRefResolver?.(title)?.pricing) === null,
     };
   }
 
@@ -378,6 +380,7 @@ export class SettingsService {
     const vault = domain === 'vault' ? {} : vaultAliasValues(domain, this.vault());
     for (const [key, value] of Object.entries(fileValues)) {
       if (note.keys.includes(key)) { own[key] = value; continue; }
+      if (Object.hasOwn(RETIRED_SETTINGS[domain] ?? {}, key)) continue; // dropped at the next write
       const home = settingsNoteOfKey(domain, key);
       if (home) {
         misplaced.push({ key, code: 'SETTINGS_UNKNOWN_KEY',

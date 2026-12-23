@@ -30,7 +30,7 @@ export const DEFAULT_HISTORY = join(REPO_ROOT, 'evals', 'history.jsonl');
 interface EvalDef { workspace: string; script: string; env: 'engine' | 'curator'; judged: boolean }
 export const EVALS: Record<string, EvalDef> = {
   consolidation: { workspace: 'vault-engine', script: 'eval:consolidation', env: 'engine', judged: false },
-  reconcile: { workspace: 'vault-curator', script: 'eval:reconcile', env: 'curator', judged: false },
+  'memory-check': { workspace: 'vault-curator', script: 'eval:memory-check', env: 'curator', judged: false },
   typing: { workspace: 'vault-curator', script: 'eval:typing', env: 'curator', judged: false },
   extraction: { workspace: 'vault-curator', script: 'eval:extraction', env: 'curator', judged: true },
   conversation: { workspace: 'vault-curator', script: 'eval:conversation', env: 'curator', judged: true },
@@ -48,7 +48,7 @@ export interface EvalCalls {
 export type EvalScore =
   | { kind: 'exact'; correct: number; total: number }
   | { kind: 'judged'; coverage: number; precision: number; total: number };
-export interface EvalResult { version: 1; eval: string; score: EvalScore; failures: number; job: EvalCalls; judge?: EvalCalls }
+export interface EvalResult { version: 1; eval: string; score: EvalScore; failures: number; job: EvalCalls; check?: EvalCalls; judge?: EvalCalls }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 function isCalls(v: unknown): v is EvalCalls {
@@ -72,7 +72,7 @@ export function parseResultLine(stdout: string): EvalResult {
   const raw = JSON.parse(line.slice(EVAL_RESULT_PREFIX.length)) as Record<string, unknown>;
   if (raw.version !== 1) throw new Error(`unsupported result line version ${String(raw.version)}`);
   if (typeof raw.eval !== 'string' || !isScore(raw.score) || !isNum(raw.failures) || !isCalls(raw.job)
-    || (raw.judge !== undefined && !isCalls(raw.judge))) {
+    || (raw.check !== undefined && !isCalls(raw.check)) || (raw.judge !== undefined && !isCalls(raw.judge))) {
     throw new Error('malformed result line');
   }
   return raw as unknown as EvalResult;
@@ -195,10 +195,18 @@ function meanCost(costs: Array<number | null>): number | null {
   return costs.some((c) => c === null) ? null : mean(costs as number[]);
 }
 
+/** The job's own calls: a second model it uses (`check`) is part of it, a judge is not. */
+const jobCalls = (r: EvalResult): EvalCalls[] => (r.check ? [r.job, r.check] : [r.job]);
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+const jobCost = (r: EvalResult): number | null => {
+  const costs = jobCalls(r).map((c) => c.costUsd);
+  return costs.some((c) => c === null) ? null : sum(costs as number[]);
+};
+
 export function summarize(row: Row): RowSummary {
   const first = row.results[0];
   const base = {
-    eval: row.eval, ref: row.ref, label: first?.job.label ?? row.ref ?? 'configured', provider: first?.job.provider ?? null,
+    eval: row.eval, ref: row.ref, label: first === undefined ? row.ref ?? 'configured' : jobCalls(first).map((c) => c.label).join(' + '), provider: first?.job.provider ?? null,
     runs: row.results.length, errors: row.errors,
   };
   if (first === undefined) {
@@ -210,14 +218,14 @@ export function summarize(row: Row): RowSummary {
     failures: rs.reduce((a, r) => a + r.failures, 0),
     fixtures: rs.reduce((a, r) => a + r.score.total, 0),
     unjudged: rs.reduce((a, r) => a + (r.judge?.failures ?? 0), 0),
-    inputPerRun: mean(rs.map((r) => r.job.usage.input)),
-    outputPerRun: mean(rs.map((r) => r.job.usage.output)),
+    inputPerRun: mean(rs.map((r) => sum(jobCalls(r).map((c) => c.usage.input)))),
+    outputPerRun: mean(rs.map((r) => sum(jobCalls(r).map((c) => c.usage.output)))),
     latencyPerCallMs: null,
-    costPerRunUsd: meanCost(rs.map((r) => r.job.costUsd)),
+    costPerRunUsd: meanCost(rs.map(jobCost)),
     judgeCostPerRunUsd: rs.every((r) => r.judge !== undefined) ? meanCost(rs.map((r) => r.judge!.costUsd)) : null,
   };
-  const calls = rs.reduce((a, r) => a + r.job.calls, 0);
-  if (calls > 0) stats.latencyPerCallMs = rs.reduce((a, r) => a + r.job.latencyMs, 0) / calls;
+  const calls = sum(rs.flatMap(jobCalls).map((c) => c.calls));
+  if (calls > 0) stats.latencyPerCallMs = sum(rs.flatMap(jobCalls).map((c) => c.latencyMs)) / calls;
   const exact = rs.map((r) => r.score).filter((s): s is Extract<EvalScore, { kind: 'exact' }> => s.kind === 'exact');
   const judged = rs.map((r) => r.score).filter((s): s is Extract<EvalScore, { kind: 'judged' }> => s.kind === 'judged');
   if (exact.length === rs.length) {
@@ -253,12 +261,12 @@ export function summarize(row: Row): RowSummary {
   };
 }
 
-/** Total estimated cost per provider, judges included, and how many runs had no price. */
+/** Total estimated cost per provider, second models and judges included, and how many runs had no price. */
 export function costByProvider(rows: readonly Row[]): Array<{ provider: string; costUsd: number; unpricedRuns: number }> {
   const by = new Map<string, { costUsd: number; unpricedRuns: number }>();
   for (const row of rows) {
     for (const r of row.results) {
-      for (const calls of [r.job, ...(r.judge ? [r.judge] : [])]) {
+      for (const calls of [...jobCalls(r), ...(r.judge ? [r.judge] : [])]) {
         const key = calls.provider ?? 'unknown';
         const entry = by.get(key) ?? { costUsd: 0, unpricedRuns: 0 };
         if (calls.costUsd === null) entry.unpricedRuns += 1;

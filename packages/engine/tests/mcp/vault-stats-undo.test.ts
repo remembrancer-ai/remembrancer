@@ -47,3 +47,21 @@ describe('vault-stats — undo aggregate', () => {
     expect(payload.data.undo.total_snapshot_bytes).toBeGreaterThan(0);
   });
 });
+
+describe('vault-stats — folders', () => {
+  it('counts the notes each folder holds directly, only when asked', async () => {
+    const db = createTestDb();
+    addUndoTables(db);
+    const server = new McpServer({ name: 'test', version: '0' });
+    registerVaultStats(server, db);
+    const add = db.prepare("INSERT INTO nodes (id, file_path, title, body, content_hash, file_mtime, indexed_at) VALUES (?, ?, ?, '', '', 0, 0)");
+    for (const path of ['Inbox.md', 'Projects/Acme.md', 'Projects/Acme/Plan.md', 'Projects/Acme/Notes.md']) add.run(path, path, path);
+
+    const folders = async (args: Record<string, unknown>) => JSON.parse((await callTool(server, 'vault-stats', args)).content[0].text).data.folders;
+    expect(await folders({})).toBeUndefined();
+    expect(await folders({ include_folders: true })).toEqual([
+      { path: '', notes: 1 }, { path: 'Projects', notes: 1 }, { path: 'Projects/Acme', notes: 2 },
+    ]);
+    db.close();
+  });
+});

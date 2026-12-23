@@ -13,6 +13,8 @@ export type { EmbeddingDocumentContext } from './semantic-context.js';
 export interface Embedder {
   embedDocument(text: string, context?: EmbeddingDocumentContext): Promise<Float32Array[]>;
   embedQuery(text: string): Promise<Float32Array>;
+  /** Many short texts at once, a vector for each, as documents. */
+  embedLines?(lines: readonly string[]): Promise<Float32Array[]>;
   isReady(): boolean;
 }
 

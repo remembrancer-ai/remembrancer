@@ -11,11 +11,22 @@ import { z } from 'zod';
 export const EVIDENCE_KINDS = ['note', 'conversation', 'curation-run'] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
+/** How firm a source's claim is: done or agreed, still ahead, or one person's view. */
+export const SOURCE_STANDINGS = ['settled', 'planned', 'view'] as const;
+export type SourceStanding = (typeof SOURCE_STANDINGS)[number];
+
+/** Many models send "" for every optional field they don't mean to set (#558). */
+const optional = <T extends z.ZodTypeAny>(schema: T) => z.preprocess((value) => typeof value === 'string' && value.trim() === '' ? undefined : value, schema.optional());
+
 export const evidenceSchema = z.object({
   kind: z.enum(EVIDENCE_KINDS),
   node_id: z.string().optional(),
   hash: z.string().optional(),
   ref: z.string().optional(),
+  quote: optional(z.string().max(1000)).describe('The source\'s exact words for it'),
+  said_by: optional(z.string().max(100)).describe('Whose statement it is'),
+  standing: optional(z.enum(SOURCE_STANDINGS)),
+  reach: optional(z.string().max(200)).describe('What it covers, as the source words it'),
 });
 
 export type MemoryEvidence = z.infer<typeof evidenceSchema>;

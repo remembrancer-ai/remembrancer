@@ -55,9 +55,12 @@ for the vault folder and which folders to leave out. It offers the vaults Obsidi
 opened on this computer, most recent first, read from Obsidian's `obsidian.json` (under
 `$XDG_CONFIG_HOME/obsidian` or `~/.config/obsidian`, or the same file in a Flatpak or Snap
 install); "Somewhere else" asks for a folder. A typed folder that does not exist yet can be
-created: the installer asks first, then whether to start it empty or with the messy sample
-(about 150 made-up notes exported from three apps, none sorted, to try the sorting on; see
-`examples/README.md`). That new folder is the one thing `plan` can create. A folder with no
+created: the installer asks first, then whether to start it empty or with sample notes, all
+made up: a tidy sample (about 120 notes of a small studio, each with its kind, to see search
+and wikis work) or a messy one (about 150 notes exported from three apps, none sorted, to try
+the sorting on); see `examples/README.md`. The tidy sample's dates are moved by whole weeks
+as it is copied, so it is up to date on the day you install. That new folder is the one thing
+`plan` can create. A folder with no
 Markdown files plans with every kind none. With `--answers`, the folder must already exist,
 unless `vault.sample` asks for a new one. It then asks where Engine's settings notes, wiki pages, and
 Curator's topic notes should go, offering `Settings/`, `Wikis/`, and `Topics/` (or another
@@ -349,7 +352,7 @@ headless run follows the same flow:
 | Field | Question | When omitted |
 | --- | --- | --- |
 | `vault.path` | Which folder becomes the vault. It must exist, unless `vault.sample` asks for a new one | Required |
-| `vault.sample` | Create `vault.path`, which must not exist yet: `empty`, or `messy` with the messy sample (about 150 made-up notes exported from three apps, none sorted; see `examples/README.md`) | Not created |
+| `vault.sample` | Create `vault.path`, which must not exist yet: `empty`; `tidy` with the tidy sample (about 120 made-up notes of a small studio, each with its kind); or `messy` with the messy one (about 150 made-up notes exported from three apps, none sorted). See `examples/README.md` | Not created |
 | `vault.exclude` | Folders to leave out | The interactive preselection: top-level template folders |
 | `vault.settings_dir` | Folder for Engine's settings notes (`VAULT_SETTINGS_DIR`). It must not be inside a left-out folder or be another existing folder; `Settings` shares an existing `Settings/` | `Settings`, or `Vault Settings` when `Settings/` already exists or is left out |
 | `vault.wiki_dir` | Folder for wiki pages and Curator's journal (the map's `wikiDir`). `Wikis` shares an existing folder. It must not be inside a left-out folder, be another existing folder, or overlap the settings folder | `Wikis`, or `Vault Wikis` when `Wikis/` already exists, is left out, or overlaps the settings folder |
@@ -545,7 +548,10 @@ it, the run prints the full review and stops. After approval it applies the stag
    `curate:read`, kept only in memory). `curator-cost-report`, which Curator answers by
    asking Engine with its own token, shows that it reaches Engine; `curator-status` then
    shows the planned wiki mode and daily cap. Otherwise the run stops and says what to
-   check. With no Curator in the plan, this step does nothing.
+   check. Then [the web app](../web-app/README.md), which Engine serves, gets its way to
+   Curator: a Curator token named `web-app` (`curate:read`, `curate:trigger`) is written to
+   `engine.env`, and Engine is restarted to read it. With no Curator in the plan, this step
+   does nothing.
 7. **Verification.** Free, read-only checks, printed as a table and saved in
    `installer/state.json`:
    - Engine answers authenticated calls.

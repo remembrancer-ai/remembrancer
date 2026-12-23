@@ -1,7 +1,9 @@
 // Re-exported from @vault/pricing — the shared suite-wide rate table.
 // This module path stays alive so existing imports (runs.ts, curate.ts,
 // run.ts, report.ts) keep working, and so the curator's own cost math and
-// the engine's spend ledger can never disagree on rates. The curator's
+// the engine's spend ledger read the same rates. A run's own figure adds up
+// calls, so it leaves out what a model charges more for a long prompt; the
+// ledger and the budget, which price each call, have it. The curator's
 // TokenUsage (types.ts) is structurally identical to the package's — TS
 // structural typing keeps every call site compiling unchanged.
 import { addUsage, estimateCostUsdWith, pricingFor, ZERO_USAGE, type ModelPricing, type TokenUsage } from '@vault/pricing';

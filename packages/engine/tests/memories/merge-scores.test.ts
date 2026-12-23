@@ -207,30 +207,3 @@ describe('merge scores of create-memory (#775)', () => {
     expect(t.rows()).toEqual([]);
   });
 });
-
-describe('merge scores of the near pairs (#775)', () => {
-  it('scores each listed pair once, keyed low id then high as the Curator\'s ledger is', async () => {
-    const t = setup({
-      mode: 'off',
-      embeddings: { 'Dana leads the Alpha rollout': vec(0), 'Dana runs the Alpha rollout': vec(0.1, 1), 'Lee joined the Alpha team': vec(0.25, 2) },
-    });
-    const a = await t.create('Dana leads the Alpha rollout');
-    const b = await t.create('Dana runs the Alpha rollout');
-    await t.create('Lee joined the Alpha team');
-    t.state.mode = 'record';
-
-    const listed = t.service.nearPairs({ near: 0.06, far: 0.35, limit: 200 });
-    expect(listed.result.ok).toBe(true);
-    t.service.nearPairs({ near: 0.06, far: 0.35, limit: 200 });
-    await t.recorder.idle();
-
-    const rows = t.rows();
-    expect(rows.every(r => r.kind === 'near-pair' && r.verdict === null && r.is_target === null)).toBe(true);
-    expect(rows.every(r => r.memory_id! < r.candidate_id)).toBe(true);
-    const keys = rows.map(r => `${r.memory_id}-${r.candidate_id}`);
-    expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toContain(`${a.id}-${b.id}`);
-    // The second listing found every pair scored and asked the scorer for nothing.
-    expect(t.state.scored).toHaveLength(1);
-  });
-});

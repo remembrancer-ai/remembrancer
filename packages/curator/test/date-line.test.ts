@@ -64,8 +64,8 @@ describe('sweepSystem', () => {
     const note = { title: 'Note', file_path: 'Note.md', body: 'Body.', date: '2025-12-31' };
     // 22:00 on 31 December in New York: a year to the day, not yet "a year before today".
     const newYearsEve = new Date('2027-01-01T03:00:00Z');
-    expect(buildExtractionUser(note, [], 3, null, [], newYearsEve, 'America/New_York')).toContain('NOTE DATE: 2025-12-31\n');
-    expect(buildExtractionUser(note, [], 3, null, [], newYearsEve, 'UTC')).toContain('NOTE DATE: 2025-12-31 (about 1 year before today)');
+    expect(buildExtractionUser(note, 3, null, newYearsEve, 'America/New_York')).toContain('NOTE DATE: 2025-12-31\n');
+    expect(buildExtractionUser(note, 3, null, newYearsEve, 'UTC')).toContain('NOTE DATE: 2025-12-31 (about 1 year before today)');
   });
 });
 

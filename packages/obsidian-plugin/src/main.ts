@@ -9,12 +9,13 @@ import { Keymap, MarkdownView, Plugin, Notice, TFile, type TAbstractFile, type W
 import { connectEngine } from './engine/transport.js';
 import { makeEngineClient } from './engine/client.js';
 import { runChatStream, SYSTEM_PROMPT, providerAvailability } from '@vault/chat-core';
-import { buildToolSet } from './chat/tools.js';
+import { buildToolSet } from '@vault/client-core/chat';
 import { makeRelayModel } from './llm/relay-model.js';
 import { PluginSettingsClient } from './engine/settings-client.js';
 import { DEFAULT_SETTINGS, hasProviderKey, mergeSettings, providerKeys, type VaultPluginSettings } from './settings.js';
 import { VaultSettingTab } from './settings-tab.js';
 import { EngineView, VIEW_TYPE_ENGINE } from './view/engine-view.js';
+import { CHAT_MODEL_NAME } from './chat/model-name.js';
 import { ChatView, VIEW_TYPE_CHAT } from './chat/chat-view.js';
 import { BoardView, VIEW_TYPE_BOARD } from './boards/board-view.js';
 import { VaultSearchModal } from './search/search-modal.js';
@@ -22,8 +23,9 @@ import { makeEngineSearcher } from './search/searcher.js';
 import { DiscoverModelsModal } from './models/discover-modal.js';
 import { makeModelService } from './models/discover-service.js';
 import { presentWikiReadingView } from './wiki/presentation.js';
-import { BoardSync } from './boards/board-sync.js';
-import { ProjectWikiIndex, pluginProjectWikiSources } from './wiki/project-wikis.js';
+import { BoardSync } from '@vault/client-core/boards';
+import { ProjectWikiIndex, hasType, pluginProjectWikiSources } from './wiki/project-wikis.js';
+import { MergeModal, MergeTargetModal } from './merge/merge-modal.js';
 import { VaultMapIndex, readVaultMap, readVaultMapOver } from './engine/vault-map.js';
 import { EngineTypeKey, readEngineTypeKey } from './engine/type-key.js';
 import { CreateWikiModal } from './wiki/create-wiki-modal.js';
@@ -184,6 +186,16 @@ export default class VaultEnginePlugin extends Plugin {
         return true;
       },
     });
+    this.addCommand({
+      id: 'merge-note',
+      name: 'Merge this note into…',
+      checkCallback: checking => {
+        const file = this.app.workspace.getActiveFile();
+        if (!this.offersMerge(file)) return false;
+        if (!checking) this.openMerge(file);
+        return true;
+      },
+    });
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
       if (this.offersCreateWiki(file))
         menu.addItem(item => item.setTitle('Create project wiki').setIcon('book-plus').onClick(() => this.openCreateWiki(file)));
@@ -191,6 +203,8 @@ export default class VaultEnginePlugin extends Plugin {
         menu.addItem(item => item.setTitle('Create topic wiki from this note').setIcon('library').onClick(() => this.openTopicWiki(file)));
       if (this.offersBuildDossier(file))
         menu.addItem(item => item.setTitle('Build dossier').setIcon('contact').onClick(() => this.openDossier(file)));
+      if (this.offersMerge(file))
+        menu.addItem(item => item.setTitle('Merge this note into…').setIcon('git-merge').onClick(() => this.openMerge(file)));
     }));
     // Warms what the command and the menu read, so they're current by the time they're opened.
     this.registerEvent(this.app.workspace.on('file-open', file => { this.offersCreateWiki(file); this.followActiveNote(); }));
@@ -546,6 +560,31 @@ export default class VaultEnginePlugin extends Plugin {
     return offersDossier(this.app.metadataCache.getFileCache(file)?.frontmatter?.[this.typeKey.current()], this.vaultMap.current().vault);
   }
 
+  /** Any Markdown note but a wiki page, with an Engine configured: where "Merge this note into…" is
+   *  offered (#883). Engine says no to the rest of what it doesn't merge (settings, the journal). */
+  private offersMerge(file: TAbstractFile | null): file is TFile {
+    if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'md' || !this.settings.engineUrl.trim()) return false;
+    const { wikiType } = this.vaultMap.current().vault;
+    return wikiType === null || !hasType(this.app.metadataCache.getFileCache(file)?.frontmatter?.[this.typeKey.current()], wikiType);
+  }
+
+  private openMerge(gone: TFile): void {
+    const vault = () => this.vaultMap.current().vault;
+    this.vaultMap.refresh();
+    new MergeTargetModal(this.app, gone, {
+      typeKey: () => this.typeKey.current(),
+      vocabulary: () => this.taskChips.vocabulary(),
+      wikiType: () => vault().wikiType,
+    }, kept => {
+      const { projectType } = vault();
+      new MergeModal(this.app, {
+        gone, kept,
+        project: projectType !== null && hasType(this.app.metadataCache.getFileCache(gone)?.frontmatter?.[this.typeKey.current()], projectType),
+        connect: () => connectEngine(this.settings.engineUrl, this.settings.token),
+      }).open();
+    }).open();
+  }
+
   private openDossier(file: TFile): void {
     new DossierModal(this.app, {
       noteTitle: file.basename, notePath: file.path, endpoint: this.settings.curatorUrl, token: this.settings.curatorToken,
@@ -653,7 +692,7 @@ export default class VaultEnginePlugin extends Plugin {
     let conn;
     try {
       conn = await connectEngine(this.settings.engineUrl, this.settings.token);
-      const tools = await buildToolSet(conn);
+      const tools = await buildToolSet(conn, CHAT_MODEL_NAME);
       const keys = providerKeys(this.settings);
       const settingsClient = new PluginSettingsClient(conn.call); // throwaway — one-shot ping, no reuse across leaves
       const entry = await settingsClient.resolvedDefault(providerAvailability(keys));

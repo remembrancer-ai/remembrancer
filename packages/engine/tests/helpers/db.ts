@@ -8,6 +8,7 @@ import {
   addSchemaUndoSnapshots,
   addGlobalFieldUndoSnapshots,
   addUndoLinkBindings,
+  addUndoMemorySources,
   addUndoMemorySubjects,
   addUiHints,
   upgradeToMemories,
@@ -15,8 +16,9 @@ import {
   upgradeToMemoriesV3,
   upgradeToMemoryNoteReceipts,
   upgradeToMemoryHistory,
-  upgradeToMemoryConsolidationPending,
   upgradeToMemoryChangedBy,
+  upgradeToMemoryOwnerWord,
+  upgradeToMemorySources, upgradeToMemoriesForQuestions, upgradeToMemoryChecks,
   upgradeToMemorySubjects,
   upgradeToMemoryMergeScores,
   upgradeToProvenance,
@@ -37,6 +39,7 @@ export function createTestDb(options: { verbose?: (message?: unknown) => void } 
   addGlobalFieldUndoSnapshots(db);
   addUndoLinkBindings(db);
   addUndoMemorySubjects(db);
+  addUndoMemorySources(db);
   addUiHints(db);
   // registerAllTools always registers the memories tools (per the durable-memories
   // design, they run even without an embedder), so every test DB needs these
@@ -47,8 +50,11 @@ export function createTestDb(options: { verbose?: (message?: unknown) => void } 
   upgradeToMemoriesV3(db);
   upgradeToMemoryNoteReceipts(db);
   upgradeToMemoryHistory(db);
-  upgradeToMemoryConsolidationPending(db);
   upgradeToMemoryChangedBy(db);
+  upgradeToMemoryOwnerWord(db);
+  upgradeToMemoriesForQuestions(db);
+  upgradeToMemoryChecks(db);
+  upgradeToMemorySources(db);
   upgradeToMemorySubjects(db);
   upgradeToMemoryMergeScores(db);
   ensureMetaTable(db);

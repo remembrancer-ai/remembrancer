@@ -159,16 +159,25 @@ status, the untick value is empty or a done status, or the view's type has the f
 that does not take one of them; the row then shows its status), the calendar's date fallbacks,
 and the order and colour of status values (`statusScaleFor`). A spec's own field names always win, so saved cards keep working.
 
+Every filter a saved or described view can hold on a field shows as a row that can be changed
+(#890). A row's menu says how it compares: any of, is, is not, between (each end inside the range or
+left out of it), contains, set or empty. "Is not" also leaves out notes with nothing in the field,
+as Engine reads it. The type row holds several types at once (the box beside a type's name): the view
+then shows notes of any of them, which is a `where` group, since Engine reads a `types` list as notes
+that have every type in it. The field rows then offer the fields those types share. The folder the view is limited to
+(`path_prefix`) is a row too. What has no row, such as a filter on a linked note's own fields, stays
+a dashed chip that can only be removed.
+
 A view's filter can hold a day that follows today (#814): `$today`, `$today+7d`, `$today-1d`,
 wherever a field is compared with a day (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`), at any depth of
 the query. `vizQueryArgs` sends it as the view holds it, and Engine reads it as the real day,
 in the owner's time zone, each time the view asks (#843), so a saved "today" view is about
 today on any day, and a view left open shows the new day at its next 30-second poll. No date
-is worked out in the client. In the filter bar the date editor holds a `gte` or `lte` bound of
-either kind (#846): each end picks a date, today, or a count of days from or before today
+is worked out in the client. In the filter bar the date editor holds one day, or a range whose
+ends are each inside it (`gte`, `lte`) or left out of it (`gt`, `lt`), of either kind (#846, #890): each end picks a date, today, or a count of days from or before today
 (`DayBound` in `FieldChips.tsx`, writing `relativeDayToken`), and a count being typed is sent
-only once it is a whole number from 1 to 9999. Any other operator with such a day stays a fixed
-chip ("due < tomorrow").
+only once it is a whole number from 1 to 9999. A link that stands for a day (its schema fills it in
+with today's, `isLinkedDay`) filters with the same editor.
 
 A table or list with a `group_by` shows one section per value of that field, headed by the
 value and its row count: status values in their board order, the rest alphabetically, rows with

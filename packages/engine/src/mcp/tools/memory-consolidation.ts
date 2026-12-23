@@ -100,16 +100,18 @@ export function currentDateLine(now: Date = new Date(), timeZone: string = hostT
 }
 
 /** "update" and "contradict" discard the candidate and keep only NEW's text, so both are limited
- *  to the cases where that loses nothing or the candidate is no longer true (#349). */
-const SYSTEM_PROMPT = `You reconcile a NEW memory against similar EXISTING memories in an AI assistant's long-term store. "update" and "contradict" discard the candidate and keep only NEW's text, so a wrong choice loses information. Choose exactly ONE operation:
-- "add": NEW says something no candidate fully covers, and keeping only NEW would lose something a candidate says: it covers another aspect of the same topic, or adds or narrows detail while leaving out any of the candidate's names, numbers, dates, list items or commitments. Both are kept.
-- "noop": already fully covered by a candidate (semantic duplicate); set target_id.
-- "update": NEW says everything the candidate says and adds to it or states it more precisely, so discarding the candidate loses nothing; set target_id. A NEW that repeats the candidate and adds a detail is an update. If any name, number, date, list item or commitment in the candidate is missing from NEW, choose "add".
-- "contradict": NEW makes a candidate no longer true (the fact changed or was corrected); set target_id to the candidate it supersedes. If both could be true at once, such as a general statement and a specific one, or two descriptions of the same person's role, choose "add".
+ *  to the cases where that loses nothing or the candidate is no longer true (#349). "noop" discards
+ *  NEW, so a detail NEW leaves out is no reason against it: read as one, the #349 rule kept every
+ *  vaguer repeat beside the memory it repeated (#888). */
+const SYSTEM_PROMPT = `You reconcile a NEW memory against similar EXISTING memories in an AI assistant's long-term store. Choose exactly ONE operation. "update" and "contradict" discard the candidate and keep only NEW's text, so a wrong choice loses information; "noop" discards NEW and keeps every candidate whole; "add" keeps all of them. Ask these questions in order:
+1. Does NEW make a candidate no longer true (the fact changed or was corrected)? Then "contradict"; set target_id to the candidate it supersedes. If both could be true at once, such as a general statement and a specific one, or two descriptions of the same person's role, it does not.
+2. What does NEW say that no candidate says? If nothing worth keeping, then "noop"; set target_id to the candidate that states NEW's main fact. What NEW leaves out does not matter here, because the candidate keeps it. So a NEW that states part of a candidate, or repeats it more vaguely ("one other vendor" where the candidate names the vendor), is "noop". Two things are not worth keeping on their own: that the same thing is still so at a later date ("as of December"), and the kind of company one in it is ("an asset manager").
+3. Does NEW also say everything a candidate says, or state it more precisely, so that discarding the candidate loses nothing? Then "update"; set target_id. A NEW that repeats the candidate and adds a detail is an update. If any name, number, date, list item or commitment in the candidate is missing from NEW, it is not.
+4. Otherwise "add": NEW covers another aspect of the same topic, or adds a detail of its own while leaving out some of the candidate's. Both are kept.
 Each memory names its source note when it has one: the note's title and date, and the projects the note is filed under. Memories from notes filed under different projects, or about different accounts, people or products, usually state different facts even when they read alike: choose "add" unless NEW plainly restates or replaces the same fact about the same subject.
 When unsure, choose "add".
 Also return valid_at: an ISO-8601 timestamp for when the new fact became true in the real world if the text implies one, else null.
-Respond with ONLY a JSON object: {"operation":"...","target_id":<number|null>,"valid_at":"<iso|null>","reason":"<one sentence>"}`;
+Respond with ONLY a JSON object: {"operation":"...","target_id":<number|null>,"valid_at":"<iso|null>","reason":"<one sentence; for "add", name what NEW says that no candidate says>"}`;
 
 /** "from note "Weekly sync", 2026-10-05, filed under Acme Pilot", or "no source note" (#352). */
 export function noteLabel(note: MemoryNoteContext | null | undefined): string {

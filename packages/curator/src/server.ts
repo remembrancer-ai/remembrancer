@@ -27,9 +27,14 @@ import { ServerLifecycle, finishWithin } from './server-lifecycle.js';
 import { releaseAbandonedRuns } from './on-demand/run.js';
 import { startWikiFieldTimer, WikiFieldCheck, wikiFieldCheckLog } from './wiki-field-check.js';
 import { LINK_SWEEP_EVERY_MS, runLinkSweepOnTimer } from './link-sweep.js';
+import { followMergedNotes } from './merged-notes.js';
 import { startWikiStatusSync } from './wiki-status.js';
 import { checkDossiers, DOSSIER_CHECK_EVERY_MS } from './dossier/freshness.js';
 import { recoverDossierBuilds } from './dossier/build.js';
+import { memoryBatchesOut, undosToDo } from './db/memory-check.js';
+import { finishUndos } from './memory-check/run.js';
+import { pickUpMemoryAnswers } from './memory-check/work.js';
+import { reportCutOffBuilds } from './cut-off-builds.js';
 import { leftDossierBuilds } from './db/dossier-builds.js';
 import { processAlive } from './on-demand/run.js';
 import { markJournalNotes } from './journal/writer.js';
@@ -185,9 +190,26 @@ async function main(): Promise<void> {
     onError: err => log(`dossier check failed: ${err instanceof Error ? err.message : String(err)}`),
   });
 
+  // Answers to the memory check that came after their check had closed, or that a stopped process was
+  // waiting for: every 15 minutes, starting now. Free, the questions are paid for.
+  const memoryAnswersTimer = startWikiFieldTimer({
+    everyMs: 15 * 60_000,
+    check: () => lifecycle.run(async () => {
+      if (undosToDo(db).length > 0) await finishUndos({ ...await freshDeps(), db, queue });
+      if (memoryBatchesOut(db).length > 0) await pickUpMemoryAnswers({ ...await freshDeps(), db }, 'scheduled');
+    }, 'the answers to the memory check'),
+    onError: err => log(`memory check answers failed: ${err instanceof Error ? err.message : String(err)}`),
+  });
+
   // Wiki home status (#547): settle each registered wiki's status (a stale `building`, a status
   // missing or disagreeing with the pause table) in the build lane, ahead of the catch-up sweep.
-  const wikiStatusSync = startWikiStatusSync({ engine, db, queue }, log, (work, label) => lifecycle.keepAlive(work, label));
+  // Each pass first clears up after notes merged since the last one (#883), then reports the wiki builds
+  // a process that is gone left unfinished (#873), while their homes still read `building`.
+  const wikiStatusSync = startWikiStatusSync({ engine, db, queue }, log, (work, label) => lifecycle.keepAlive(work, label),
+    { first: async () => {
+      await followMergedNotes({ engine, db }, log);
+      await reportCutOffBuilds(db, freshDeps, log);
+    } });
 
   // Journal notes written before the suite marker existed get it (#600), so no evidence path reads
   // them. Best-effort; retried each minute while the Engine is unreachable, then done.
@@ -231,6 +253,7 @@ async function main(): Promise<void> {
     wikiFieldTimer.stop();
     linkSweepTimer.stop();
     dossierTimer.stop();
+    memoryAnswersTimer.stop();
     recovery.stop();
     let httpOpen = true;
     const httpClosed = new Promise<void>((res) => httpServer.close(() => { httpOpen = false; res(); }));

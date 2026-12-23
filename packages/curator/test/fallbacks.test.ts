@@ -54,7 +54,7 @@ describe('the Curator\'s record', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const settings = { ...defaultsFor('curator'), wikiPageModel: '[[Gone Model]]' } as unknown as CuratorSettings;
     const catalog = SEED_MODELS as unknown as ModelCatalogEntry[];
-    const bootstrap = { engineUrl: 'http://e', engineToken: 't', llmKeys: {} } as unknown as BootstrapConfig;
+    const bootstrap = { engineUrl: 'http://e', engineToken: 't', llmKeys: { keys: {} } } as unknown as BootstrapConfig;
     buildRuntimeConfig(bootstrap, settings, catalog);
     buildRuntimeConfig(bootstrap, settings, catalog);
     warn.mockRestore();

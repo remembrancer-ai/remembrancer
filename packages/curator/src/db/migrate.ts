@@ -2,7 +2,7 @@ import { createProvenanceIdentity } from './provenance.js';
 import { createEvidenceManifestTable } from './evidence-manifests.js';
 import { createDeferredCreatesTable } from './deferred-creates.js';
 import { createStageCheckpointsTable } from './stage-checkpoints.js';
-import { createBudgetChargesTable } from './budget-charges.js';
+import { addBudgetChargePurpose, createBudgetChargesTable } from './budget-charges.js';
 import { createPageNoteStatesTable } from './page-note-states.js';
 import { addLinkSweepApplied, createLinkSweepNameTables, createLinkSweepTables } from './link-sweep.js';
 import { createFieldFillRunTables, generalizeRunTables } from './on-demand-runs.js';
@@ -10,6 +10,8 @@ import { createTypeVerdictTable } from './type-verdicts.js';
 import { createSubjectVerdictTable } from './subject-verdicts.js';
 import { createDossierPlaceholderTable, createDossierTable } from './dossiers.js';
 import { createDossierBuildTable } from './dossier-builds.js';
+import { createWikiBuildTable } from './wiki-builds.js';
+import { createMemoryCheckTables } from './memory-check.js';
 import { createHomeRefreshAliases, createHomeRefreshRequests } from './home-refresh.js';
 import type Database from 'better-sqlite3';
 import { createRunsTable } from './runs.js';
@@ -175,6 +177,10 @@ export const MIGRATIONS: Migration[] = [
   { version: 43, name: 'fallback-events', up: createFallbackTables },
   // Dossier pages written before their first build (#762).
   { version: 44, name: 'dossier-placeholders', up: createDossierPlaceholderTable },
+  // Wiki builds in flight, so a restart can report one it cut off (#873).
+  { version: 45, name: 'wiki-builds', up: createWikiBuildTable },
+  // Batches the memory check waits for, and the checks someone asked for (memory plan step 4).
+  { version: 46, name: 'memory-check', up: db => { createMemoryCheckTables(db); addBudgetChargePurpose(db); } },
 ];
 
 /** The Curator's record of silent fallbacks (`src/fallbacks.ts`), the same table the Engine keeps

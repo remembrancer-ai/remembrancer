@@ -36,15 +36,31 @@ test('refuses output with no result line, another version or a broken shape', ()
   assert.throws(() => parseResultLine(`EVAL_RESULT ${JSON.stringify({ ...exact(7), job: { model: 'x' } })}`), /malformed/);
 });
 
+test('counts a second model the job uses in the row and under its own provider (#891)', () => {
+  const check = calls({ model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', provider: 'anthropic', calls: 2,
+    usage: { input: 2000, output: 400, cacheRead: 0, cacheWrite: 0 }, latencyMs: 4000, costUsd: 0.008 });
+  const line = curatorResultLine({ version: 1, eval: 'memory-check', score: { kind: 'exact', correct: 20, total: 20 }, failures: 0, job: calls(), check });
+  const row: Row = { eval: 'memory-check', ref: null, results: [parseResultLine(line)], errors: [] };
+  const s = summarize(row);
+  assert.equal(s.label, 'Qwen 3.7 Plus + Claude Sonnet 5.5');
+  assert.equal(s.tokensPerRun, '10.0k / 2.4k');
+  assert.equal(s.latencyPerCall, '2.0s');
+  assert.equal(s.costPerRun, '$0.0180');
+  assert.equal(s.judgeCostPerRun, null);
+  assert.deepEqual(costByProvider([row]).map((c) => [c.provider, c.costUsd]), [['anthropic', 0.008], ['openrouter', 0.01]]);
+  assert.equal(summarize({ ...row, results: [{ ...row.results[0]!, check: { ...check, costUsd: null } }] }).costPerRun, 'unpriced');
+  assert.throws(() => parseResultLine(`EVAL_RESULT ${JSON.stringify({ ...exact(7), check: { model: 'x' } })}`), /malformed/);
+});
+
 test('parses options, with every eval and the configured models by default', () => {
   assert.deepEqual(parseArgs([]), {
-    evals: ['consolidation', 'reconcile', 'typing', 'extraction', 'conversation'], models: [null], runs: 1, history: DEFAULT_HISTORY,
+    evals: ['consolidation', 'memory-check', 'typing', 'extraction', 'conversation'], models: [null], runs: 1, history: DEFAULT_HISTORY,
   });
   assert.equal(parseArgs(['--engine-db', 'data/vault.db']).engineDb, join(process.cwd(), 'data/vault.db'));
-  const opts = parseArgs(['--models', 'Qwen 3.7 Plus, DeepSeek V4 Pro', '--evals', 'reconcile,extraction', '--runs', '3',
+  const opts = parseArgs(['--models', 'Qwen 3.7 Plus, DeepSeek V4 Pro', '--evals', 'memory-check,extraction', '--runs', '3',
     '--judge-model', 'Judge', '--engine-db', '/x/vault.db', '--tag', 'try', '--no-history']);
   assert.deepEqual(opts.models, ['Qwen 3.7 Plus', 'DeepSeek V4 Pro']);
-  assert.deepEqual(opts.evals, ['reconcile', 'extraction']);
+  assert.deepEqual(opts.evals, ['memory-check', 'extraction']);
   assert.equal(opts.runs, 3);
   assert.equal(opts.history, null);
   assert.throws(() => parseArgs(['--evals', 'wiki']), /unknown eval wiki/);
@@ -59,7 +75,7 @@ test('builds each eval\'s npm call, passing the judge and database only where th
     ['run', '-s', 'eval:consolidation', '-w', 'vault-engine', '--', '--json', '--model', 'Qwen 3.7 Plus', '--db', '/x/vault.db']);
   assert.deepEqual(childArgs('extraction', null, opts),
     ['run', '-s', 'eval:extraction', '-w', 'vault-curator', '--', '--json', '--judge-model', 'Judge']);
-  assert.deepEqual(childArgs('reconcile', 'M', opts), ['run', '-s', 'eval:reconcile', '-w', 'vault-curator', '--', '--json', '--model', 'M']);
+  assert.deepEqual(childArgs('memory-check', 'M', opts), ['run', '-s', 'eval:memory-check', '-w', 'vault-curator', '--', '--json', '--model', 'M']);
 });
 
 test('summarizes runs: mean score with its range, failures, tokens, latency and cost', () => {

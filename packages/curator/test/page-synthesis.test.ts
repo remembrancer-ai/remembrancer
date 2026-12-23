@@ -179,7 +179,7 @@ describe('synthesizeAcceptedPages', () => {
     // A project's Timeline page linked [[Alex - Sam Enterprise \"Demo\"]].
     const create = vi.fn().mockResolvedValue({ choices: [{ message: { content:
       '<<<VAULT_PAGE_V1>>>\nlog_note: Added [[Alex - Sam Enterprise \\"Demo\\"]].\n<<<VAULT_BODY>>>\n'
-      + '## Recent\n\n- Demo session ([[Alex - Sam Enterprise \\"Demo\\"]]); the "Enterprise Demo" \\"name\\" stays.\n<<<END_VAULT_PAGE>>>' },
+      + '## Recent\n\n- Demo session ([[Alex - Sam Enterprise \\"Demo\\"]]); the "Sample Page" \\"name\\" stays.\n<<<END_VAULT_PAGE>>>' },
     finish_reason: 'stop' }] });
     const llm = new OpenAiCompatLlmClient({ chat: { completions: { create } } } as unknown as OpenAI, { fireworksExtensions: false });
     const result = await synthesizeAcceptedPages(llm, engine([]), {
@@ -187,7 +187,7 @@ describe('synthesizeAcceptedPages', () => {
       plan: { reviewed_page_ids: [], actions: [{ op: 'create', plan_key: 'new', title: 'Timeline', kind: 'timeline', scope: scope('timeline'), synthesis_brief: 'Summarize the timeline.' }] },
     });
     expect(result.pages[0]).toMatchObject({
-      body: '## Recent\n\n- Demo session ([[Alex - Sam Enterprise "Demo"]]); the "Enterprise Demo" \\"name\\" stays.',
+      body: '## Recent\n\n- Demo session ([[Alex - Sam Enterprise "Demo"]]); the "Sample Page" \\"name\\" stays.',
       log_note: 'Added [[Alex - Sam Enterprise "Demo"]].',
     });
   });

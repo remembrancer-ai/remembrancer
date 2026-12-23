@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { JsonSchema, LlmClient } from './llm/types.js';
+import { endedAt } from './ended-facts.js';
 import type { Memory, TokenUsage } from './types.js';
 
 /**
@@ -52,11 +53,11 @@ export function rulesInSection(body: string): number[] {
 /**
  * A page's rules for this build: the ones already on it whose memories the build still sees, then
  * the ones the planner marked. A memory the build doesn't see (expired, or no longer about the
- * project) drops its rule.
+ * project) drops its rule, and so does an ended one (#903): a rule that stopped holding on a day.
  */
 export function pageRules(marked: readonly number[] | undefined, currentBody: string | null | undefined,
   memories: readonly Memory[]): Memory[] {
-  const byId = new Map(memories.map(memory => [memory.id, memory]));
+  const byId = new Map(memories.filter(memory => endedAt(memory) === null).map(memory => [memory.id, memory]));
   const ids = [...new Set([...rulesInSection(currentBody ?? ''), ...(marked ?? [])])];
   return ids.flatMap(id => byId.get(id) ?? []);
 }

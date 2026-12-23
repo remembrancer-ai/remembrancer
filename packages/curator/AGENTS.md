@@ -95,7 +95,7 @@ Run from `packages/curator` or use the equivalent `-w vault-curator` command at 
   no writes.
 - `npm run start:server` — run the built long-lived MCP server.
 - `npm run eval`, `npm run eval:extraction`, `npm run eval:typing`, `npm run eval:conversation`,
-  `npm run eval:reconcile` — targeted evaluation commands; use only when the relevant behavior
+  `npm run eval:memory-check` — targeted evaluation commands; use only when the relevant behavior
   changes. Each prompt's eval is listed in `docs/model-prompts.md`. To compare models across
   them, use the root `npm run eval:models` (`docs/model-prompts.md`).
 - `npm run eval:wiki` — paid golden wiki cases (one call each, plus a judge call for each answer

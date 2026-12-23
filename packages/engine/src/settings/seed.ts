@@ -4,6 +4,7 @@ import type { SettingsDomain, ModelProvider } from '@vault/settings-registry';
 import {
   addPendingSettingsNoteFields,
   getPendingSettingsNoteFields,
+  isDomainSeeded,
   markDomainSeeded,
   readJson,
   writeJson,
@@ -204,6 +205,7 @@ export function seedModelsOnBoot(
 }
 
 const VISION_MODEL_MIGRATED_META_KEY = 'settings.vision_model_migrated';
+const MEMORY_CHECK_START_META_KEY = 'settings.memory_check_start';
 
 /**
  * One-shot vision-settings rename migration (Task 10). Generalizing the third
@@ -302,4 +304,23 @@ export function warnStaleEnv(env: Record<string, string | undefined>): string[] 
     }
   }
   return stale;
+}
+
+/**
+ * The nightly memory check changes memories and costs up to its limit every night, so an install from
+ * before it starts with it off, until its user has looked at a preview and turned it on (owner,
+ * 2026-12-23). Off is the setting's default, so that a settings note without the line, from an older
+ * copy or an older Engine, never turns it on; a new install gets `true`. Once per database, and before
+ * anything else is seeded or indexed, which is what tells the two apart. No pending field: a note the
+ * vault already has, as for a database that was lost, decides.
+ */
+export function startMemoryCheckOnNewInstall(db: Database.Database): void {
+  if (readJson<string | null>(db, MEMORY_CHECK_START_META_KEY, null) !== null) return;
+  const stored = getStoredSettings(db, 'curator');
+  const existing = db.prepare('SELECT 1 FROM nodes LIMIT 1').get() !== undefined || ENGINE_OWNED_DOMAINS.some((domain) => isDomainSeeded(db, domain));
+  db.transaction(() => {
+    if (!existing && stored['memoryCheckEnabled'] === undefined) setStoredSettings(db, 'curator', { ...stored, memoryCheckEnabled: true });
+    if (existing) console.log('[settings] the nightly memory check starts off: look at a preview (check-memories), then turn memoryCheckEnabled on');
+    writeJson(db, MEMORY_CHECK_START_META_KEY, new Date().toISOString());
+  })();
 }

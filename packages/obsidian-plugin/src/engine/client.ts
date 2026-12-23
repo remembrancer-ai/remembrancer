@@ -1,12 +1,7 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { unwrapEnvelope } from '@vault/client-core';
 import type { CallFn, Envelope, QueryArgs, QueryNodesData, VaultStats } from './types.js';
 
-/** Parse the {ok,data,warnings} envelope out of a tool result's first text block. */
-export function unwrapEnvelope<T>(result: CallToolResult): Envelope<T> {
-  const first = result.content?.[0] as { type: string; text?: string } | undefined;
-  if (typeof first?.text !== 'string') throw new Error('Tool result missing text content');
-  return JSON.parse(first.text) as Envelope<T>;
-}
+export { unwrapEnvelope };
 
 export interface EngineClient {
   vaultStats(): Promise<Envelope<VaultStats>>;

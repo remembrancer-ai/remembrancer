@@ -8,6 +8,8 @@ import { createTempVault } from '../helpers/vault.js';
 import { noteFor, notePathFor, notePathsOf } from '../helpers/settings-notes.js';
 import { WriteLockManager } from '../../src/sync/write-lock.js';
 import { SettingsService } from '../../src/settings/service.js';
+import { startMemoryCheckOnNewInstall } from '../../src/settings/seed.js';
+import { getStoredSettings, markDomainSeeded, setStoredSettings } from '../../src/settings/store.js';
 import { SettingsIngest } from '../../src/settings/ingest.js';
 import { ModelCatalog } from '../../src/settings/models.js';
 import { writeModelNoteIfAbsent } from '../../src/settings/note.js';
@@ -55,6 +57,42 @@ describe('SettingsIngest', () => {
     expect(ingest.handles('Settings/Engine/Other.md')).toBeNull();
     expect(ingest.handles('Settings/Other.md')).toBeNull();
     expect(ingest.handles('Notes/Engine.md')).toBeNull();
+  });
+
+  it('keeps the nightly check off when its note comes back without the line, as an older copy', () => {
+    const memories = notePathFor('curator', 'memoryCheckEnabled');
+    setStoredSettings(db, 'curator', { reconcileEnabled: false });
+    writeNote('---\nreconcileEnabled: false\n---\n', memories);
+    markDomainSeeded(db, 'engine');
+    startMemoryCheckOnNewInstall(db);
+    ingest.reconcile();
+    expect(service.effective('curator')).toMatchObject({ memoryCheckEnabled: false });
+    expect(readFileSync(join(vaultPath, memories), 'utf-8')).toContain('memoryCheckEnabled: false');
+    writeNote('---\nreconcileEnabled: false\n---\n', memories);
+    ingest.onFileEvent(memories, 'change');
+    expect(service.effective('curator')).toMatchObject({ memoryCheckEnabled: false });
+  });
+
+  it('starts the nightly check on in a new install, unless the vault has a note that says otherwise', () => {
+    const memories = notePathFor('curator', 'memoryCheckEnabled');
+    startMemoryCheckOnNewInstall(db);
+    ingest.reconcile();
+    expect(readFileSync(join(vaultPath, memories), 'utf-8')).toContain('memoryCheckEnabled: true');
+    writeNote('---\nmemoryCheckEnabled: false\n---\n', memories);
+    ingest.reconcile();
+    expect(service.effective('curator')).toMatchObject({ memoryCheckEnabled: false });
+  });
+
+  it('drops the lines of settings that are gone, stored and written, without a word', () => {
+    const memories = notePathFor('curator', 'memoryCheckEnabled');
+    setStoredSettings(db, 'curator', { reconcilePairCap: 20, reverifyEnabled: false, memorySweepNoteCap: 4 });
+    writeNote('---\nmemorySweepNoteCap: 4\nreconcilePairCap: 20\nreverifyEnabled:\nnotASetting: 1\n---\n', memories);
+    ingest.reconcile();
+    expect(getStoredSettings(db, 'curator')).toEqual({ memorySweepNoteCap: 4 });
+    const written = readFileSync(join(vaultPath, memories), 'utf-8');
+    expect(written).toContain('memorySweepNoteCap: 4');
+    expect(written).not.toMatch(/reconcilePairCap|reverifyEnabled/);
+    expect(service.issues('curator').map(issue => issue.key)).toEqual(['notASetting']);
   });
 
   it("applies a valid file edit and canonicalizes (materializes the note's keys)", () => {

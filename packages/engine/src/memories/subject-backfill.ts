@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { linkKey } from '../resolver/near-miss.js';
+import { STOPWORDS } from '../search/stopwords.js';
 import { EntityIndex, addSubjects, isOneWord, sourceLinks, type ResolvedSubject } from './subjects.js';
 
 /**
@@ -72,9 +73,10 @@ class TextNames {
 
 interface Matched { node_id: string; title: string }
 
-/** The notes a memory's text names, longest name first at each word, each note once. */
-function namedIn(index: EntityIndex, names: TextNames, text: string, allowOneWord: (nodeId: string) => boolean): Matched[] {
-  const list = words(text);
+/** The notes a memory's text names, longest name first at each word, each note once. `spend` hears
+ *  which words a name took, and the note they named, if one alone answers to it. */
+function namedIn(index: EntityIndex, names: TextNames, list: readonly string[], allowOneWord: (nodeId: string, at: number) => boolean,
+  spend?: (at: number, count: number, nodeId: string | null) => void): Matched[] {
   const keys = list.map(word => linkKey(word));
   const found = new Map<string, Matched>();
   let i = 0;
@@ -86,8 +88,9 @@ function namedIn(index: EntityIndex, names: TextNames, text: string, allowOneWor
         const resolved = names.resolve(key);
         if (resolved === undefined) continue;
         // Several notes answer to it: no subject, and the words are spent.
-        if (resolved.node_id === null) { step = n; break; }
-        if (isOneWord(key) && !allowOneWord(resolved.node_id)) continue;
+        if (resolved.node_id === null) { spend?.(i, n, null); step = n; break; }
+        if (isOneWord(key) && !allowOneWord(resolved.node_id, i)) continue;
+        spend?.(i, n, resolved.node_id);
         if (!found.has(resolved.node_id)) found.set(resolved.node_id, { node_id: resolved.node_id, title: index.title(resolved.node_id) ?? key });
         step = n;
         break;
@@ -96,6 +99,61 @@ function namedIn(index: EntityIndex, names: TextNames, text: string, allowOneWor
     i += step;
   }
   return [...found.values()];
+}
+
+/** Names that are everyday words too: lower case or at the start of a sentence, they name nobody. */
+const ALSO_A_WORD = new Set(('will mark may bill grace hope faith joy rose art drew chase grant frank sue pat gene jack april june august summer '
+  + 'autumn penny ray rob dean max guy reed wade lance nick sandy page can when just more one two').split(' '));
+
+interface Spoken { word: string; key: string; /** Written with a capital that no sentence start explains. */ capital: boolean; /** The next word follows with nothing between. */ joined: boolean }
+
+function spokenWords(text: string): Spoken[] {
+  const out: Spoken[] = [];
+  let starts = true;
+  for (const { 0: raw, index: at } of text.matchAll(/\S+/g)) {
+    const [word] = words(raw);
+    if (word !== undefined) {
+      out.push({ word, key: linkKey(word), capital: /^\p{Lu}/u.test(word) && !starts && !/\n\s*$/.test(text.slice(Math.max(0, at - 20), at)), joined: raw.endsWith(word) });
+    }
+    starts = word === undefined ? starts : /[.!?:…]["'”’)\]]*$/u.test(raw);
+  }
+  return out;
+}
+
+/**
+ * The entity notes a question or a conversation names, each with where it is named last. Looser
+ * than a memory's subjects: a one-word name counts, and a first name standing alone is the person
+ * of that name most memories are about. A name that is an everyday word needs its capital, and
+ * "Dana Smith" is never another Dana.
+ */
+export function namesInText(db: Database.Database, index: EntityIndex, text: string): Array<{ id: string; at: number }> {
+  const said = spokenWords(text);
+  const isName = (at: number): boolean => said[at]!.capital || !(STOPWORDS.has(said[at]!.key) || ALSO_A_WORD.has(said[at]!.key));
+  const last = new Map<string, number>();
+  const spent = new Set<number>();
+  namedIn(index, new TextNames(index), said.map(({ word }) => word), (_id, at) => isName(at), (at, count, id) => {
+    for (let i = at; i < at + count; i++) spent.add(i);
+    if (id !== null) last.set(id, at);
+  });
+  const byFirstName = new Map<string, string[]>();
+  for (const { id, name, tier } of index.nameEntries()) {
+    if (tier !== 'title' || !index.isPerson(id)) continue;
+    const first = linkKey(words(name)[0] ?? '');
+    if (first !== '') byFirstName.set(first, [...(byFirstName.get(first) ?? []), id]);
+  }
+  const known = db.prepare('SELECT count(*) FROM memory_subjects WHERE node_id = ?').pluck();
+  const isTheirs = (id: string, key: string): boolean => words(index.title(id)!).some(word => linkKey(word) === key);
+  said.forEach(({ key, joined }, at) => {
+    const people = spent.has(at) || !isName(at) ? undefined : byFirstName.get(key);
+    if (!people) return;
+    const next = said[at + 1];
+    // Another surname follows: someone else of that name.
+    const surname = joined && next !== undefined && next.capital && !spent.has(at + 1) ? next.key : null;
+    const [first, second] = people.filter(id => surname === null || isTheirs(id, surname))
+      .map(id => ({ id, memories: known.get(id) as number })).filter(person => person.memories > 0).sort((a, b) => b.memories - a.memories);
+    if (first && first.memories !== second?.memories) last.set(first.id, Math.max(at, last.get(first.id) ?? 0));
+  });
+  return [...last].filter(([id]) => !index.isOwner(id)).map(([id, at]) => ({ id, at }));
 }
 
 /**
@@ -119,7 +177,7 @@ function matchedSubjects(db: Database.Database, index: EntityIndex, names: TextN
   const found = new Map<string, Matched>();
   const source = memory.evidence_node_id;
   if (source !== null && index.isEntity(source) && !index.isOwner(source)) found.set(source, { node_id: source, title: index.title(source)! });
-  for (const hit of namedIn(index, names, memory.content, nodeId => sourceLinks(db, source, nodeId))) {
+  for (const hit of namedIn(index, names, words(memory.content), nodeId => sourceLinks(db, source, nodeId))) {
     if (!index.isOwner(hit.node_id) && !found.has(hit.node_id)) found.set(hit.node_id, hit);
   }
   return found.size === 0 ? [] : storedNames(index, [...found.values()]);

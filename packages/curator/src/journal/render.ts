@@ -15,6 +15,7 @@ const FN_LABELS: Record<JournalFunction, string> = {
   'conversation-sweep': 'Conversation sweep',
   'conversation-capture': 'Conversation capture',
   'memory-note-refresh': 'Memory note',
+  'memory-check': 'Memory check',
   reconcile: 'Reconcile',
   'staleness-nudge': 'Staleness nudge',
   'spine-migration': 'Spine migration',
@@ -169,8 +170,9 @@ export function attentionLede(groups: ReadonlyArray<{ line: string; attention: b
 }
 
 /** The no-LLM lede: used for small clean entries and as the fallback whenever
- *  the lede model call fails. */
-export function deterministicLede(actionLines: string[], anyErrors: boolean): string {
+ *  the lede model call fails. `memoryChanges` are listed apart from the actions. */
+export function deterministicLede(actionLines: string[], anyErrors: boolean, memoryChanges = 0): string {
+  if (memoryChanges > 0) actionLines = [...actionLines, `${memoryChanges} memor${memoryChanges === 1 ? 'y' : 'ies'} changed`];
   if (actionLines.length === 0) {
     return anyErrors
       ? 'Ran into trouble this run — details below.'

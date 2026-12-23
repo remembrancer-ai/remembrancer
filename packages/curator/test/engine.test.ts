@@ -5,7 +5,7 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { adaptSdkClient, CREATE_MEMORY_TIMEOUT_MS, Engine, EngineError, type EngineClientFactory, type WikiReconcileInput } from '../src/engine.js';
+import { adaptSdkClient, CREATE_MEMORY_TIMEOUT_MS, Engine, EngineError, lacksMemoryCheck, type EngineClientFactory, type WikiReconcileInput } from '../src/engine.js';
 import type { Config } from '../src/config.js';
 import { defaultsFor, type VaultSettings } from '@vault/settings-registry';
 
@@ -911,6 +911,19 @@ describe('Engine.createMemory', () => {
     expect(await engine.createMemory({ source: 'curator', scope: 'vault', content: 'A fact.' })).toEqual({ id: 7, operation: 'add', superseded: [] });
   });
 
+  it('puts nothing in line on an Engine from before the memory check, and fails on any other error', async () => {
+    const answering = (text: string) => new Engine({ engineUrl: 'http://x', engineToken: 't' } as never, () => ({
+      transport: { close: async () => {} }, client: { connect: async () => {}, callTool: async () => ({ content: [{ type: 'text', text }] }) },
+    }));
+    const older = answering('MCP error -32602: Tool memory-check-pass not found');
+    expect(await older.noteReadAgain('n')).toBe(0);
+    const refused = await older.markMemoriesDue([{ memory_id: 1, why: 'w' }]).catch((error: unknown) => error);
+    expect(lacksMemoryCheck(refused)).toBe(true);
+    const failing = answering(JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'database is locked' } }));
+    await expect(failing.noteReadAgain('n')).rejects.toThrow('database is locked');
+    expect(lacksMemoryCheck(new EngineError('INTERNAL_ERROR', 'database is locked'))).toBe(false);
+  });
+
   it('propagates a DUPLICATE_MEMORY tool error as EngineError', async () => {
     const factory: EngineClientFactory = () => ({
       transport: { close: async () => {} },
@@ -993,43 +1006,6 @@ describe('Engine.createMemory operation and usage (#298)', () => {
     // A run paid from its own limit names the purpose its consolidation call is recorded under (#659).
     await engine.createMemory({ source: 'curator', scope: 'vault', content: 'z', usage: { runRef: 'run-2', sourceRef: 'memory-extraction-run', purpose: 'memory-consolidation-run' } });
     expect(seen?.arguments.usage).toEqual({ service: 'curator', run_ref: 'run-2', source_ref: 'memory-extraction-run', purpose: 'memory-consolidation-run' });
-  });
-});
-
-describe('Engine.expireMemory / listMemoryNearPairs (v3 P3)', () => {
-  it('expireMemory calls expire-memory with the exact args and journals the action', async () => {
-    let seen: { name: string; arguments: Record<string, unknown> } | undefined;
-    const recorded: Array<{ action: string; detail: string }> = [];
-    const engine = new Engine({ engineUrl: 'http://x', engineToken: 't' } as never,
-      factoryReturning({ id: 4, expired_at: 'now' }, (r) => { seen = r; }));
-    engine.setRecorder({ record: (e: { action: string; detail: string }) => recorded.push(e) } as never);
-    await engine.expireMemory({ id: 4, reason: 'contradicted', superseded_by: 9 });
-    expect(seen).toMatchObject({ name: 'expire-memory', arguments: { id: 4, reason: 'contradicted', superseded_by: 9 } });
-    expect(recorded[0]).toMatchObject({ action: 'memory-expired' });
-    expect(recorded[0]!.detail).toContain('superseded by 9');
-  });
-
-  it('listMemoryNearPairs returns pairs + total', async () => {
-    const engine = new Engine({ engineUrl: 'http://x', engineToken: 't' } as never,
-      factoryReturning({ pairs: [{ a: { id: 1, content: 'a' }, b: { id: 2, content: 'b' }, distance: 0.1 }], total_in_band: 5 }, () => {}));
-    const r = await engine.listMemoryNearPairs({ limit: 200 });
-    expect(r.pairs).toHaveLength(1);
-    expect(r.total_in_band).toBe(5);
-  });
-
-  it('listMemoryNearPairs defaults safely on a sparse envelope', async () => {
-    const engine = new Engine({ engineUrl: 'http://x', engineToken: 't' } as never, factoryReturning({}));
-    const r = await engine.listMemoryNearPairs({});
-    expect(r.pairs).toEqual([]);
-    expect(r.total_in_band).toBe(0);
-  });
-
-  it('listMemories forwards the evidence_node_id filter', async () => {
-    let seen: { name: string; arguments: Record<string, unknown> } | undefined;
-    const engine = new Engine({ engineUrl: 'http://x', engineToken: 't' } as never,
-      factoryReturning({ memories: [] }, (r) => { seen = r; }));
-    await engine.listMemories({ evidence_node_id: 'n1', limit: 50 });
-    expect(seen?.arguments).toEqual({ evidence_node_id: 'n1', limit: 50 });
   });
 });
 

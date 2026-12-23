@@ -170,9 +170,11 @@ describe('createConsolidator', () => {
     );
     await consolidator.consolidate(input);
     const request = JSON.stringify(create.mock.calls[0]![0]);
-    expect(request).toContain('NEW says everything the candidate says');
+    expect(request).toContain('Does NEW also say everything a candidate says');
     expect(request).toContain('missing from NEW');
     expect(request).toContain('both could be true at once');
+    // "noop" discards NEW, so what NEW leaves out is no reason against it (#888).
+    expect(request).toContain('What NEW leaves out does not matter here, because the candidate keeps it');
     expect(request).toContain('When unsure');
     expect(request).not.toContain('refines/extends');
     // Each memory's note context, and what different contexts mean (#352).

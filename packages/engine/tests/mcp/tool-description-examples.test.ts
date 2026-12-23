@@ -63,6 +63,7 @@ describe('tool description examples: the default vault map', () => {
       'Common query recipes:',
       '- Open tasks: {"types":["task"],"fields":{"status":{"eq":"open"}}}',
       '- Tasks with multiple statuses: {"types":["task"],"fields":{"status":{"one_of":["open","in-progress"]}}}',
+      '- Tasks and projects together (two types in one list means nodes that are both): {"where":{"any":[{"types":["task"]},{"types":["project"]}]},"fields":{"status":{"eq":"open"}}}',
       '- Tasks in project X: {"types":["task"],"references":{"target":"X"}}',
       '- Overdue tasks: {"types":["task"],"fields":{"due":{"lt":"$today"},"status":{"ne":"done"}}}',
       '- Tasks with no project: {"types":["task"],"without_joins":[{"target":{"types":["project"]}}]}',
@@ -127,6 +128,10 @@ describe('tool description examples: the default recipes run', () => {
     const inProject = JSON.parse(JSON.stringify(examples.get('Tasks in project X')).replace('"X"', '"P1"')) as Record<string, unknown>;
 
     expect(await ids(examples.get('Open tasks')!)).toEqual(['T1']);
+    const open = { fields: { status: { eq: 'open' } } };
+    const either = [...await ids({ types: ['task'], ...open }), ...await ids({ types: ['project'], ...open })].sort();
+    expect(either).toContain('T1');
+    expect(await ids(examples.get('Tasks and projects together (two types in one list means nodes that are both)')!)).toEqual(either);
     expect(await ids(examples.get('Tasks with multiple statuses')!)).toEqual(['T1', 'T2']);
     expect(await ids(inProject)).toEqual(['T1']);
     expect(await ids(examples.get('Overdue tasks')!)).toEqual(['T1']);

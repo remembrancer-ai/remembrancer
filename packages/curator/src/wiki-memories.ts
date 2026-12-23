@@ -1,5 +1,6 @@
 import { localDate } from './date-line.js';
 import type { Engine } from './engine.js';
+import { ENDED_FACTS_NOTE, endedAt } from './ended-facts.js';
 import type { Memory } from './types.js';
 
 /**
@@ -168,16 +169,21 @@ function memoryLine(memory: Memory, content: string): string {
  * noted 2026-08-18, from …". A note's title is known when the build's evidence names it; otherwise
  * it is "from a note".
  */
-export function withSourceLabels(memories: readonly Memory[], titles: ReadonlyMap<string, string>, day: (iso: string) => string): Memory[] {
+export function withSourceLabels(memories: readonly Memory[], titles: ReadonlyMap<string, string>, day: (iso: string) => string,
+  options: { readonly showEnd?: boolean } = {}): Memory[] {
   return memories.map(memory => {
-    if (memory.source === 'owner') return memory;
+    // An ended fact (#903) says so on every memory, the owner's included: "true until <day>". A
+    // dossier's past facts say when they ended in their own words (`showEnd: false`).
+    const end = options.showEnd === false ? null : endedAt(memory);
+    const until = end ? `true until ${day(end)}` : null;
+    if (memory.source === 'owner') return until ? { ...memory, source_label: until } : memory;
     const stated = statedTime(memory);
     const when = stated?.notedOn ?? memory.valid_at ?? memory.created_at;
     const title = memory.evidence_node_id ? titles.get(memory.evidence_node_id) : undefined;
     const from = memory.evidence_kind === 'conversation' ? 'from a chat'
       : memory.evidence_kind === 'curation-run' ? 'from a wiki build'
         : title ? `from "${title.replace(/"/g, "'")}"` : memory.evidence_kind === 'note' ? 'from a note' : null;
-    const label = [stated ? `${stated.wording} (as the source gives it)` : null, when ? `noted ${day(when)}` : null, from].filter(Boolean).join(', ');
+    const label = [stated ? `${stated.wording} (as the source gives it)` : null, when ? `noted ${day(when)}` : null, until, from].filter(Boolean).join(', ');
     return label ? { ...memory, source_label: label } : memory;
   });
 }
@@ -203,37 +209,37 @@ export function memoryDay(timeZone: string | undefined): (iso: string) => string
   };
 }
 
-/** Two of a build's memories that disagree, where neither's note is later (#474 idea 4). */
-export interface MemoryConflict { readonly a: Memory; readonly b: Memory }
+/** One of a build's memories that another source disagrees with, with nothing yet to settle it (#474 idea 4). */
+export interface MemoryConflict { readonly memory: Memory; readonly says: string; /** The memory that says so, where the older comparison found the two to disagree. */ readonly other?: Memory }
 
 /** Conflicts shown in one wiki prompt. */
 export const CONFLICT_LIMIT = 10;
 
-function conflictSide(memory: Memory): string {
-  const text = memory.content.replace(/\s+/g, ' ').trim();
-  return `"${text.length > MEMORY_CHAR_CAP ? `${text.slice(0, MEMORY_CHAR_CAP).trimEnd()}… (cut)` : text}"${memory.source_label ? ` (${memory.source_label})` : ''}`;
-}
+const cutShort = (value: string): string => {
+  const text = value.replace(/\s+/g, ' ').trim();
+  return text.length > MEMORY_CHAR_CAP ? `${text.slice(0, MEMORY_CHAR_CAP).trimEnd()}… (cut)` : text;
+};
 
-/**
- * The block of memories that disagree and that nothing has settled (#474 idea 4). The nightly
- * reconciler keeps both of a contradictory pair when neither's note is later, so it can't tell
- * which is right; until now a wiki saw both as plain facts.
- */
+const side = (text: string, memory?: Memory): string => `"${cutShort(text)}"${memory?.source_label ? ` (${memory.source_label})` : ''}`;
+
+/** The block of memories in doubt: without it a wiki would state each as a plain fact. */
 export function renderConflicts(conflicts: readonly MemoryConflict[]): string[] {
   if (conflicts.length === 0) return [];
-  return ['## UNSETTLED CONFLICTS (memories that disagree, where neither source is later; treat each as an open question, and state neither side as settled)',
-    ...conflicts.map(conflict => `- ${conflictSide(conflict.a)} vs ${conflictSide(conflict.b)}`)];
+  return ['## UNSETTLED CONFLICTS (a memory, and what another source says against it; treat each as an open question, and state neither side as settled)',
+    ...conflicts.map(({ memory, says, other }) => `- ${side(memory.content, memory)} vs ${side(says, other)}`)];
 }
 
-/** The build's memory pairs the reconciler kept both of, both members live in this build. */
-export function memoryConflicts(memories: readonly Memory[], read: ((memoryIds: readonly number[]) => ReadonlyArray<readonly [number, number]>) | undefined): MemoryConflict[] {
-  if (!read) return [];
-  const byId = new Map(memories.filter(memory => memory.source !== 'owner').map(memory => [memory.id, memory]));
-  return read([...byId.keys()]).flatMap(([a, b]) => {
-    const first = byId.get(a);
-    const second = byId.get(b);
-    return first && second ? [{ a: first, b: second }] : [];
-  }).slice(0, CONFLICT_LIMIT);
+/** The build's memories that carry an open question, then the pairs the older comparison left unsettled (`unsettledPairs`).
+ *  What the owner settled stands until they say otherwise, and a fact that has ended (#903) is settled: the vault says
+ *  what holds now. */
+export function memoryConflicts(memories: readonly Memory[], pairs?: (memoryIds: readonly number[]) => ReadonlyArray<readonly [number, number]>): MemoryConflict[] {
+  const byId = new Map(memories.filter(memory => memory.source !== 'owner' && !memory.owner_word && endedAt(memory) === null).map(memory => [memory.id, memory]));
+  const open = [...byId.values()].flatMap((memory): MemoryConflict[] => (memory.open_question ? [{ memory, says: memory.open_question.says }] : []));
+  const left = (pairs?.([...byId.keys()]) ?? []).flatMap(([a, b]): MemoryConflict[] => {
+    const [memory, other] = [byId.get(a), byId.get(b)];
+    return memory && other && !memory.open_question && !other.open_question ? [{ memory, says: other.content, other }] : [];
+  });
+  return [...open, ...left].slice(0, CONFLICT_LIMIT);
 }
 
 function newestFirst(memories: readonly Memory[]): Memory[] {
@@ -267,12 +273,16 @@ export function renderWikiMemories(memories: readonly Memory[], subject: 'projec
     }
     lines.push('');
   };
-  block('## OWNER MEMORIES (the owner\'s own standing notes: follow them)', memories.filter(m => m.source === 'owner'));
+  // The note on ended facts goes only on a block that holds one, so other prompts stay as they were.
+  const ended = (group: readonly Memory[]): string => group.some(m => endedAt(m) !== null) ? `; ${ENDED_FACTS_NOTE}` : '';
+  // An ended standing note no longer stands (#903): it is left out, as dossiers leave it out.
+  const owners = memories.filter(m => m.source === 'owner' && endedAt(m) === null);
+  block('## OWNER MEMORIES (the owner\'s own standing notes: follow them)', owners);
   const others = memories.filter(m => m.source !== 'owner');
   const labelled = others.some(m => m.source_label !== undefined);
   block(labelled
-    ? `## MEMORIES (durable facts about this ${subject} from earlier notes, conversations and wiki builds; newest first, each with the day it was noted, the time it states when its source gives one, and where it came from)`
-    : `## MEMORIES (durable facts about this ${subject} from earlier notes, conversations and wiki builds)`,
+    ? `## MEMORIES (durable facts about this ${subject} from earlier notes, conversations and wiki builds; newest first, each with the day it was noted, the time it states when its source gives one, and where it came from${ended(others)})`
+    : `## MEMORIES (durable facts about this ${subject} from earlier notes, conversations and wiki builds${ended(others)})`,
   labelled ? newestFirst(others) : others);
   return { lines, entries };
 }

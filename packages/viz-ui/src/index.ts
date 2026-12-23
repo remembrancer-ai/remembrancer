@@ -23,7 +23,7 @@ export type { VizQueryState, VizQueryAction } from './use-viz-query.js';
 export { initVizQueryState, reduceVizQuery, composeFromState } from './use-viz-query.js';
 
 // -- context --
-export { VizClientProvider, useVizCall, useVizClient, useVizVocabulary, useVizTimeZone, useStatusScale } from './viz-client-context.js';
+export { type TitleClick, VizClientProvider, useVizCall, useVizClient, useVizVocabulary, useVizTimeZone, useStatusScale } from './viz-client-context.js';
 
 // -- hooks --
 export type { VizBulkAPI, BulkReducerState, BulkAction, LinkPlan, VizBulkPlan } from './use-viz-bulk.js';
@@ -85,7 +85,7 @@ export { VizCardView, VizCard } from './VizCard.js';
 export type { VizPresentation } from './VizCard.js';
 export { StatsCard, WATCHER_STALE_MS } from './StatsCard.js';
 export { NodeCard, BODY_SNIPPET_BLOCKS, BODY_SNIPPET_ITEMS } from './NodeCard.js';
-export { NoteEditor, editorFields, type NoteEditorTarget } from './NoteEditor.js';
+export { NoteEditor, NoteFields, editorFields, plainFields, type NoteEditorTarget } from './NoteEditor.js';
 export { snippetMarkdown } from './note-snippet.js';
 export { SpendCard, loadSpendView, resolveSpendRange, offsetSegments, startOfDayInZone, type SpendView } from './SpendCard.js';
 export { readCardEnvelope, type CardEnvelope } from './card-envelope.js';

@@ -4,6 +4,7 @@ import type { AnswerId } from './answers.js';
 import type { Host } from './host.js';
 import { DEFAULT_SETTINGS_DIR, DEFAULT_TOPIC_DIR, DEFAULT_WIKI_DIR, isWithin, resolveUserPath } from './layout.js';
 import { withSpinner, type Prompter } from './prompter.js';
+import { sampleDatesFor, TIDY_SAMPLE } from './sample.js';
 import { count } from './text.js';
 
 const GIB = 1024 ** 3;
@@ -22,7 +23,7 @@ const DECLINED = Symbol('declined');
  * folder can start with it, to try the sorting on.
  */
 export const MESSY_SAMPLE = ['examples', 'messy-vault'] as const;
-type FolderStart = 'empty' | 'messy';
+type FolderStart = 'empty' | 'tidy' | 'messy';
 
 /** Folder names of common third-party sync clients. */
 const SYNC_FOLDER_NAMES: Array<[RegExp, string]> = [
@@ -66,6 +67,8 @@ export interface VaultStageDeps {
   dataDir: string;
   /** The code checkout the installer runs from, which must not overlap the vault either. */
   repoRoot: string;
+  /** The day a tidy sample is brought up to; today by default. */
+  now?: Date;
 }
 
 /**
@@ -134,7 +137,7 @@ export async function runVaultStage(deps: VaultStageDeps): Promise<VaultPlan> {
   };
 }
 
-async function askVaultPath({ host, prompter, cwd, dataDir, repoRoot }: VaultStageDeps): Promise<string> {
+async function askVaultPath({ host, prompter, cwd, dataDir, repoRoot, now = new Date() }: VaultStageDeps): Promise<string> {
   // Only an interactive run offers Obsidian's vaults; an answers file names its folder.
   const obsidianVaults = prompter.interactive ? await findObsidianVaults(host) : [];
   for (;;) {
@@ -172,7 +175,7 @@ async function askVaultPath({ host, prompter, cwd, dataDir, repoRoot }: VaultSta
         prompter.rejectAnswer('vault.sample', `${path} already exists; vault.sample creates a new folder, so name one that does not exist yet.`);
         continue;
       }
-      const problem = await createFolder(host, prompter, path, dataDir, repoRoot, start);
+      const problem = await createFolder(host, prompter, path, dataDir, repoRoot, now, start);
       if (problem !== null) {
         prompter.rejectAnswer('vault.sample', problem);
         continue;
@@ -180,7 +183,7 @@ async function askVaultPath({ host, prompter, cwd, dataDir, repoRoot }: VaultSta
       access = await host.inspectDirectory(path);
     }
     if (!access.exists && prompter.interactive) {
-      const problem = await offerNewFolder(host, prompter, path, dataDir, repoRoot);
+      const problem = await offerNewFolder(host, prompter, path, dataDir, repoRoot, now);
       if (problem === DECLINED) continue;
       if (problem !== null) {
         prompter.rejectAnswer('vault.path', problem);
@@ -220,6 +223,7 @@ async function offerNewFolder(
   path: string,
   dataDir: string,
   repoRoot: string,
+  now: Date,
 ): Promise<string | null | typeof DECLINED> {
   const real = await existingRealPath(host, path);
   const overlap = await checkoutOverlap(host, real, repoRoot) ?? await dataDirOverlap(host, real, dataDir);
@@ -231,18 +235,19 @@ async function offerNewFolder(
   if (!create) return DECLINED;
   const start = await prompter.select<FolderStart>({
     id: 'vault.sample',
-    message: 'Start it empty, or with a messy sample to try the sorting on?',
+    message: 'Start it empty, or with sample notes to try Remembrancer on?',
     options: [
       { value: 'empty', label: 'Empty', hint: 'for your own notes' },
-      { value: 'messy', label: 'With a messy sample', hint: 'about 150 made-up notes exported from three apps, none sorted yet' },
+      { value: 'tidy', label: 'With a tidy sample', hint: 'about 120 made-up notes of a small studio, to see search and wikis work' },
+      { value: 'messy', label: 'With a messy sample', hint: 'about 150 made-up notes exported from three apps, none sorted yet, to try the sorting on' },
     ],
     initialValue: 'empty',
   });
-  return createFolder(host, prompter, path, dataDir, repoRoot, start);
+  return createFolder(host, prompter, path, dataDir, repoRoot, now, start);
 }
 
 /**
- * Create a new notes folder, empty or with the messy sample. Null once it exists; otherwise why
+ * Create a new notes folder, empty or with a sample. Null once it exists; otherwise why
  * it cannot be the vault. The checks that refuse a vault inside the code checkout or around the
  * data directory run first, so nothing is created there.
  */
@@ -252,19 +257,21 @@ async function createFolder(
   path: string,
   dataDir: string,
   repoRoot: string,
+  now: Date,
   start: FolderStart,
 ): Promise<string | null> {
   const real = await existingRealPath(host, path);
   const overlap = await checkoutOverlap(host, real, repoRoot) ?? await dataDirOverlap(host, real, dataDir);
   if (overlap !== null) return overlap;
-  if (start === 'messy') {
+  if (start !== 'empty') {
     // The copy creates the folder, as it creates each folder inside it.
     try {
-      await host.copyDirectory(join(repoRoot, ...MESSY_SAMPLE), path);
+      if (start === 'tidy') await host.copyDirectory(join(repoRoot, ...TIDY_SAMPLE), path, sampleDatesFor(now));
+      else await host.copyDirectory(join(repoRoot, ...MESSY_SAMPLE), path);
     } catch (error) {
       return `Could not create ${path} with the sample: ${error instanceof Error ? error.message : String(error)}`;
     }
-    prompter.info(`Created ${homeRelative(path, host.homeDir)} with the messy sample. Every note in it is made up.`);
+    prompter.info(`Created ${homeRelative(path, host.homeDir)} with the ${start} sample. Every note in it is made up.`);
     return null;
   }
   try {

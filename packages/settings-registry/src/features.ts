@@ -10,7 +10,7 @@
 // set, and a notice is never a settings issue: each value is valid alone.
 
 import { defaultsFor, descriptorsFor } from './registry.js';
-import type { ModelJobRow } from './model-jobs.js';
+import type { JobModel, ModelJobRow } from './model-jobs.js';
 
 export type FeatureDomain = 'curator' | 'engine';
 export const FEATURE_DOMAINS: readonly FeatureDomain[] = ['curator', 'engine'];
@@ -27,6 +27,8 @@ export interface FeatureInput {
   readonly stored: { readonly curator: Settings; readonly engine: Settings };
   /** The model jobs table (`modelJobs`), which names each feature's models. */
   readonly jobs: readonly ModelJobRow[];
+  /** Whether nobody knows what a model costs; asked of the caller, which has the prices. */
+  readonly unpriced?: (model: JobModel) => boolean;
 }
 
 /** What a feature's reader sees: the inputs, plus helpers over the model jobs. */
@@ -47,7 +49,7 @@ export interface Feature {
   /** The keys this feature owns. Every key of the curator and engine domains is owned by one
    *  feature, or listed in `ADVANCED_SETTING_KEYS` (a test checks it). */
   readonly keys: readonly string[];
-  /** Keys owned elsewhere that change what this feature does (`vault.` names a vault key). */
+  /** Keys owned elsewhere that change what this feature does (`vault.` or `curator.` before one of another domain). */
   readonly alsoReads?: readonly string[];
   /** The model jobs (`MODEL_JOBS`) this feature runs. */
   readonly jobs?: readonly string[];
@@ -310,8 +312,8 @@ const CURATOR_FEATURES: readonly Feature[] = [
   {
     feature: 'memories-from-notes', domain: 'curator', label: 'Memories from notes', section: 'nightly',
     keys: ['memorySweepEnabled', 'memorySweepTypes', 'memorySweepPaths', 'memorySweepCap', 'memorySweepExtractionCap',
-      'memorySweepNoteCap', 'memorySweepModel', 'memorySweepMaxTokens', 'reverifyEnabled'],
-    jobs: ['memory-sweep'],
+      'memorySweepNoteCap', 'memorySweepModel', 'memorySweepMaxTokens'],
+    alsoReads: ['memoryCheckEnabled'], jobs: ['memory-sweep'],
     states: [{ id: 'off', label: 'Off' }, { id: 'reads-nothing', label: 'On, reading nothing' }, { id: 'on', label: 'On' }],
     state: ({ s }) => s.memorySweepEnabled !== true ? 'off'
       : strings(s.memorySweepTypes).length === 0 && strings(s.memorySweepPaths).length === 0 ? 'reads-nothing' : 'on',
@@ -326,8 +328,9 @@ const CURATOR_FEATURES: readonly Feature[] = [
         ...(types.length > 0 ? [`changed ${inWords(types)} notes`] : []),
         ...(paths.length > 0 ? [`changed notes under ${folders(paths)}`] : []),
       ].join(' and ');
-      const recheck = s.reverifyEnabled === false ? '' : ', re-checking a note\'s memories when it changes';
-      return `${scope}, up to ${plural(Number(s.memorySweepExtractionCap), 'note')} and ${plural(Number(s.memorySweepCap), 'memory', 'memories')} a night (${num(s.memorySweepNoteCap)} per note)${recheck}; ${modelAndCap(ctx, 'memory-sweep')}`;
+      // With the nightly check on the notes are read together, so only the per-note cap holds.
+      if (s.memoryCheckEnabled === true) return `${scope}, up to ${plural(Number(s.memorySweepExtractionCap), 'note')} a night, ${plural(Number(s.memorySweepNoteCap), 'memory', 'memories')} from each; ${modelAndCap(ctx, 'memory-sweep')}`;
+      return `${scope}, up to ${plural(Number(s.memorySweepExtractionCap), 'note')} and ${plural(Number(s.memorySweepCap), 'memory', 'memories')} a night (${num(s.memorySweepNoteCap)} per note); ${modelAndCap(ctx, 'memory-sweep')}`;
     },
     notices: ctx => [
       ...(ctx.s.memorySweepEnabled === true && strings(ctx.s.memorySweepTypes).length === 0 && strings(ctx.s.memorySweepPaths).length === 0
@@ -339,26 +342,31 @@ const CURATOR_FEATURES: readonly Feature[] = [
     feature: 'memories-from-chats', domain: 'curator', label: 'Memories from chats', section: 'nightly',
     keys: ['conversationSweepEnabled', 'conversationSweepSettleHours', 'conversationSweepMinUserChars', 'conversationSweepCap',
       'conversationSweepPerConversationCap', 'conversationSweepModel', 'conversationSweepMaxTokens'],
-    alsoReads: ['reverifyEnabled'], jobs: ['conversation-sweep'], states: ON_OFF,
+    jobs: ['conversation-sweep'], states: ON_OFF,
     state: ({ s }) => s.conversationSweepEnabled === true ? 'on' : 'off',
     sets: { off: () => ({ conversationSweepEnabled: false }), on: () => ({ conversationSweepEnabled: true }) },
     summary: ctx => {
       const { s } = ctx;
       if (s.conversationSweepEnabled !== true) return 'no memories are drawn from chats';
-      const recheck = s.reverifyEnabled === false ? '' : ', re-checking a chat\'s memories when it changes';
-      return `chats quiet for ${plural(Number(s.conversationSweepSettleHours), 'hour')} with at least ${num(s.conversationSweepMinUserChars)} characters from you, up to ${plural(Number(s.conversationSweepCap), 'memory', 'memories')} a night (${num(s.conversationSweepPerConversationCap)} per chat)${recheck}; ${modelAndCap(ctx, 'conversation-sweep')}`;
+      return `chats quiet for ${plural(Number(s.conversationSweepSettleHours), 'hour')} with at least ${num(s.conversationSweepMinUserChars)} characters from you, up to ${plural(Number(s.conversationSweepCap), 'memory', 'memories')} a night (${num(s.conversationSweepPerConversationCap)} per chat); ${modelAndCap(ctx, 'conversation-sweep')}`;
     },
     notices: ctx => ctx.s.conversationSweepEnabled === true ? jobNotices(ctx, ['conversation-sweep']) : [],
   },
   {
-    feature: 'settling-contradictions', domain: 'curator', label: 'Settling duplicates and contradictions', section: 'nightly',
-    keys: ['reconcileEnabled', 'reconcilePairCap', 'reconcileModel'], jobs: ['memory-reconcile'], states: ON_OFF,
-    state: ({ s }) => s.reconcileEnabled === false ? 'off' : 'on',
-    sets: { off: () => ({ reconcileEnabled: false }), on: () => ({ reconcileEnabled: true }) },
-    summary: ctx => ctx.s.reconcileEnabled === false
-      ? 'similar memories are not compared at night'
-      : `up to ${plural(Number(ctx.s.reconcilePairCap), 'pair')} of similar memories a night; ${modelAndCap(ctx, 'memory-reconcile')}`,
-    notices: ctx => ctx.s.reconcileEnabled === false ? [] : jobNotices(ctx, ['memory-reconcile']),
+    feature: 'checking-memories', domain: 'curator', label: 'Checking memories', section: 'nightly',
+    keys: ['memoryCheckEnabled', 'memoryCheckModel', 'memoryDailyBudgetCents'], jobs: ['memory-check'], states: ON_OFF,
+    state: ({ s }) => s.memoryCheckEnabled === false ? 'off' : 'on',
+    sets: { off: () => ({ memoryCheckEnabled: false }), on: () => ({ memoryCheckEnabled: true }) },
+    summary: ctx => ctx.s.memoryCheckEnabled === false
+      ? 'memories are checked only when you ask (check-memories); look at a preview before you turn this on'
+      : 'the memories that new notes and chats bear on are checked against their sources and the newest notes, then older ones; '
+        + `the Curator's memory work stops at ${usd(Number(ctx.s.memoryDailyBudgetCents))} a day; ${modelAndCap(ctx, 'memory-check')}`,
+    notices: ctx => {
+      if (ctx.s.memoryCheckEnabled === false) return [];
+      const model = ctx.job('memory-check')?.model;
+      return [...jobNotices(ctx, ['memory-check']), ...(model && ctx.input.unpriced?.(model)
+        ? [`${model.title} has no price in its model note, so the night's limit could not be kept: nothing is checked at night, and a new memory is compared with the others only as it is saved.`] : [])];
+    },
   },
   {
     feature: 'notes-from-chats', domain: 'curator', label: 'Notes from chats', section: 'nightly',
@@ -526,7 +534,7 @@ const CURATOR_FEATURES: readonly Feature[] = [
       // Jobs that send reasoningEffort: those that read it directly, and wiki stages left at inherit.
       const stageOf: Record<string, string> = { 'wiki-planning': 'wikiPlanning', 'wiki-pages': 'wikiPage', 'wiki-home': 'wikiHome' };
       const ctx: Ctx = { s, input, job: id => input.jobs.find(r => r.job === id) };
-      const ignoring = input.jobs.filter(r => r.domain === 'curator' && ignoresLevels(r.model) && (
+      const ignoring = input.jobs.filter(r => r.domain === 'curator' && r.inactive === undefined && ignoresLevels(r.model) && (
         r.reasoning?.some(k => k.key === 'reasoningEffort')
         || (stageOf[r.job] !== undefined && stageLevel(ctx, stageOf[r.job]!)?.inherited === true)));
       if (ignoring.length === 0) return [];
@@ -567,10 +575,11 @@ const ENGINE_FEATURES: readonly Feature[] = [
   },
   {
     feature: 'merging-memories', domain: 'engine', label: 'Merging memories', section: 'engine',
-    keys: ['memoryConsolidationModel', 'memoryMergeScores'], jobs: ['memory-merging', 'merge-scores'],
+    keys: ['memoryConsolidationModel', 'memoryMergeScores'], jobs: ['memory-merging', 'merge-scores'], alsoReads: ['curator.memoryCheckEnabled'],
     summary: ctx => {
       const trial = ctx.s.memoryMergeScores === 'record' ? '; each decision is also scored on this machine and the score recorded (the #775 trial)' : '';
-      return `${ctx.job('memory-merging')?.model?.title ?? 'no model'} decides whether a new memory repeats, updates or contradicts one already kept${trial}`;
+      const nightly = ctx.input.effective.curator.memoryCheckEnabled === true ? ' (where the nightly memory check runs, only for what you say yourself)' : '';
+      return `${ctx.job('memory-merging')?.model?.title ?? 'no model'} decides whether a new memory repeats, updates or contradicts one already kept${nightly}${trial}`;
     },
     notices: ctx => jobNotices(ctx, ['memory-merging']),
   },

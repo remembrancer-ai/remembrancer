@@ -17,6 +17,7 @@ import { CurationQueue } from '../src/queue.js';
 import { EngineError, type Engine } from '../src/engine.js';
 import type { Config } from '../src/config.js';
 import type { LlmClient } from '../src/llm/types.js';
+import { BudgetExhaustedError } from '../src/budget.js';
 
 function db(): Database.Database {
   const d = new Database(':memory:');
@@ -152,25 +153,18 @@ describe('buildConversationUser', () => {
   });
 
   it('names the vault owner first when the vault map has one (#554)', () => {
-    expect(buildConversationUser({ title: 'T' }, turns, [], 2, [], 'Avery Stone')).toMatch(/^VAULT OWNER \(never a subject\): Avery Stone\nCONVERSATION: T/);
+    expect(buildConversationUser({ title: 'T' }, turns, [], 2, 'Avery Stone')).toMatch(/^VAULT OWNER \(never a subject\): Avery Stone\nCONVERSATION: T/);
     expect(buildConversationUser({ title: 'T' }, turns, [], 2)).toMatch(/^CONVERSATION: T/);
   });
 
   it('omits both optional blocks when empty', () => {
     const out = buildConversationUser({ title: 'T' }, turns, [], 2);
     expect(out).not.toContain('ALREADY KNOWN');
-    expect(out).not.toContain('PREVIOUSLY EXTRACTED');
   });
 
   it('renders the ALREADY KNOWN block', () => {
     const out = buildConversationUser({ title: 'T' }, turns, [mem(1, 'Avery lives in Chicago')], 2);
     expect(out).toContain('ALREADY KNOWN (do not re-extract):\n- Avery lives in Chicago');
-  });
-
-  it('renders the re-verify block with ids', () => {
-    const out = buildConversationUser({ title: 'T' }, turns, [], 2, [mem(41, 'stale fact')]);
-    expect(out).toContain('PREVIOUSLY EXTRACTED FROM THIS CONVERSATION');
-    expect(out).toContain('- [id 41] stale fact');
   });
 });
 
@@ -213,7 +207,6 @@ function convConfig(over: Partial<Config> = {}): Config {
     conversationSweepPerConversationCap: 2, conversationSweepMaxTokens: 4000,
     conversationSweepModel: null, conversationSweepSince: null,
     curatorConversationSweepPrompt: '',
-    reverifyEnabled: true,
     ...over,
   } as Config;
 }
@@ -223,7 +216,7 @@ function fakes(
   opts: {
     getError?: Error; createError?: Error; expireError?: Error;
     priorFetchError?: Error; searchError?: Error; listError?: Error;
-    priorFacts?: Record<string, Array<{ id: number; content: string }>>;
+    priorFacts?: Record<string, Array<{ id: number; content: string; owner_word?: Memory['owner_word'] }>>;
   } = {},
 ) {
   const writes: Array<Record<string, unknown>> = [];
@@ -272,13 +265,10 @@ function fakes(
       calls.push(`priors:${f.evidence_ref}`);
       if (opts.priorFetchError) throw opts.priorFetchError;
       return (opts.priorFacts?.[f.evidence_ref ?? ''] ?? []).map(p => ({
-        id: p.id, content: p.content, source: 'curator', scope: 'vault', updated_at: 'T',
+        ...p, source: 'curator', scope: 'vault', updated_at: 'T',
       }));
     },
-    expireMemory: async (a: { id: number; reason: string }) => {
-      calls.push(`expire:${a.id}:${a.reason}`);
-      if (opts.expireError) throw opts.expireError;
-    },
+    markMemoriesDue: async (marks: unknown[]) => { calls.push(`due:${JSON.stringify(marks)}`); return marks.length; },
     createMemory: async (args: Record<string, unknown>) => {
       calls.push(`create:${args.content as string}`);
       if (opts.createError) throw opts.createError;
@@ -288,8 +278,7 @@ function fakes(
   } as unknown as Engine;
 
   const userPrompts: string[] = [];
-  const llm: LlmClient & { unsupported?: number[] } = {
-    unsupported: undefined,
+  const llm: LlmClient = {
     structuredCall: async (req) => {
       llmCallCount += 1;
       userPrompts.push(req.user);
@@ -297,7 +286,6 @@ function fakes(
       return {
         output: {
           facts: (c?.facts ?? []).map(content => ({ content })),
-          ...(llm.unsupported ? { unsupported_ids: llm.unsupported } : {}),
         },
         usage: USAGE,
       };
@@ -345,6 +333,45 @@ describe('runConversationSweep', () => {
       expect(res.stopped).toBe('conversation sweep stopped: OpenRouter refused calls: key spend limit or credit reached; the rest is retried next run');
       expect(lastConversationSweepAt(d)).toBe(mark); // incomplete pass → watermark unchanged
     } finally { warn.mockRestore(); }
+  });
+
+  it('reads no chat in part to save money: one that could cost more than a whole night is left unread and named', async () => {
+    const long: FakeConv = { ...settled, id: 'long', title: 'Long', updatedAgoMs: 30 * HOUR, userText: LONG.repeat(20) };
+    const f = fakes([long, settled]);
+    const asked: string[] = [];
+    const call = f.llm.structuredCall;
+    f.llm.structuredCall = async request => { asked.push(request.user); return call(request); };
+    const d = db();
+    setLastConversationSweepAt(d, iso(40 * HOUR));
+    const before = lastConversationSweepAt(d);
+    const sweepDeps = { ...deps(f.engine, f.llm, convConfig(), d), fits: ({ user }: { user: string }) => user.length < 3_000 };
+    const res = await runConversationSweep(sweepDeps, { dryRun: false, trigger: 'scheduled' });
+    expect(res).toMatchObject({ deferred: 1, errors: 0, stopped: '"Long" was not read: it could cost more than memoryDailyBudgetCents allows' });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).not.toContain('[truncated]');
+    // It stays in the next run's window.
+    expect(lastConversationSweepAt(d)).toBe(before);
+    expect(conversationLedgerHash(d, 'long')).toBeUndefined();
+    expect(conversationLedgerHash(d, settled.id)).toBeDefined();
+  });
+
+  it('goes on with shorter chats when there is no room for one, and stops for any other refusal', async () => {
+    const chats: FakeConv[] = ['Never', 'Long', 'Short'].map((title, i) => ({ ...settled, id: title, title, updatedAgoMs: (32 - i) * HOUR, userText: title === 'Never' ? LONG.repeat(40) : title === 'Long' ? LONG.repeat(20) : settled.userText }));
+    for (const [refused, read, stopped] of [
+      [new BudgetExhaustedError('no room'), 2, '"Never" was not read: it could cost more than memoryDailyBudgetCents allows'],
+      [new ProviderSpendLimitError('OpenRouter refused calls', 'openrouter', null), 1, expect.stringMatching(/^"Never" was not read: .*; conversation sweep stopped: /)],
+    ] as const) {
+      const f = fakes(chats);
+      const asked: string[] = [];
+      const call = f.llm.structuredCall;
+      f.llm.structuredCall = async request => { asked.push(request.user); if (request.user.length > 3_000) throw refused; return call(request); };
+      const d = db();
+      setLastConversationSweepAt(d, iso(40 * HOUR));
+      const sweepDeps = { ...deps(f.engine, f.llm, convConfig(), d), fits: ({ user }: { user: string }) => user.length < LONG.length * 30 };
+      expect(await runConversationSweep(sweepDeps, { dryRun: false, trigger: 'scheduled' })).toMatchObject({ errors: 0, deferred: 4 - read, stopped });
+      expect(asked).toHaveLength(read);
+      expect(conversationLedgerHash(d, 'Short') !== undefined).toBe(read === 2);
+    }
   });
 
   it('cold start: the first run sweeps nothing and sets the watermark to sweepStart − settleHours', async () => {
@@ -531,42 +558,33 @@ describe('runConversationSweep', () => {
     expect(f2.userPrompts[0]).toContain('UNRELATED FALLBACK FACT');
   });
 
-  it('re-verify expires unsupported priors and fetches them by evidence_ref', async () => {
-    const f = fakes([settled], { priorFacts: { c1: [{ id: 41, content: 'stale fact' }] } });
-    f.llm.unsupported = [41];
+  it('puts what was remembered from the chat before in line for the memory check, what the owner settled aside', async () => {
+    const f = fakes([settled], { priorFacts: { c1: [{ id: 41, content: 'stale fact' }, { id: 42, content: 'their own word', owner_word: { at: '2026-06-01T00:00:00.000Z', act: 'confirmed', via: 'memory note' } }] } });
     const d = db();
     setLastConversationSweepAt(d, iso(30 * HOUR));
     const res = await runConversationSweep(deps(f.engine, f.llm, convConfig(), d), { dryRun: false, trigger: 'scheduled' });
-    expect(res).toMatchObject({ expired: 1, reverifiedConversations: 1 });
+    expect(res).toMatchObject({ written: 1, errors: 0 });
     expect(f.calls).toContain('priors:c1');
-    expect(f.calls).toContain('expire:41:evidence-changed');
+    expect(f.calls).toContain(`due:${JSON.stringify([{ memory_id: 41, why: 'the chat it came from went on' }])}`);
+    expect(f.userPrompts[0]).not.toContain('stale fact');
   });
 
-  it('an expiry failure fails the conversation unledgered — no path back to retire the stale prior', async () => {
-    // I2 regression guard: if a note IS ledgered despite an expiry failure,
-    // the ledger hash matches on every subsequent run and the stale prior can
-    // never be retried.
-    const f = fakes([settled], {
-      priorFacts: { c1: [{ id: 41, content: 'stale fact' }] },
-      expireError: new Error('expire boom'),
-    });
-    f.llm.unsupported = [41];
+  it('reads a chat that went on also with an Engine from before the memory check', async () => {
+    const f = fakes([settled], { priorFacts: { c1: [{ id: 41, content: 'stale fact' }] } });
+    Object.assign(f.engine, { markMemoriesDue: async () => { throw new EngineError('BAD_JSON', 'tool memory-check-pass returned non-JSON: MCP error -32602: Tool memory-check-pass not found'); } });
     const d = db();
     setLastConversationSweepAt(d, iso(30 * HOUR));
-    const res = await runConversationSweep(deps(f.engine, f.llm, convConfig(), d), { dryRun: false, trigger: 'scheduled' });
-    expect(res.errors).toBeGreaterThanOrEqual(1);
-    expect(res.written).toBe(1);   // the new fact is still persisted...
-    expect(conversationLedgerHash(d, 'c1')).toBeUndefined();   // ...but the conversation stays unledgered
+    expect(await runConversationSweep(deps(f.engine, f.llm, convConfig(), d), { dryRun: false, trigger: 'scheduled' })).toMatchObject({ written: 1, errors: 0 });
   });
 
-  it('a failed prior fetch fails the conversation unledgered — never ledger a new hash without the re-check', async () => {
+  it('reads a chat again next time when its earlier memories could not be put in line', async () => {
     const f = fakes([settled], { priorFetchError: new Error('boom') });
     const d = db();
     const mark = iso(30 * HOUR);   // capture once — iso() re-reads Date.now()
     setLastConversationSweepAt(d, mark);
     const res = await runConversationSweep(deps(f.engine, f.llm, convConfig(), d), { dryRun: false, trigger: 'scheduled' });
-    expect(res.errors).toBe(1);
-    expect(res.written).toBe(0);
+    expect(res).toMatchObject({ errors: 1, written: 0 });
+    expect(f.llmCalls()).toBe(0);
     expect(conversationLedgerHash(d, 'c1')).toBeUndefined();
     expect(lastConversationSweepAt(d)).toBe(mark);  // errored pass → watermark unchanged
   });

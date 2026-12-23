@@ -7,7 +7,7 @@ import type { Engine } from './engine.js';
 import { StructuredCallFailure } from './llm/types.js';
 import { buildWikiCallMetadata, safeDiagnostics } from './llm/diagnostics.js';
 import { wikiCutOffLog } from './wiki-cut-off-log.js';
-import type { LlmClient, LlmConfiguration, StructuredCallRequest, StructuredCallResult } from './llm/types.js';
+import type { BatchTicket, LlmBatches, LlmClient, LlmConfiguration, StructuredCallRequest, StructuredCallResult } from './llm/types.js';
 
 /** The fingerprint to report with OpenRouter calls, when this process has that key. */
 export function openRouterKeyRef(llmKeys: LlmKeys): string | undefined {
@@ -101,6 +101,10 @@ export class UsageReporter {
         this.wrap(llm.withConfiguration!(configuration), configuration.provider) } : {}),
       supportsPreparedCapture: llm.supportsPreparedCapture,
       ...(llm.previewStructuredCall ? { previewStructuredCall: llm.previewStructuredCall.bind(llm) } : {}),
+      ...(llm.batchesFor ? { batchesFor: (model: string) => {
+        const batches = llm.batchesFor!(model);
+        return batches && this.wrapBatches(batches, provider);
+      } } : {}),
       structuredCall: async (req: StructuredCallRequest): Promise<StructuredCallResult> => {
         const t0 = Date.now();
         const context = this.scoped.getStore() ?? this.ctx;
@@ -139,14 +143,47 @@ export class UsageReporter {
     };
   }
 
+  /** A batch's calls are recorded once it is in, under the run that sent it and as of when it was sent. */
+  private wrapBatches(batches: LlmBatches, provider: UsageProvider): LlmBatches {
+    return {
+      send: async requests => {
+        const context = this.scoped.getStore() ?? this.ctx;
+        const sweep = this.sweep.getStore();
+        const ticket = await batches.send(requests);
+        return context === null ? ticket : { ...ticket, usage: { ...context, ...(sweep ? { sweep } : {}) } };
+      },
+      collect: async ticket => {
+        const answers = await batches.collect(ticket);
+        const asked = new Map(ticket.requests.map(request => [request.id, request]));
+        for (const answer of answers ?? []) {
+          const request = asked.get(answer.id);
+          const failure = 'failure' in answer ? answer.failure : null;
+          if (!request || (failure && failure.usage === undefined)) continue;
+          try {
+            this.report({ model: ticket.model, toolName: request.toolName, maxTokens: request.maxTokens },
+              'result' in answer ? answer.result : { output: undefined, usage: failure!.usage!, diagnostics: failure!.diagnostics },
+              Date.parse(ticket.sentAt), provider, ticket.usage ?? null, failure ? 'failed' : 'returned', failure?.reason, ticket);
+          } catch {
+            console.warn('[curator] usage attribution failed');
+          }
+        }
+        return answers;
+      },
+      resume: ticket => { batches.resume(ticket); },
+      cancel: ticket => batches.cancel(ticket),
+      drop: ticket => { batches.drop(ticket); },
+    };
+  }
+
   private report(
-    req: StructuredCallRequest,
+    req: Pick<StructuredCallRequest, 'model' | 'toolName' | 'maxTokens' | 'wikiContext'>,
     res: StructuredCallResult,
     startedAt: number,
     providerForCall: UsageProvider,
     context: UsageRunContext | null,
     outcome: 'returned' | 'failed' = 'returned',
     reason?: import('./llm/types.js').StructuredCallFailureReason,
+    batch?: BatchTicket,
   ): void {
     const model = req.model;
     const diagnostics = safeDiagnostics(res.diagnostics);
@@ -166,7 +203,7 @@ export class UsageReporter {
     }
     const models = [...new Set(responses.map(r => r.reportedModel).filter(Boolean))];
     const reportedModel = allResponses && responses.every(r => r.reportedModel) && models.length === 1 ? models[0] : undefined;
-    const sweep = this.sweep.getStore();
+    const sweep = batch ? batch.usage?.sweep : this.sweep.getStore();
     const metadata = { ...wikiMetadata, curator_usage: {
       version: 1, ...(sweep ? { sweep_ref: sweep.ref, trigger: sweep.trigger } : {}),
       stage: req.wikiContext?.stage ?? context?.purpose ?? 'unknown', outcome,
@@ -187,7 +224,7 @@ export class UsageReporter {
       ...(providerCost !== undefined && Number.isFinite(providerCost) ? { provider_cost_usd: providerCost } : {}),
       ...(res.usageKnown === false ? {} : { input_tokens: u.input, output_tokens: u.output,
         cache_read_tokens: u.cacheRead, cache_write_tokens: u.cacheWrite }),
-      latency_ms: Date.now() - startedAt,
+      ...(batch ? { batch: true } : { latency_ms: Date.now() - startedAt }),
       ...(metadata ? { metadata } : {}),
       ...(singleResponse?.requestId ? { request_id: singleResponse.requestId } : {}),
       ...(provider === 'openrouter' && this.opts.openRouterKeyRef ? { key_ref: this.opts.openRouterKeyRef } : {}),

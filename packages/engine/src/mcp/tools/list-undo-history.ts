@@ -10,6 +10,7 @@ const paramsShape = {
   since: z.string().optional(),
   until: z.string().optional(),
   source_tool: z.string().optional(),
+  node_id: z.string().optional().describe('Only operations that changed this note.'),
   status: z.enum(['active', 'undone', 'expired', 'all']).optional(),
   limit: z.number().int().min(1).max(100).optional(),
 };
@@ -20,13 +21,14 @@ export function registerListUndoHistory(
 ): void {
   server.tool(
     'list-undo-history',
-    'List recent undo operations. Each operation corresponds to one user-intent tool call (create-node, update-node, delete-node, batch-mutate, etc.) and can be reversed via undo-operations. Filters by time window, source tool, and status. Pure read — no side effects.',
+    'List recent undo operations. Each operation corresponds to one user-intent tool call (create-node, update-node, delete-node, batch-mutate, etc.) and can be reversed via undo-operations. Filters by time window, source tool, note, and status. Pure read — no side effects.',
     paramsShape,
     async (params) => {
       const result = listOperations(db, {
         since: params.since,
         until: params.until,
         source_tool: params.source_tool,
+        node_id: params.node_id,
         status: params.status,
         limit: params.limit,
       });

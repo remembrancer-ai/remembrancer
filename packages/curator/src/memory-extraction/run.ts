@@ -9,7 +9,8 @@ import type { RunTrigger } from '../db/runs.js';
 import { EngineError, type Engine, type MemoryState } from '../engine.js';
 import { isJournalNoteTitle } from '../journal/render.js';
 import { SPEND_LIMIT_TEXT } from '../llm/diagnostics.js';
-import { extractNoteFacts, parseUnsupportedIds } from '../memory-sweep.js';
+import { noteEvidence, type NoteFact } from '../memory-extract.js';
+import { extractNoteFacts, noteDate } from '../memory-sweep.js';
 import { runCeiling, type RunCeiling } from '../on-demand/ceiling.js';
 import { metered, roundUsd, sampleEstimate } from '../on-demand/cost.js';
 import {
@@ -47,8 +48,8 @@ import { jobModel, modelSettingOf } from '../job-model.js';
  *
  * The nightly sweep reads 50 notes a night and keeps 25 facts, sized for a vault that is caught
  * up; a newly organized vault of a few thousand notes would take months. A run is the sweep's
- * call per note (`extractNoteFacts`: the same prompt, ALREADY KNOWN block, owner line and
- * re-verify of the note's earlier facts) with these differences:
+ * call per note (`extractNoteFacts`: the same prompt, owner line and
+ * quote check) with these differences:
  *
  * - **Its own dollar limit, which pays for the Engine's share too** (owner, 2026-11-20). Each memory
  *   a run writes is checked against the memories already there by the Engine's consolidation model,
@@ -66,8 +67,8 @@ import { jobModel, modelSettingOf } from '../job-model.js';
  * - **It shares the sweep's ledger.** A note the sweep or a run has read at its current text is not
  *   in scope, and a note a run reads is not read again at night until it changes.
  * - **Undo** (owner, 2026-11-20) retires the memories the run added, brings back the ones it replaced
- *   or retired as no longer supported by their note, and forgets that it read the notes it took
- *   memories from. A memory changed since (retired, replaced, or brought back by someone else) is
+ *   (and, for a run from before the memory check, the ones it retired as no longer supported by their
+ *   note), and forgets that it read the notes it took memories from. A memory changed since (retired, replaced, or brought back by someone else) is
  *   left as it is and counted.
  *
  * What a run shares with every other on-demand job is `../on-demand/run.ts`. This file is the job.
@@ -87,8 +88,6 @@ export const EXTRACTION_RUN_LIMITS = {
   maxScanPages: 2_500,
   /** Most notes one run takes on; the rest wait for the next run. */
   maxNotes: 20_000,
-  /** Earlier facts of one note fetched for its re-verify, as at night. */
-  priorFacts: 50,
   /** Days of the Engine's consolidation checks an estimate averages over. */
   checkCostDays: 30,
   /**
@@ -112,7 +111,7 @@ export const EXTRACTION_QUERY_KEYS: readonly string[] = [
 
 /** The reason an undo gives the memories it retires and brings back. */
 const UNDO_REASON = 'extraction-run-undone';
-/** The reason the re-verify gives a memory its note no longer supports, as at night. */
+/** Why a run from before the memory check retired an earlier fact of a note it read. */
 const UNSUPPORTED_REASON = 'evidence-changed';
 
 /** The job as the shared runner sees it. The model is the nightly sweep's: `memorySweepModel`, or `model`. */
@@ -227,20 +226,6 @@ async function scanScope(deps: OnDemandDeps, db: Database.Database, request: Ext
   return { notes: listed.nodes, outside, suite, alreadyRead, truncated: listed.truncated };
 }
 
-/** The memories the extraction prompt's ALREADY KNOWN block lists, as at night. Best-effort: none on a failed read. */
-async function knownMemories(engine: Engine): Promise<Memory[]> {
-  try {
-    const [curator, owner] = await Promise.all([
-      engine.listMemoriesWithTotal({ source: 'curator', scope: 'vault', limit: 100 }),
-      engine.listMemoriesWithTotal({ source: 'owner', scope: 'vault', limit: 100 }),
-    ]);
-    return [...owner.memories, ...curator.memories];
-  } catch (error) {
-    warn('the known memories could not be read (notes are read without them)', error);
-    return [];
-  }
-}
-
 // ---------------------------------------------------------------------------
 // One note
 // ---------------------------------------------------------------------------
@@ -258,7 +243,7 @@ type FactResult =
 
 type NoteOutcome =
   /** Read. `results` are empty in a dry run, which writes nothing. */
-  | { kind: 'read'; facts: MemoryProposal[]; results: FactResult[]; unsupported: number[]; expired: number; unmerged: number; engineKeySpent: boolean; writeErrors: number }
+  | { kind: 'read'; facts: NoteFact[]; unquoted: number; results: FactResult[]; unmerged: number; engineKeySpent: boolean; writeErrors: number }
   | { kind: 'already_read' }
   /** No content hash, or capture markers it could not read: left for the owner, as at night. */
   | { kind: 'skipped' }
@@ -274,7 +259,6 @@ interface NoteWork {
   purpose: 'memory-extraction-run' | 'memory-sweep';
   model: string;
   noteCap: number;
-  known: readonly Memory[];
   /** Records one of the run's writes so its undo can take it back. Absent in a dry run. */
   record?: (operationId: string, nodeId: string) => void;
   /**
@@ -298,13 +282,14 @@ function warn(message: string, error: unknown): void {
 }
 
 /** Write one fact as a vault memory drawn from the note, as the sweep does. Never throws. */
-async function writeFact(deps: OnDemandDeps, work: NoteWork, fact: MemoryProposal, note: { id: string; hash: string }): Promise<FactResult & { consolidationFailure?: string }> {
+async function writeFact(deps: OnDemandDeps, work: NoteWork, fact: NoteFact, note: { id: string; hash: string }): Promise<FactResult & { consolidationFailure?: string }> {
   try {
     const written = await deps.engine.createMemory({
       source: 'curator', scope: 'vault', content: fact.content, category: fact.category,
       ...(fact.subjects && fact.subjects.length > 0 ? { subjects: fact.subjects } : {}),
       ...(fact.true_since !== undefined ? { true_since: fact.true_since } : {}),
-      evidence: { kind: 'note', node_id: note.id, hash: note.hash },
+      ...(fact.until !== undefined ? { until: fact.until } : {}),
+      evidence: noteEvidence(fact, { node_id: note.id, hash: note.hash }),
       usage: { runRef: work.runRef, sourceRef: RUN_CONSOLIDATION_SOURCE, purpose: 'memory-consolidation-run' },
     }, { ...(work.onSpend === undefined ? {} : { onSpend: work.onSpend }), journal: false });
     const failure = written.consolidationFailure === undefined ? {} : { consolidationFailure: written.consolidationFailure };
@@ -351,23 +336,11 @@ async function extractOneNote(deps: OnDemandDeps, db: Database.Database, work: N
   const stripped = stripCaptureBlocksForMemory(node.body ?? '');
   if (!stripped.ok) return { kind: 'skipped' };
 
-  // The note's earlier facts, re-checked in the same call, as at night (§4a). Without them a note
-  // that changed would be marked read and its stale facts never checked.
-  let prior: Memory[] = [];
-  if (deps.config.reverifyEnabled) {
-    try {
-      prior = await deps.engine.listMemories({ evidence_node_id: ref.id, limit: EXTRACTION_RUN_LIMITS.priorFacts });
-    } catch (error) {
-      warn(`the earlier facts of "${ref.title}" could not be read`, error);
-      return { kind: 'error', asked: false, callFailed: false };
-    }
-  }
-
   let extracted: Awaited<ReturnType<typeof extractNoteFacts>>;
   try {
     const call = () => extractNoteFacts(deps.llm, deps.config, {
-      model: work.model, note: { title: shown.title, file_path: shown.file_path, body: stripped.body, fields: node.fields },
-      known: work.known, prior, noteCap: work.noteCap,
+      model: work.model, noteCap: work.noteCap,
+      note: { title: shown.title, file_path: shown.file_path, body: stripped.body, date: noteDate(node.fields, shown.title, vaultOf(deps.config).dateField) },
     });
     // Attributed in the call's own scope: a preview sends its calls side by side.
     const context = { project: EXTRACTION_RUN_JOB, runRef: work.runRef, purpose: work.purpose };
@@ -377,26 +350,19 @@ async function extractOneNote(deps: OnDemandDeps, db: Database.Database, work: N
     warn(`the model call failed for "${ref.title}"`, error);
     return { kind: 'error', asked: true, callFailed: true };
   }
-  const unsupported = prior.length > 0 ? parseUnsupportedIds(extracted.output, new Set(prior.map(memory => memory.id))) : [];
-  const read = { facts: extracted.facts, unsupported };
-  if (work.dryRun) return { kind: 'read', ...read, results: [], expired: 0, unmerged: 0, engineKeySpent: false, writeErrors: 0 };
+  const read = { facts: extracted.facts, unquoted: extracted.unquoted };
+  if (work.dryRun) return { kind: 'read', ...read, results: [], unmerged: 0, engineKeySpent: false, writeErrors: 0 };
   // Nothing of the note is written when the limit cannot pay for its checks: it stays unread, for a later run.
   const refused = extracted.facts.length > 0 && work.roomFor !== undefined ? await work.roomFor(extracted.facts.length) : null;
   if (refused !== null) return { kind: 'limit', detail: refused, asked: true };
 
-  // Retire the facts the note no longer supports first, so a reworded fact's replacement passes the
-  // Engine's same-source dedup, as at night.
-  let expired = 0;
+  // The memories it gave before go in line for the memory check, against the note and what came later.
   let writeErrors = 0;
-  for (const id of unsupported) {
-    try {
-      const retired = await deps.engine.retireMemory(id, UNSUPPORTED_REASON);
-      work.record?.(`retired:${id}${retired.updated_at === undefined ? '' : `@${retired.updated_at}`}`, ref.id);
-      expired += 1;
-    } catch (error) {
-      writeErrors += 1;
-      warn(`memory ${id}, no longer supported by "${ref.title}", could not be retired`, error);
-    }
+  try {
+    await deps.engine.noteReadAgain(ref.id);
+  } catch (error) {
+    writeErrors += 1;
+    warn(`the earlier facts of "${ref.title}" were not put in line for the memory check`, error);
   }
   const results: FactResult[] = [];
   let unmerged = 0;
@@ -411,7 +377,7 @@ async function extractOneNote(deps: OnDemandDeps, db: Database.Database, work: N
     results.push(result);
   }
   if (writeErrors === 0) upsertLedger(db, ref.id, hash, new Date().toISOString());
-  return { kind: 'read', ...read, results, expired, unmerged, engineKeySpent, writeErrors };
+  return { kind: 'read', ...read, results, unmerged, engineKeySpent, writeErrors };
 }
 
 // ---------------------------------------------------------------------------
@@ -424,8 +390,8 @@ export interface ExtractionSampleNote {
   path: string;
   /** The facts the model would keep from the note: none is the usual answer. */
   facts: MemoryProposal[];
-  /** Earlier facts from this note the model says its text no longer supports: a run retires them. */
-  no_longer_supported: number;
+  /** Facts left out because the note does not say them in the words the model quoted. Absent when none were. */
+  left_out?: number;
 }
 
 /** What the Engine's consolidation checks would add to a run's cost, estimated from its recent checks. */
@@ -503,9 +469,16 @@ function scopeNote(scope: Scope, allow: Allowlist, request: ExtractionRequest): 
   return parts.length > 0 ? parts.join(' ') : null;
 }
 
+/** Whether the nightly check compares what a run writes, so the Engine asks no model for it. */
+async function comparedAtNight({ config, engine }: Pick<OnDemandDeps, 'config' | 'engine'>): Promise<boolean> {
+  if (config.memoryCheckEnabled !== true) return false;
+  try { return !(await engine.checkQueue(1)).comparedWhenSaved; } catch { return false; }
+}
+
 /** What the Engine's consolidation checks cost over the last days, on average, and where most went:
  *  live and nightly checks with runs' own (#707). Best-effort: null when unknown. */
-async function recentChecks(deps: OnDemandDeps): Promise<{ perCheckUsd: number; provider: string | null } | null | 'unread'> {
+async function recentChecks(deps: OnDemandDeps): Promise<{ perCheckUsd: number; provider: string | null } | null | 'unread' | 'at-night'> {
+  if (await comparedAtNight(deps)) return 'at-night';
   const since = new Date(Date.now() - EXTRACTION_RUN_LIMITS.checkCostDays * 86_400_000).toISOString();
   try {
     const reports = await Promise.all(CHECK_PURPOSES.map(purpose => deps.engine.usageReport({ purpose, since, group_by: ['provider'], limit: 10 })));
@@ -536,6 +509,9 @@ async function recentChecks(deps: OnDemandDeps): Promise<{ perCheckUsd: number; 
 /** The Engine's share of a run, from what its consolidation checks cost over the last days. */
 async function engineShare(deps: OnDemandDeps, facts: number | null): Promise<EngineShare> {
   const recent = await recentChecks(deps);
+  if (recent === 'at-night') {
+    return { estimated_usd: 0, provider: null, per_check_usd: 0, note: 'The nightly memory check compares what a run writes with the memories already there, so the Engine asks no model for it.' };
+  }
   if (recent === 'unread') {
     return { estimated_usd: null, provider: null, per_check_usd: null, note: 'The cost of the Engine\'s consolidation checks could not be read. The run\'s limit still covers it.' };
   }
@@ -582,7 +558,7 @@ export async function previewExtraction(deps: OnDemandDeps, input: {
   if (chosen.length > 0 && noKey !== null) {
     sampleNote = `No sample was run: ${noKey}`;
   } else if (chosen.length > 0) {
-    const work: NoteWork = { dryRun: true, runRef: randomUUID(), purpose: 'memory-sweep', model, noteCap, known: await knownMemories(deps.engine) };
+    const work: NoteWork = { dryRun: true, runRef: randomUUID(), purpose: 'memory-sweep', model, noteCap };
     let stopped: string | null = null;
     let failed = 0;
     // In the queue, like every model call. The sample's calls go out side by side: one after
@@ -596,7 +572,8 @@ export async function previewExtraction(deps: OnDemandDeps, input: {
         else if (outcome.kind === 'read') {
           sampledNotes += 1;
           sampledFacts += outcome.facts.length;
-          sample.push({ id: ref.id, title: ref.title, path: ref.file_path, facts: outcome.facts, no_longer_supported: outcome.unsupported.length });
+          sample.push({ id: ref.id, title: ref.title, path: ref.file_path, facts: outcome.facts,
+            ...(outcome.unquoted > 0 ? { left_out: outcome.unquoted } : {}) });
         }
       }
     });
@@ -635,7 +612,7 @@ export async function previewExtraction(deps: OnDemandDeps, input: {
       estimated_cost_usd: estimate.estimated_cost_usd,
       engine,
       estimated_total_usd: total,
-      estimated_minutes: withEngineWrites(estimate.estimated_minutes, facts),
+      estimated_minutes: withEngineWrites(estimate.estimated_minutes, engine.per_check_usd === 0 ? 0 : facts),
       sample_note: sampleNote,
       run_ceiling: runCeiling(deps),
     },
@@ -669,6 +646,8 @@ export interface ExtractionCounts {
   errors: number;
   /** Facts the model gave. */
   facts: number;
+  /** Facts left out because their quote is not in the note word for word. */
+  unquoted: number;
   /** ...written as new memories. */
   created: number;
   /** ...written in place of older memories they update or contradict. */
@@ -676,17 +655,17 @@ export interface ExtractionCounts {
   /** ...the Engine judged already known: nothing written. */
   already_known: number;
   duplicates: number;
-  /** Memories the Engine added without checking them, because its check failed; they wait for replay-memory-consolidation. */
+  /** Memories the Engine added without checking them, because its check failed; they wait for the memory check. */
   unmerged: number;
-  /** Earlier facts retired because their note no longer supports them. */
-  retired: number;
+  /** Earlier facts retired because their note no longer supported them: runs from before the memory check did that. */
+  retired?: number;
   /** What the Engine's checks of the run's memories cost, as far as it reported: part of the run's spend. */
   engine_usd: number;
 }
 
 export const EMPTY_EXTRACTION_COUNTS: ExtractionCounts = {
   asked: 0, with_facts: 0, already_read: 0, skipped: 0, changed: 0, errors: 0,
-  facts: 0, created: 0, replaced: 0, already_known: 0, duplicates: 0, unmerged: 0, retired: 0, engine_usd: 0,
+  facts: 0, unquoted: 0, created: 0, replaced: 0, already_known: 0, duplicates: 0, unmerged: 0, engine_usd: 0,
 };
 
 export type ExtractionRunRow = OnDemandRunRow<ExtractionRequest, ExtractionCounts>;
@@ -726,15 +705,15 @@ export async function startExtraction(deps: OnDemandDeps, input: {
 function summaryLine(run: ExtractionRunRow, counts: ExtractionCounts, end: RunEnd, spentUsd: number): string {
   return `memory extraction run: ${end.status}; ${counts.asked} of ${run.notes} notes read, ${counts.with_facts} with facts; `
     + `${counts.facts} facts: ${counts.created} new memories, ${counts.replaced} replacing older ones, ${counts.already_known} already known, `
-    + `${counts.duplicates} duplicate${counts.unmerged > 0 ? `, ${counts.unmerged} added without the Engine's check` : ''}; `
-    + `${counts.retired} earlier facts retired; ${counts.already_read} already read, ${counts.changed} changed meanwhile, ${counts.skipped} skipped, `
+    + `${counts.duplicates} duplicate${counts.unquoted > 0 ? `, ${counts.unquoted} left out (the note does not say it in those words)` : ''}${counts.unmerged > 0 ? `, ${counts.unmerged} added without the Engine's check` : ''}; `
+    + `${counts.already_read} already read, ${counts.changed} changed meanwhile, ${counts.skipped} skipped, `
     + `${counts.errors} errors; $${spentUsd.toFixed(4)} of $${run.limit_usd.toFixed(2)} ($${counts.engine_usd.toFixed(4)} of it the Engine's checks)`;
 }
 
 const ENGINE_KEY_SPENT: RunEnd = {
   status: 'stopped',
   detail: 'Stopped: the Engine\'s key for its consolidation model is out of budget, so new memories would be added without being checked against '
-    + 'the ones already there. Memories already added that way wait for replay-memory-consolidation. Start the run again once the key has room.',
+    + 'the ones already there. Memories already added that way wait for the memory check (check-memories). Start the run again once the key has room.',
 };
 
 /**
@@ -749,7 +728,6 @@ export function runExtraction(deps: OnDemandDeps, runId: string): Promise<Journa
     const counts: ExtractionCounts = { ...EMPTY_EXTRACTION_COUNTS };
     const stopped = interrupted(spec.job);
     let pending: HashedNodeRef[] | null = null;
-    let known: Memory[] = [];
     let more = false;
     let failedInARow = 0;
     // What one Engine check is held at before a note's memories are written: twice the recent
@@ -766,13 +744,12 @@ export function runExtraction(deps: OnDemandDeps, runId: string): Promise<Journa
         const scope = await scanScope(deps, db, run.request);
         pending = scope.notes;
         more = scope.truncated;
-        known = await knownMemories(deps.engine);
         const recent = await recentChecks(deps);
-        if (recent !== null && recent !== 'unread') recentCheckUsd = recent.perCheckUsd;
+        if (recent !== null && typeof recent === 'object') recentCheckUsd = recent.perCheckUsd;
       }
       const work: NoteWork = {
         dryRun: false, runRef: run.id, purpose: 'memory-extraction-run', model: run.model,
-        noteCap: factsPerNote(deps.config, run.request), known,
+        noteCap: factsPerNote(deps.config, run.request),
         record: (operationId, nodeId) => {
           recordOnDemandRunOperation(db, run.id, operationId, nodeId, new Date().toISOString());
           const write = recordedWrite(operationId);
@@ -811,7 +788,7 @@ export function runExtraction(deps: OnDemandDeps, runId: string): Promise<Journa
             counts.asked += 1;
             if (outcome.facts.length > 0) counts.with_facts += 1;
             counts.facts += outcome.facts.length;
-            counts.retired += outcome.expired;
+            counts.unquoted += outcome.unquoted;
             counts.unmerged += outcome.unmerged;
             for (const result of outcome.results) {
               if (result.kind === 'created') counts.created += 1;
@@ -972,7 +949,9 @@ async function undoRecordedExtraction(deps: OnDemandDeps, ids: readonly string[]
     }
     for (const old of write.replaced) {
       const before = await deps.engine.getMemoryState(old).catch(() => null);
-      if (before === null || before.expired_at === null || before.superseded_by !== write.id) {
+      // Replaced is retired (an update) or, for a contradiction, ended and still live (#903).
+      const replaced = before !== null && (before.expired_at !== null || (typeof before.invalid_at === 'string' && before.invalid_at !== ''));
+      if (before === null || !replaced || before.superseded_by !== write.id) {
         conflict(old, `replaced by memory ${write.id}, but changed since, so it was not brought back`);
         continue;
       }

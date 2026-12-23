@@ -405,6 +405,20 @@ describe('firstThingToTry', () => {
     }
   });
 
+  it('names the tidy sample\'s fullest project and its theme (#610)', async () => {
+    const map = vaultMap({ project: { type: 'project', from: 'vault' } });
+    const { state } = await setup({ curator: true, map, obsidian: true });
+    const lines = firstThingToTry(state.plan, true, undefined, true);
+    expect(lines.slice(0, 4)).toEqual([
+      'Start a wiki for the fullest project in the sample. Ask Claude Code: "Create a project wiki for Northwind Online Ordering."',
+      'Or, in Obsidian, open Northwind Online Ordering and run "Remembrancer: Create project wiki".',
+      'Its first build is a paid call that counts against Curator\'s daily cap ($1.00).',
+      'For a wiki across all the projects, ask: "Make a topic wiki about accessibility."',
+    ]);
+    const { state: engineOnly } = await setup({ curator: false, map });
+    expect(firstThingToTry(engineOnly.plan, false, undefined, true)[0]).toBe('Search your notes. Ask Claude Code: "Search my notes for accessibility."');
+  });
+
   it('suggests a search without Curator, whatever the map says', async () => {
     const text = await suggestion({ curator: false, map: vaultMap({ project: { type: 'project', from: 'vault' } }) });
     expect(text).toContain('Search your notes. Ask Claude Code: "Search my notes for <something you wrote about>."');

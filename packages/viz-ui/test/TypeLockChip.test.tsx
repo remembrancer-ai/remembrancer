@@ -166,4 +166,27 @@ describe("TypeLockChip", () => {
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("menu")).toBeNull();
   });
+
+  it("names every type of a view of several, and its boxes add and leave out (#890)", () => {
+    const onToggle = vi.fn();
+    const onPick = vi.fn();
+    render(<TypeLockChip lockedType={null} types={["task", "meeting"]} availableTypes={["task", "project"]} onPick={onPick} onToggle={onToggle} onUnlock={vi.fn()} />);
+    const chip = screen.getByRole("button", { name: /type lock/i });
+    expect(chip.textContent).toContain("task, meeting");
+    fireEvent.click(chip);
+    expect(screen.getByRole("menuitemcheckbox", { name: "include meeting" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "include project" }));
+    expect(onToggle).toHaveBeenCalledWith("project");
+    // The menu stays open, so several can be ticked; a name still picks that type alone.
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "task" }));
+    expect(onPick).toHaveBeenCalledWith("task");
+  });
+
+  it("stops offering more types at the most Engine takes together", () => {
+    const eight = Array.from({ length: 8 }, (_, i) => `t${i}`);
+    render(<TypeLockChip lockedType={null} types={eight} availableTypes={[...eight, "ninth"]} onPick={vi.fn()} onToggle={vi.fn()} onUnlock={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /type lock/i }));
+    expect((screen.getByRole("menuitemcheckbox", { name: "include ninth" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("menuitemcheckbox", { name: "include t0" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });

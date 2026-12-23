@@ -15,6 +15,8 @@ export const USAGE_PURPOSES = [
   'field-guess',
   'org-sweep',
   'reconcile',
+  // The nightly memory check: which memories a note bears on, and whether each still stands.
+  'memory-check',
   'topic-refresh-assessment',
   'viz-interpret',
   'journal',
@@ -36,6 +38,8 @@ export const USAGE_PURPOSES = [
   'memory-extraction-run',
   // The Engine's consolidation check of a memory such a run wrote: paid from the run's limit, not the daily cap (#659).
   'memory-consolidation-run',
+  // A memory check someone asked for (check-memories), paid from its own limit.
+  'memory-check-run',
   // A person's or a company's dossier, built on request and paid from the Curator's daily cap (#554).
   'entity-dossier',
   // The check of a dossier's lines against its subject's rules on what may be said, after the page call (#721).

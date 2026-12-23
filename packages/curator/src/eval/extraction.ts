@@ -7,6 +7,8 @@ export interface ExtractionFixture {
   title: string;
   file_path: string;
   body: string;
+  /** When the note was written (YYYY-MM-DD). Absent: it has no date. */
+  date?: string;
   /** Durable facts a good extraction should surface (semantic match, judged). */
   expected: string[];
   /** How many of `expected` are rules on what may be said, shared or claimed, which the

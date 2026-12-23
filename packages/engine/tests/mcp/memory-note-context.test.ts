@@ -93,21 +93,6 @@ describe("a memory's source note, for merge decisions (#352)", () => {
     expect(seen[0]!.candidates.map(c => c.note)).toEqual([{ title: 'Acme sync', date: '2026-10-05', projects: ['Acme Pilot', 'Zenith Rollout'] }]);
     db.close();
   });
-
-  it('gives near pairs their notes, for nightly reconcile', async () => {
-    const consolidator: MemoryConsolidator = { async consolidate() { return { operation: 'add', reason: 'distinct' }; } };
-    const { server, db } = makeMemoriesServer({ embedder: embedder({ first: vec(1), second: vec(0.8) }), consolidator });
-    seed(db);
-    await callTool(server, 'create-memory', { evidence: { kind: 'note', node_id: 'm1', hash: 'hm1' }, source: 'curator', content: 'first' });
-    await callTool(server, 'create-memory', { evidence: { kind: 'conversation', ref: 'c#1' }, source: 'curator', content: 'second' });
-    const res = await callTool(server, 'list-memory-near-pairs', { near: 0.01, far: 0.9 });
-    const members = res.data.pairs.flatMap((pair: { a: Record<string, unknown>; b: Record<string, unknown> }) => [pair.a, pair.b]);
-    expect(members.find((m: Record<string, unknown>) => m.content === 'first')).toMatchObject(
-      { note_title: 'Acme sync', note_date: '2026-10-05', note_projects: ['Acme Pilot', 'Zenith Rollout'] });
-    expect(members.find((m: Record<string, unknown>) => m.content === 'second')).toMatchObject(
-      { note_title: null, note_date: null, note_projects: [] });
-    db.close();
-  });
 });
 
 describe("a project's memory set (#352)", () => {

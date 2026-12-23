@@ -1,5 +1,8 @@
 import type Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
+import { createNoteLines } from '../search/note-lines.js';
+import { createMemoryAttention } from '../memories/attention.js';
+import { createMemorySources } from '../memories/sources.js';
 
 export function createSchema(db: Database.Database): void {
   // Load sqlite-vec extension so the embedding_vec virtual table can be created.
@@ -212,6 +215,11 @@ export function createSchema(db: Database.Database): void {
       evidence_hash TEXT,
       evidence_ref TEXT,
       expire_reason TEXT,
+      -- An existing table gets these from upgradeToMemoryOwnerWord.
+      owner_word_json TEXT,
+      open_question_json TEXT,
+      -- An existing table gets it from upgradeToMemoriesForQuestions.
+      always_show INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE SET NULL
     );
     -- Only indexes on v1 columns here: createSchema runs BEFORE the migration
@@ -245,4 +253,7 @@ export function createSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_memory_note_receipts_block
       ON memory_note_receipts(block_key, applied_at DESC);
   `);
+  createMemoryAttention(db);
+  createNoteLines(db);
+  createMemorySources(db);
 }

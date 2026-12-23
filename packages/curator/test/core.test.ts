@@ -26,7 +26,6 @@ vi.mock('../src/topic.js', async (importOriginal) => {
 vi.mock('../src/memory-sweep.js', () => ({ runMemorySweep: vi.fn(async () => undefined) }));
 vi.mock('../src/conversation-sweep.js', () => ({ runConversationSweep: vi.fn(async () => undefined) }));
 vi.mock('../src/org-sweep.js', () => ({ runOrgSweep: vi.fn(async () => undefined) }));
-vi.mock('../src/reconcile.js', () => ({ runReconcile: vi.fn(async () => undefined) }));
 vi.mock('../src/memory-note-refresh.js', () => ({
   runMemoryNoteRefresh: vi.fn(async () => ({ ran: false, file_written: false, live_count: 0, historical_count: 0, total: 0, issues_rendered: 0, error: null })),
 }));
@@ -59,7 +58,6 @@ import { curateTopic } from '../src/topic.js';
 import { runMemorySweep } from '../src/memory-sweep.js';
 import { runConversationSweep } from '../src/conversation-sweep.js';
 import { runOrgSweep } from '../src/org-sweep.js';
-import { runReconcile } from '../src/reconcile.js';
 import { runSweep, curateOne, curateTopicTimed, requestWikiPage, triggerCuration, createProjectWiki, createOrUpdateWiki, removeWiki, startOnDemandCuration } from '../src/core.js';
 import { BackgroundBuilds } from '../src/background-builds.js';
 import { makeCuratorStatusHandler } from '../src/tools/curator-status.js';
@@ -175,10 +173,6 @@ const BASE_CONFIG = {
   conversationCaptureCoverageModel: null,
   conversationCaptureCoverageMaxTokens: 2000,
   conversationCaptureComposerMaxTokens: 6000,
-  reverifyEnabled: true,
-  reconcileEnabled: true,
-  reconcilePairCap: 10,
-  reconcileModel: null,
   orgSweepEnabled: false,
   orgTypePaths: [],
   orgTypeExcludePaths: ['Settings'],
@@ -289,7 +283,6 @@ beforeEach(() => {
   (runMemorySweep as Mock).mockClear();
   (runConversationSweep as Mock).mockClear();
   (runOrgSweep as Mock).mockClear();
-  (runReconcile as Mock).mockClear();
 });
 
 describe('runSweep', () => {
@@ -366,7 +359,6 @@ describe('scheduled wiki reconciliation mode', () => {
     expect(runMemorySweep).toHaveBeenCalledWith(d.deps, { dryRun: false, trigger: 'scheduled' });
     expect(runConversationSweep).toHaveBeenCalledWith(d.deps, { dryRun: false, trigger: 'scheduled' });
     expect(runOrgSweep).toHaveBeenCalledWith(d.deps, { dryRun: false, trigger: 'scheduled' });
-    expect(runReconcile).toHaveBeenCalledWith(d.deps, { dryRun: false, trigger: 'scheduled' });
     d.db.close();
   });
 
@@ -868,6 +860,24 @@ describe('project wiki enrollment', () => {
       expect(projectWikiRoots(db).map(root => root.root_title)).toEqual(['Atlas']);
       expect(curateProject).toHaveBeenCalledTimes(1);
       db.close();
+    });
+
+    it('is on record while it waits, and from its turn on as started, before it changes anything (#873)', async () => {
+      const onRecord = (db: Database.Database) =>
+        db.prepare("SELECT project, started_at IS NOT NULL AS started FROM wiki_builds WHERE kind = 'request'").all();
+      const project = busyLane(), topic = busyLane();
+      const seen: unknown[] = [];
+      project.engine.projectEvidence.mockImplementationOnce(async () => { seen.push(onRecord(project.db)); return projectEvidence(null); });
+      Object.assign(topic.engine, { ensureTopicSchema: async () => { seen.push(onRecord(topic.db)); throw new Error('engine busy'); } });
+      await createProjectWiki(project.d, { project: 'Atlas', dryRun: false });
+      await createOrUpdateWiki(topic.d, { topic: 'Garden' });
+      expect([onRecord(project.db), onRecord(topic.db)]).toEqual([[{ project: 'Atlas', started: 0 }], [{ project: 'Garden', started: 0 }]]);
+      for (const f of [project, topic]) {
+        await f.finish();
+        expect(onRecord(f.db)).toEqual([]);
+        f.db.close();
+      }
+      expect(seen).toEqual([[{ project: 'Atlas', started: 1 }], [{ project: 'Garden', started: 1 }]]);
     });
 
     it('gives its own answer when its turn comes soon', async () => {

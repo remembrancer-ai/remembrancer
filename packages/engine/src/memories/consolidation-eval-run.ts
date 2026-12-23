@@ -1,4 +1,4 @@
-import { estimateCostUsdWith, resolvePricing, type TokenUsage } from '@vault/pricing';
+import { callCostUsdWith, resolvePricing, type TokenUsage } from '@vault/pricing';
 import { MODEL_PROVIDERS, resolveModelRef, type ModelCatalogEntry, type ModelProvider } from '@vault/settings-registry';
 import { DEFAULT_CONSOLIDATION_MODEL } from '../mcp/tools/memory-consolidation.js';
 import type { CostBasis, RecordedUsage, UsageEventInput, UsageRecorder } from '../usage/recorder.js';
@@ -104,7 +104,7 @@ export class EvalUsageTally implements Pick<UsageRecorder, 'record'> {
     const rates = resolvePricing(c.model, this.entryPricing);
     const [costUsd, costBasis]: [number, CostBasis] = e.providerCostUsd !== undefined
       ? [e.providerCostUsd, 'provider-reported']
-      : rates !== null ? [estimateCostUsdWith(rates, usage), 'computed'] : [0, 'unpriced'];
+      : rates !== null ? [callCostUsdWith(rates, usage), 'computed'] : [0, 'unpriced'];
     c.costUsd = c.costUsd === null || costBasis === 'unpriced' ? null : c.costUsd + costUsd;
     return { id: 0, costUsd, costBasis };
   }

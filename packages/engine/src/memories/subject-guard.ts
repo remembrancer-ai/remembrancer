@@ -6,9 +6,8 @@ import { EntityIndex, subjectsOf, type ResolvedSubject } from './subjects.js';
 /**
  * Subjects that keep two memories apart (#718, the #554 issue's item 6): two memories about
  * different things of the same kind are different facts, however alike they read, so neither
- * may replace the other. Create, the consolidation replay and the Curator's nightly reconcile
- * (through `list-memory-near-pairs`' `subjects_apart`) all ask this one rule before any merge
- * (duplicate or noop, update, contradict).
+ * may replace the other. Create, the nightly check and `expire-memory`'s `unless_subjects_apart` all ask this
+ * one rule before any merge (duplicate or noop, update, contradict).
  *
  * Owner's decision (2026-11-21), after measuring on production:
  * - The owner's own companies (the companies the vault map's `ownerNote` links in the company

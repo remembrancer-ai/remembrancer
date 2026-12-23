@@ -84,6 +84,27 @@ describe('renderMemoryNote', () => {
     expect(rendered.snapshot_at).toBe('2026-08-12T14:03:11.000Z');
   });
 
+  it('puts ended facts in their own section, between the live and the historical ones (#903)', () => {
+    const rule = row({ id: 1, content: 'never say X', category: 'rule', source: 'a', updated_at: '2026-01-01T00:00:00.000Z' });
+    const endedRule = row({ id: 2, content: 'never say Y', category: 'rule', source: 'a', updated_at: '2026-01-02T00:00:00.000Z', invalid_at: '2026-01-02T00:00:00.000Z' });
+    const endedFact = row({ id: 3, content: 'in discovery', category: 'fact', source: 'a', updated_at: '2026-01-03T00:00:00.000Z', invalid_at: '2026-01-03T00:00:00.000Z' });
+    const hist = row({ id: 4, content: 'old', category: 'fact', source: 'a', updated_at: '2026-01-04T00:00:00.000Z', expired_at: '2026-01-04T00:00:00.000Z' });
+    const rendered = renderMemoryNote([rule, endedRule, endedFact, hist], []);
+    const otherIdx = rendered.bytes.indexOf('## Live — Other memories');
+    const endedIdx = rendered.bytes.indexOf('## Ended — True until their invalid_at, kept as past facts');
+    const histIdx = rendered.bytes.indexOf('## Historical — Expired and superseded');
+    expect(otherIdx).toBeLessThan(endedIdx);
+    expect(endedIdx).toBeLessThan(histIdx);
+    for (const id of [2, 3]) {
+      const at = rendered.bytes.indexOf(`### Memory ${id} —`);
+      expect(at).toBeGreaterThan(endedIdx);
+      expect(at).toBeLessThan(histIdx);
+    }
+    expect(rendered.bytes.indexOf('### Memory 1 —')).toBeLessThan(otherIdx);
+    // No ended fact, no section.
+    expect(renderMemoryNote([rule, hist], []).bytes).not.toContain('## Ended');
+  });
+
   it('groups rules/corrections/preferences first, other live second, historical last', () => {
     const corr = row({ id: 1, content: 'pref', category: 'preference', source: 'a', updated_at: '2026-01-01T00:00:00.000Z' });
     const rule = row({ id: 4, content: 'never say X', category: 'rule', source: 'a', updated_at: '2026-01-01T00:00:00.000Z' });

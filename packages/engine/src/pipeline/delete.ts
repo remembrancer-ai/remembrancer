@@ -15,6 +15,8 @@ export interface ProposedDeletion {
   file_path: string;
   unlink_file: boolean;
   reason?: string;
+  /** The note this one was merged into (#883). Logged, so the Curator can tell a merge from a plain delete. */
+  merged_into?: string;
   expectedVersion?: number;
 }
 
@@ -55,6 +57,7 @@ export function executeDeletion(
   if (deletion.reason !== undefined) {
     details.reason = deletion.reason;
   }
+  if (deletion.merged_into !== undefined) details.merged_into = deletion.merged_into;
 
   const nowIso = new Date().toISOString();
   let memoriesExpired = 0;
@@ -119,6 +122,8 @@ export function executeDeletion(
     // source: an owner memory written or edited there records the note as its evidence, but
     // deleting the view must not retire those memories (#300). Only its node-scoped
     // memories (none in practice) follow it.
+    // A memory the owner settled rests on their word, not on the note it was first drawn from, so
+    // it stays when that note goes (`memories/owner-word.ts`); one filed on the note itself goes with it.
     const isMemoryProjection = db.prepare(
       `SELECT 1 FROM node_fields WHERE node_id = ? AND field_name = 'vault_engine_projection' AND value_text = 'memories'`,
     ).get(deletion.node_id) !== undefined;
@@ -126,7 +131,7 @@ export function executeDeletion(
       `UPDATE memories
        SET expired_at = ?, expire_reason = 'source-deleted', updated_at = ?
        WHERE expired_at IS NULL
-         AND ((scope = 'node' AND node_id = ?) OR (? = 0 AND evidence_node_id = ?))`,
+         AND ((scope = 'node' AND node_id = ?) OR (? = 0 AND evidence_node_id = ? AND owner_word_json IS NULL))`,
     ).run(nowIso, nowIso, deletion.node_id, isMemoryProjection ? 1 : 0, deletion.node_id).changes;
     // Embedding cleanup must precede the nodes DELETE: embedding_meta
     // cascades on nodes deletion, and the vec delete resolves ids via

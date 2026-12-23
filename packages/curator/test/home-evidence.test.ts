@@ -78,7 +78,7 @@ it('dates and sources a project build\'s memories, shows its people, and its mem
     searchNodes: async () => [], queryNodes: async () => ({ nodes: [] }),
     listMemoriesWithTotal: async (filters: Record<string, unknown>) => filters.source === 'owner'
       ? { memories: [memory(1, 'Keep it short.', { source: 'owner' })], total: 1 }
-      : { memories: [memory(2, 'Headcount is 40.', { evidence_node_id: 'n1', valid_at: '2026-11-03T00:00:00Z' }), memory(3, 'Headcount is 55.')], total: 2 },
+      : { memories: [memory(2, 'Headcount is 40.', { evidence_node_id: 'n1', valid_at: '2026-11-03T00:00:00Z', open_question: { since: '2026-11-04T00:00:00Z', says: 'Headcount is 55, says the board deck.' } }), memory(3, 'Headcount is 55.'), memory(4, 'Headcount is 61.')], total: 3 },
   };
   const asked: number[][] = [];
   const prepared = await prepareHomeEvidence({
@@ -94,13 +94,15 @@ it('dates and sources a project build\'s memories, shows its people, and its mem
       evidence_hash: 'hash', generated_at: '2026-11-04T00:00:00Z',
     } as never,
     pinnedTitles: new Set(), corrections: [], runRef: 'run',
-    readConflicts: ids => { asked.push([...ids]); return [[2, 3], [3, 99]]; },
+    readConflicts: ids => { asked.push([...ids]); return [[2, 3], [3, 4], [3, 99]]; },
   });
-  expect(asked).toEqual([[2, 3]]);
-  expect(prepared.conflicts?.map(conflict => [conflict.a.id, conflict.b.id])).toEqual([[2, 3]]);
+  // A memory with its own open question is shown once, as that; the owner's is in no pair.
+  expect(asked).toEqual([[2, 3, 4]]);
+  expect(prepared.conflicts?.map(({ memory, other }) => [memory.id, other?.id])).toEqual([[2, undefined], [3, 4]]);
+  expect(prepared.text).toContain('- "Headcount is 55." (noted 2026-11-02, from a note) vs "Headcount is 61." (noted 2026-11-02, from a note)');
   expect(prepared.text).toContain('- [fact] noted 2026-11-03, from "Kickoff": Headcount is 40.');
   expect(prepared.text).toContain('- [fact] noted 2026-11-02, from a note: Headcount is 55.');
   expect(prepared.text).toContain('## UNSETTLED CONFLICTS');
-  expect(prepared.text).toContain('- "Headcount is 40." (noted 2026-11-03, from "Kickoff") vs "Headcount is 55." (noted 2026-11-02, from a note)');
+  expect(prepared.text).toContain('- "Headcount is 40." (noted 2026-11-03, from "Kickoff") vs "Headcount is 55, says the board deck."');
   expect(prepared.text).toContain('- Dana Okafor (Acme; project contact; 1 project meeting)');
 });

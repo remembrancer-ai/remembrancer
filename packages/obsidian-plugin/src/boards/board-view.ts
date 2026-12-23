@@ -1,4 +1,4 @@
-import { ItemView, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, Notice, type WorkspaceLeaf } from 'obsidian';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { makeClient } from '@vault/query-core';
@@ -7,13 +7,12 @@ import { VaultVizProvider } from '../view/vault-viz-provider.js';
 import { connectEngine, type EngineConnection } from '../engine/transport.js';
 import { makeBoardClient } from '@vault/board-core';
 import { makeDocScope } from '../engine/doc-scope.js';
-import { Boards } from './Boards.js';
+import { Boards, makeBoardPipelines } from '@vault/client-core/boards';
 import { makeChooseBoard } from './board-picker-modal.js';
-import { makeBoardPipelines } from './pipelines.js';
 import { engineNoteWriter } from '../chips/engine-write.js';
 import { PluginSettingsClient } from '../engine/settings-client.js';
 import { connectionVaultMap } from '../engine/vault-map.js';
-import { engineCallFor } from '../chat/tools.js';
+import { engineCallFor } from '@vault/client-core/chat';
 import { makeRelayModel } from '../llm/relay-model.js';
 import { providerKeys } from '../settings.js';
 import type VaultEnginePlugin from '../main.js';
@@ -106,6 +105,7 @@ export class BoardView extends ItemView {
               chooseBoard: makeChooseBoard(this.plugin.app),
               interpret,
               boardSync: this.plugin.boardSync,
+              notify: (message) => { new Notice(message); },
             }),
           }) }),
       );

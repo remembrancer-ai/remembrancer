@@ -1,55 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { RECONCILE_FIXTURES, scoreReconcile } from '../../src/eval/reconcile-fixtures.js';
+import { MEMORY_CHECK_FIXTURES, scoreMemoryCheck } from '../../src/eval/memory-check-fixtures.js';
 import { CONVERSATION_FIXTURES } from '../../src/eval/conversation-fixtures.js';
-import { buildReconcileUser } from '../../src/reconcile.js';
+import { checkQuestions } from '../../src/memory-check/questions.js';
+import type { CheckVerdictName } from '../../src/engine.js';
 import { buildConversationUser } from '../../src/conversation-sweep.js';
 import { CONVERSATION_JUDGE_SYSTEM_PROMPT, judgeConversation } from '../../src/eval/extraction.js';
 import type { LlmClient, StructuredCallRequest } from '../../src/llm/types.js';
 
-describe('reconcile eval fixtures (#605)', () => {
-  it('are well formed: unique ids and pair ids, a survivor only where one must stay', () => {
-    expect(new Set(RECONCILE_FIXTURES.map(f => f.id)).size).toBe(RECONCILE_FIXTURES.length);
-    const memoryIds = RECONCILE_FIXTURES.flatMap(f => [f.pair.a.id, f.pair.b.id]);
-    expect(new Set(memoryIds).size).toBe(memoryIds.length);
-    for (const f of RECONCILE_FIXTURES) {
-      if (f.expected.verdict === 'contradiction') expect(f.expected.survivor, f.id).toBeDefined();
-      if (f.expected.verdict === 'distinct') expect(f.expected.survivor, f.id).toBeUndefined();
+describe('memory check eval fixtures', () => {
+  it('are well formed: unique ids, and a repeat names an entry it was shown', () => {
+    expect(new Set(MEMORY_CHECK_FIXTURES.map(f => f.id)).size).toBe(MEMORY_CHECK_FIXTURES.length);
+    expect(new Set(MEMORY_CHECK_FIXTURES.map(f => f.packet.memory_id)).size).toBe(MEMORY_CHECK_FIXTURES.length);
+    for (const { id, expected, sameAs, packet } of MEMORY_CHECK_FIXTURES) {
+      expect(sameAs !== undefined, id).toBe(expected.includes('same_as'));
+      if (sameAs !== undefined) expect(packet.refs[`#${sameAs}`]?.memory_id, id).toBe(sameAs);
+      for (const ref of Object.keys(packet.refs)) if (ref !== 'entry') expect(packet.text, id).toContain(ref);
     }
   });
 
-  it('cover every verdict and the bug shapes they guard (#349, #351, #352)', () => {
-    const verdicts = new Set(RECONCILE_FIXTURES.map(f => f.expected.verdict));
-    expect([...verdicts].sort()).toEqual(['contradiction', 'distinct', 'duplicate']);
-    const why = RECONCILE_FIXTURES.map(f => f.why).join(' ');
-    for (const issue of ['#349', '#351', '#352']) expect(why).toContain(issue);
+  it('cover every verdict, and what the older comparison got wrong (#349, #888, #891)', () => {
+    expect([...new Set(MEMORY_CHECK_FIXTURES.flatMap(f => f.expected))].sort())
+      .toEqual(['cannot_tell', 'ended', 'never_right', 'part_changed', 'same_as', 'stands']);
+    const why = MEMORY_CHECK_FIXTURES.map(f => f.why).join(' ');
+    for (const issue of ['#349', '#888', '#891']) expect(why).toContain(issue);
   });
 
-  it('render through the production user builder with each note\'s title and projects', () => {
-    const f = RECONCILE_FIXTURES.find(fixture => fixture.id === 'same-wording-different-projects')!;
-    const user = buildReconcileUser(f.pair);
-    expect(user).toContain('MEMORY A');
-    expect(user).toContain('filed under Northwind Pilot');
-    expect(user).toContain('filed under Contoso Renewal');
+  it('go through the check\'s own requests and answers', () => {
+    const packets = MEMORY_CHECK_FIXTURES.map(f => f.packet);
+    const asked = checkQuestions({ entityNouns: [], memoryCheckMaxTokens: 8000 } as never, 'claude-haiku-5-5', packets, 5);
+    expect(asked).toHaveLength(Math.ceil(MEMORY_CHECK_FIXTURES.length / 5));
+    for (const { packet } of MEMORY_CHECK_FIXTURES) expect(asked.map(({ request }) => request.user).join('\n')).toContain(packet.text);
   });
 
-  it('score the verdict exactly, and the survivor where the fixture names one', () => {
-    const [dup, change, distinct] = ['duplicate-richer-survives', 'changed-fact-newer-note-survives', 'same-wording-different-projects']
-      .map(id => RECONCILE_FIXTURES.find(f => f.id === id)!);
-    const fixtures = [dup!, change!, distinct!];
-    const result = scoreReconcile(fixtures, [
-      { verdict: 'duplicate', survivorId: dup!.pair.a.id },
-      { verdict: 'contradiction', survivorId: change!.pair.a.id },
-      null,
-    ]);
-    expect(result).toMatchObject({ correct: 1, total: 3 });
-    expect(result.mismatches[0]).toContain(`duplicate-richer-survives: expected duplicate (keep ${dup!.pair.b.id}), got duplicate (keep ${dup!.pair.a.id})`);
-    expect(result.mismatches[1]).toContain('same-wording-different-projects: expected distinct, got unparseable');
-  });
-
-  it('accept either survivor for an equally worded duplicate', () => {
-    const f = RECONCILE_FIXTURES.find(fixture => fixture.id === 'plain-duplicate')!;
-    expect(scoreReconcile([f], [{ verdict: 'duplicate', survivorId: f.pair.b.id }]).correct).toBe(1);
-    expect(scoreReconcile([f], [{ verdict: 'distinct' }]).correct).toBe(0);
+  it('score the verdict exactly, and which entry a repeat repeats', () => {
+    const [repeat, changed] = ['vaguer-repeat', 'one-dropped-out'].map(id => MEMORY_CHECK_FIXTURES.find(f => f.id === id)!);
+    const score = (verdicts: Array<[number, { verdict: CheckVerdictName; same_as?: number }]>) => scoreMemoryCheck([repeat!, changed!], new Map(verdicts));
+    expect(score([[repeat!.packet.memory_id, { verdict: 'same_as', same_as: repeat!.sameAs! }], [changed!.packet.memory_id, { verdict: 'part_changed' }]]))
+      .toEqual({ correct: 2, total: 2, mismatches: [] });
+    const wrong = score([[repeat!.packet.memory_id, { verdict: 'same_as', same_as: 7 }]]);
+    expect(wrong).toMatchObject({ correct: 0, total: 2 });
+    expect(wrong.mismatches[0]).toContain('vaguer-repeat: expected same_as, got same_as (7)');
+    expect(wrong.mismatches[1]).toContain('one-dropped-out: expected ended or part_changed, got no answer');
   });
 });
 

@@ -67,7 +67,7 @@ const PROD: Stored = {
   curator: {
     conversationCaptureMode: 'live', conversationSweepEnabled: true, dailyBudgetCents: 900, memorySweepCap: 75,
     memorySweepEnabled: true, memorySweepTypes: ['meeting', 'daily-note', 'note'], orgSweepEnabled: true, orgTypeCap: 200,
-    orgTypeExclude: ['wiki', 'transcript'], projectHomeProvenanceEnabled: true, reconcilePairCap: 500,
+    orgTypeExclude: ['wiki', 'transcript'], projectHomeProvenanceEnabled: true,
     topicEarlyRefreshEnabled: true, linkSweepEnabled: true, linkSweepMode: 'apply', linkSweepNoteCap: 150, dossierBodyReads: 0,
     conversationCaptureCoverageMaxTokens: 4000, conversationCaptureCoverageModel: 'Qwen3.7 Plus',
     conversationCapturePlannerMaxTokens: 3998, fieldGuessModel: 'Qwen3.7 Plus', homeMaxTokens: 24000,
@@ -100,7 +100,8 @@ describe('the features table (#756)', () => {
     const jobIds = new Set(MODEL_JOBS.map(j => j.job));
     for (const f of FEATURES) {
       for (const key of f.alsoReads ?? []) {
-        const [domain, name] = key.startsWith('vault.') ? ['vault' as const, key.slice(6)] : [f.domain, key];
+        const other = (['vault', 'curator'] as const).find(name => key.startsWith(`${name}.`));
+        const [domain, name] = other ? [other, key.slice(other.length + 1)] : [f.domain, key];
         expect(descriptorsFor(domain).map(d => d.key), `${f.feature} reads ${key}`).toContain(name);
       }
       for (const job of f.jobs ?? []) expect(jobIds.has(job), `${f.feature} runs ${job}`).toBe(true);
@@ -121,7 +122,7 @@ describe('the features table (#756)', () => {
   });
 
   describe('on production\'s settings (2026-12-13)', () => {
-    const rows = features(PROD);
+    const rows = features({ ...PROD, curator: { ...PROD.curator, memoryCheckEnabled: true } });
 
     it('flags what is set on but does nothing, and levels a model ignores', () => {
       const notices = Object.fromEntries(rows.filter(r => r.notices).map(r => [r.feature, r.notices]));
@@ -143,7 +144,11 @@ describe('the features table (#756)', () => {
     it('says what each nightly feature does, in words', () => {
       expect(row(rows, 'memories-from-notes')).toMatchObject({
         state: { id: 'on', label: 'On' },
-        summary: 'changed meeting, daily-note and note notes, up to 50 notes and 75 memories a night (3 per note), re-checking a note\'s memories when it changes; Qwen3.7 Plus, 4,000 tokens a call',
+        summary: 'changed meeting, daily-note and note notes, up to 50 notes a night, 3 memories from each; Qwen3.7 Plus, 4,000 tokens a call',
+      });
+      expect(row(rows, 'checking-memories')).toMatchObject({
+        state: { id: 'on' },
+        summary: 'the memories that new notes and chats bear on are checked against their sources and the newest notes, then older ones; the Curator\'s memory work stops at $0.30 a day; Qwen3.7 Plus',
       });
       expect(row(rows, 'adding-links')).toMatchObject({
         state: { id: 'apply', label: 'Adding links' },
@@ -153,6 +158,12 @@ describe('the features table (#756)', () => {
       expect(row(rows, 'typing-notes').summary).toBe('gives untyped notes a type, up to 200 a night, anywhere outside the settings folder; never wiki or transcript; Qwen3.7 Plus, 8,000 tokens a call');
       expect(row(rows, 'notes-from-chats').state).toEqual({ id: 'on', label: 'Live' });
       expect(row(rows, 'spending').summary).toBe('the Curator\'s model work up to $9.00 a day; on-demand runs up to $5.00 a day, apart from it');
+    });
+
+    it('says memories are checked only when asked while the memory check is off', () => {
+      const old = features(PROD);
+      expect(row(old, 'checking-memories')).toMatchObject({ state: { id: 'off' }, summary: 'memories are checked only when you ask (check-memories); look at a preview before you turn this on' });
+      expect(row(old, 'memories-from-notes').summary).toBe('changed meeting, daily-note and note notes, up to 50 notes and 75 memories a night (3 per note); Qwen3.7 Plus, 4,000 tokens a call');
     });
 
     it('describes builds with their models and caps', () => {
@@ -217,14 +228,15 @@ describe('the features table (#756)', () => {
   });
 
   it('flags a level a wiki stage inherits from reasoningEffort when its model ignores it, unless a budget replaces it', () => {
-    const rows = features({ curator: { reasoningEffort: 'high', model: 'Qwen3.7 Plus', wikiHomeReasoningBudget: 8000 } });
+    const rows = features({ curator: { memoryCheckEnabled: true, reasoningEffort: 'high', model: 'Qwen3.7 Plus', wikiHomeReasoningBudget: 8000 } });
     expect(row(rows, 'wiki-builds').notices).toEqual([
       'Wiki planning: reasoning "high" (from reasoningEffort) has no effect on Qwen3.7 Plus, which honors only "none"',
       'Wiki pages: reasoning "high" (from reasoningEffort) has no effect on Qwen3.7 Plus, which honors only "none"',
     ]);
-    // 8 of the 9 jobs that read it directly (filling fields keeps its own default model) and the two wiki stages left at inherit.
+    // Of the jobs a fresh install runs (chats' three and the topic check are idle), the four that read it
+    // directly (filling fields keeps its own default model) and the two wiki stages left at inherit.
     expect(row(rows, 'defaults').notices).toEqual([
-      'reasoningEffort "high" has no effect on Qwen3.7 Plus, which honors only "none"; 10 jobs run on it with this setting',
+      'reasoningEffort "high" has no effect on Qwen3.7 Plus, which honors only "none"; 6 jobs run on it with this setting',
     ]);
     expect(row(features({ curator: { reasoningEffort: 'high', model: 'Qwen3.7 Plus', wikiPageReasoningEffort: 'provider-default', wikiPlanningReasoningEffort: 'none', wikiHomeReasoningBudget: 8000 } }), 'wiki-builds').notices)
       .toBeUndefined();

@@ -21,6 +21,14 @@ describe('validateDomainPatch(engine)', () => {
     expect(issues.find(i => i.key === 'backupKeep')!.message).toMatch(/>= 1/);
   });
 
+  it('says what does the work of a setting that is gone', () => {
+    const { valid, issues } = validateDomainPatch('curator', { reconcileEnabled: false });
+    expect(valid).toEqual({});
+    expect(issues).toEqual([{ key: 'reconcileEnabled', code: 'SETTINGS_UNKNOWN_KEY',
+      message: 'reconcileEnabled is no longer a setting: the nightly memory check (memoryCheckEnabled) settles repeats and contradictions' }]);
+    expect(validateDomainPatch('engine', { reconcileEnabled: false }).issues[0]?.message).toBe('Unknown engine setting: reconcileEnabled');
+  });
+
   it('rejects wrong primitive types', () => {
     const { valid, issues } = validateDomainPatch('engine', {
       backupsEnabled: 'yes', excludeDirs: 'Templates', normalizeQuiescenceMinutes: 4.5,

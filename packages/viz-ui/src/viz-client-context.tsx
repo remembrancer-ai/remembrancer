@@ -8,7 +8,12 @@ interface VizClientValue {
   client: Client;
   vocabulary: ViewVocabulary;
   timeZone: string | null;
+  titleClick: TitleClick;
 }
+
+/** What a click on a note's name in an editable table does. `rename` (Obsidian's habit) edits it, and
+ *  ⌘/Ctrl-click opens the note. `open` opens it, as a link in a browser does; the host renames elsewhere. */
+export type TitleClick = 'rename' | 'open';
 
 const VizClientContext = createContext<VizClientValue | null>(null);
 
@@ -19,16 +24,16 @@ const VizClientContext = createContext<VizClientValue | null>(null);
  * values, the date fields); without it the views use today's names. `timeZone` is the configured
  * zone (Curator's `tz`) the calendar takes days in; without it, the viewer's.
  */
-export function VizClientProvider({ call, client, vocabulary, timeZone, children }: { call?: CallFn; client?: Client; vocabulary?: ViewVocabulary; timeZone?: string | null; children: ReactNode }): ReactElement {
-  const transport = useMemo<Omit<VizClientValue, 'vocabulary' | 'timeZone'>>(() => {
+export function VizClientProvider({ call, client, vocabulary, timeZone, titleClick, children }: { call?: CallFn; client?: Client; vocabulary?: ViewVocabulary; timeZone?: string | null; titleClick?: TitleClick; children: ReactNode }): ReactElement {
+  const transport = useMemo<Omit<VizClientValue, 'vocabulary' | 'timeZone' | 'titleClick'>>(() => {
     if (client) return { call: call ?? null, client };
     if (!call) throw new Error('VizClientProvider requires `call` or `client`');
     return { call, client: makeClient(call) };
   }, [call, client]);
   // A new vocabulary (a read of the vault map landing) keeps the client: views mid-edit keep their state.
   const value = useMemo<VizClientValue>(
-    () => ({ ...transport, vocabulary: vocabulary ?? DEFAULT_VIEW_VOCABULARY, timeZone: timeZone ?? null }),
-    [transport, vocabulary, timeZone],
+    () => ({ ...transport, vocabulary: vocabulary ?? DEFAULT_VIEW_VOCABULARY, timeZone: timeZone ?? null, titleClick: titleClick ?? 'rename' }),
+    [transport, vocabulary, timeZone, titleClick],
   );
   return createElement(VizClientContext.Provider, { value }, children);
 }
@@ -60,6 +65,11 @@ export function useVizVocabulary(): ViewVocabulary {
  *  passed none, and then views take the viewer's zone. */
 export function useVizTimeZone(): string | null {
   return useContext(VizClientContext)?.timeZone ?? null;
+}
+
+/** What a click on a note's name does; `rename` outside a provider. */
+export function useVizTitleClick(): TitleClick {
+  return useContext(VizClientContext)?.titleClick ?? 'rename';
 }
 
 /** The status order and colours for the vault's status values (statusScaleFor), memoized per vocabulary. */

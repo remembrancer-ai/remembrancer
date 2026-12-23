@@ -1,5 +1,6 @@
 import { resolvedWikiOutputPolicySchema, type ResolvedWikiOutputPolicy } from '../wiki-output-policy.js';
 import { diagnosticsSchema } from '../llm/diagnostics.js';
+import { endedAt } from '../ended-facts.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { MODEL_PROVIDERS } from '@vault/settings-registry';
@@ -64,15 +65,21 @@ interface RequestIdentity {
 }
 
 /** The fields of a memory that its rendered line, order and attribution read; nothing else is frozen.
- *  `valid_at` and `source_label` order and date a project's memory lines (#631); older checkpoints have neither. */
+ *  `valid_at` and `source_label` order and date a project's memory lines (#631); older checkpoints have neither.
+ *  `invalid_at` marks an ended fact (#903): its block's heading says how to read one, and a page drops
+ *  an ended rule. Only set when it is; older checkpoints have none, and held no ended facts.
+ *  `open_question` is kept only where the page shows it: on a memory the owner has not settled. */
 export type SnapshotMemory = Pick<Memory, 'id' | 'source' | 'scope' | 'node_id' | 'content' | 'category'
-  | 'created_at' | 'updated_at' | 'provenance_observation' | 'valid_at' | 'source_label'>;
+  | 'created_at' | 'updated_at' | 'provenance_observation' | 'valid_at' | 'source_label' | 'invalid_at' | 'open_question'>;
 
 export function snapshotMemory(memory: Memory): SnapshotMemory {
   const { id, source, scope, node_id, content, category, created_at, updated_at, provenance_observation, valid_at, source_label } = memory;
+  const ended = endedAt(memory);
   return { id, source, scope, node_id, content, category, created_at, updated_at,
     ...(provenance_observation === undefined ? {} : { provenance_observation }),
-    ...(valid_at === undefined ? {} : { valid_at }), ...(source_label === undefined ? {} : { source_label }) };
+    ...(valid_at === undefined ? {} : { valid_at }), ...(source_label === undefined ? {} : { source_label }),
+    ...(ended === null ? {} : { invalid_at: ended }),
+    ...(memory.open_question === undefined || memory.owner_word !== undefined ? {} : { open_question: { since: memory.open_question.since, says: memory.open_question.says } }) };
 }
 
 /** A rule lookup by memory id (#631): the live memories it found, or null when it failed. */
@@ -100,9 +107,11 @@ export interface ActivePageRequestExecution extends RequestIdentity {
     rootTitle?: string;
     /** The memories the page's own evidence appends (#313); absent on older checkpoints, which had none. */
     memories?: SnapshotMemory[];
-    /** Pairs of those memories, by id, that the reconciler kept both of (#631); absent when none,
+    /** Pairs of those memories, by id, that disagree with nothing to settle them (#631); absent when none,
      *  and on older checkpoints. */
     conflicts?: Array<[number, number]>;
+    /** Pairs of those memories, by id, that the reconciler kept both of (#631); absent when none,
+     *  and on older checkpoints. */
     /** The rule memories looked up by id after planning, so a resumed request writes the same rules
      *  (#631). Present (empty until a lookup) on checkpoints that look rules up; absent on older ones. */
     ruleLookups?: SnapshotRuleLookup[];
@@ -265,6 +274,8 @@ const memorySchema = z.object({
   node_id: z.string().nullable(), content: z.string(), category: z.string().nullable(),
   created_at: z.string(), updated_at: z.string(), provenance_observation: observationSchema.optional(),
   valid_at: z.string().max(128).nullable().optional(), source_label: z.string().max(4096).optional(),
+  invalid_at: z.string().max(128).optional(),
+  open_question: z.object({ since: z.string().max(128), says: z.string() }).strict().optional(),
 }).strict();
 const memoryId = z.number().int().positive();
 const meetingCount = z.number().int().nonnegative();

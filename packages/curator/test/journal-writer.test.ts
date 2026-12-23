@@ -4,7 +4,8 @@ import { runMigrations } from '../src/db/migrate.js';
 import { insertJournalEvent, unjournaledEvents, type JournalEventInsert } from '../src/db/journal.js';
 import { ActionRecorder } from '../src/journal/recorder.js';
 import { LEDE_MAX_TOKENS, LEDE_REASONING_BUDGET, ledeClient, markJournalNotes, writeJournalEntry, type JournalWriterDeps } from '../src/journal/writer.js';
-import { EngineError, type Engine } from '../src/engine.js';
+import { addToCheckRun, startCheckRun } from '../src/db/memory-check.js';
+import { EngineError, type CheckResult, type Engine } from '../src/engine.js';
 import type { LlmClient, LlmConfiguration, StructuredCallRequest } from '../src/llm/types.js';
 import type { Config } from '../src/config.js';
 import { defaultsFor, type VaultSettings } from '@vault/settings-registry';
@@ -182,6 +183,190 @@ describe('writeJournalEntry', () => {
     expect(fake.created).toEqual([]);
     expect(fake.schemaEnsures).toBe(0);
     expect(fake.appends).toEqual([{ nodeId: 'journal-node', text: expect.stringContaining('typed "X" → recipe') }]);
+  });
+
+  describe('what the memory check changed', () => {
+    const changed = (memory_id: number, over: Partial<CheckResult> = {}): CheckResult => ({ memory_id, outcome: 'changed', category: 'fact', before: `Dana leads team ${memory_id}`, after: `Lee leads team ${memory_id}`,
+      because: { node_id: 'n', title: 'Reorg', day: '2026-07-10', text: 'Lee leads it now' }, ...over });
+    const night = (db: Database.Database, results: CheckResult[], state: 'done' | 'undone' = 'done') => {
+      startCheckRun(db, { runRef: 'night-1', mode: 'night', limitUsd: 0.3 });
+      addToCheckRun(db, 'night-1', 0, results.map(result => ({ state, result })));
+      for (const result of results) insertJournalEvent(db, event({ run_ref: 'night-1', function: 'memory-check', action: `memory-${result.outcome}`, target: String(result.memory_id), detail: `memory ${result.memory_id} line` }));
+      insertJournalEvent(db, event({ run_ref: 'night-1', function: 'memory-check', kind: 'summary', action: null, detail: JSON.stringify({ line: '9 memories checked', stats: {} }) }));
+    };
+
+    it('leads with what recent notes say is new, and folds the rest away with how to take it back', async () => {
+      const { db, fake, deps } = setup();
+      const seen: string[] = [];
+      deps.llm = { structuredCall: async ({ user }: StructuredCallRequest) => { seen.push(user); return { output: { lede: 'LEE LEADS.' }, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } }; } };
+      night(db, [
+        changed(1), changed(2, { outcome: 'ended', after: 'The pilot is over!' }), changed(3),
+        changed(4, { because: { title: 'Old note', day: '2026-05-01', text: 'x' } }), // no news any more
+        changed(5, { outcome: 'reworded' }), changed(6, { outcome: 'ended', after: undefined }), changed(7, { because: { day: null, text: 'said in a chat' } }),
+        changed(8), changed(9), changed(10),
+      ]);
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+      const text = fake.appends[0]!.text;
+      const news = text.slice(text.indexOf('**What changed**'), text.indexOf('\n\n', text.indexOf('**What changed**')));
+      expect(news.split('\n').filter(line => line.startsWith('- '))).toHaveLength(5);
+      expect(news).toContain('- Lee leads team 1. Was: Dana leads team 1. From [[Reorg]] (2026-07-10). (m1)');
+      expect(news).toContain('- The pilot is over! Was: Dana leads team 2.');
+      expect(text.indexOf('LEE LEADS.')).toBeLessThan(text.indexOf('**What changed**'));
+      const folded = text.slice(text.indexOf('> [!note]-'));
+      expect(folded).toContain('> [!note]- 5 more memory changes');
+      for (const id of [4, 5, 6, 7, 10]) expect(folded).toContain(`> - memory ${id} line`);
+      expect(folded).toContain('memory_ids with its number. To take all of them back: action undo, run_id night-1.');
+      expect(folded.trimEnd().split('\n').every(line => line.startsWith('>'))).toBe(true);
+      expect(text.match(/memory 4 line/g)).toHaveLength(1);
+      expect(seen[0]).toContain('**What changed**');
+      expect(seen[0]).not.toContain('memory 4 line');
+    });
+
+    it('says so when a change was taken back since, and counts the changes when no model writes the opening', async () => {
+      const { db, fake, deps } = setup(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      night(db, [changed(1), changed(2), changed(3)], 'undone');
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+      const { text } = fake.appends[0]!;
+      expect(text).not.toContain('**What changed**');
+      expect(text).toContain('A quiet run');
+      expect(text).toContain('> - memory 1 line (taken back since)');
+      expect(text).not.toContain('action undo');
+    });
+
+    it('leads with the newest notes, and not with what someone has corrected or taken back since', async () => {
+      const { db, fake, deps } = setup(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const on = (day: string) => ({ because: { title: 'Reorg', day, text: 'x' } });
+      const retired = { expired_at: '2026-07-12T00:00:00.000Z' };
+      const state: Record<number, object> = { 1: retired, 2: retired, 3: retired, 4: {}, 5: { invalid_at: '2026-07-10' }, 51: {}, 11: {}, 21: retired, 31: {}, 41: {}, 6: {},
+        7: { invalid_at: '2026-07-10', ...retired }, 71: {}, 61: retired, 62: retired, 63: retired };
+      const reads = vi.fn(async ({ ids }: { ids?: readonly number[] }) => ({ total: null, memories: ids!.filter(id => state[id]).map(id => ({ id, expired_at: null, invalid_at: null, ...state[id] })) }));
+      Object.assign(fake.engine, { listMemoriesWithTotal: reads });
+      night(db, [
+        ...[61, 62, 63].map(id => changed(id, on('2026-07-03'))),
+        changed(7, { outcome: 'ended', now_id: 71, ...on('2026-07-11') }), // over, and retired by someone since
+        changed(1, { now_id: 11, ...on('2026-07-09') }), changed(2, { now_id: 21, ...on('2026-07-11') }), changed(3, { now_id: 31, ...on('2026-07-10') }),
+        changed(4, { now_id: 41, ...on('2026-07-11') }), changed(5, { outcome: 'ended', now_id: 51, ...on('2026-07-08') }), changed(6, { outcome: 'asked', after: undefined }),
+      ]);
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+      const { text } = fake.appends[0]!;
+      const news = text.slice(text.indexOf('**What changed**'), text.indexOf('> [!note]-'));
+      expect([...news.matchAll(/\(m(\d+)\)/g)].map(([, id]) => Number(id))).toEqual([3, 1, 5, 61, 62]);
+      expect(text).toContain('> - memory 2 line (changed since)');
+      expect(text).toContain('> - memory 4 line (changed since)');
+      expect(text).toContain('> - memory 7 line (changed since)');
+      expect(text).toContain('> - memory 63 line\n');
+      expect(text).toContain('9 memories changed');
+      expect(reads).toHaveBeenCalledTimes(1);
+    });
+
+    it('tells the changes as they were made when the Engine can not say how they are now', async () => {
+      const { db, fake, deps } = setup(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      Object.assign(fake.engine, { listMemoriesWithTotal: async () => { throw new EngineError('INTERNAL_ERROR', 'offline'); } });
+      night(db, [changed(1), changed(2, { outcome: 'reworded', now_id: 21 })]);
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+      expect(fake.appends[0]!.text).toContain('Was: Dana leads team 1.');
+      expect(fake.appends[0]!.text).toContain('> - memory 2 line\n');
+    });
+
+    it('repeats nothing of a memory that was erased since', async () => {
+      const { db, fake, deps } = setup(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      Object.assign(fake.engine, { listMemoriesWithTotal: async () => ({ total: null, memories: [{ id: 2, expired_at: '2026-07-12', invalid_at: null }, { id: 3, expired_at: null, invalid_at: null }, { id: 4, expired_at: '2026-07-12', invalid_at: null }, { id: 42, expired_at: null, invalid_at: null }] }) });
+      // The old one is gone, the new wording of the second, and what the third and fourth were held against (Codex, #931).
+      night(db, [changed(1), changed(2, { now_id: 21 }), changed(3, { outcome: 'asked', after: undefined, ask: 'Dana or Lee?', because: { memory_id: 31, day: null, text: 'Lee leads team 3' } }),
+        changed(4, { now_id: 42, because: { memory_id: 41, day: '2026-07-10', text: 'Lee leads team 4' } })]);
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+      const { text } = fake.appends[0]!;
+      expect(text).not.toMatch(/leads team|memory \d line/);
+      for (const id of [1, 2, 3, 4]) expect(text).toContain(`> - memory ${id}: changed, and what it was about has been erased since`);
+    });
+
+    it('says how many changes of a run were told before, since taking it back takes those too', async () => {
+      const { db, fake, deps } = setup(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      night(db, [changed(1), changed(2)]);
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+      expect(fake.appends[0]!.text).toContain('run_id night-1.');
+      // An answer that came later.
+      addToCheckRun(db, 'night-1', 0, [{ state: 'done', result: changed(3) }]);
+      insertJournalEvent(db, event({ run_ref: 'night-1', function: 'memory-check', action: 'memory-changed', target: '3', detail: 'memory 3 line' }));
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+      expect(fake.appends[1]!.text).toContain('run_id night-1 (with it 2 told in an earlier entry).');
+    });
+
+    it('shows a memory\'s own markup as text', async () => {
+      const { db, fake, deps } = setup(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      night(db, [changed(1, { after: 'Lee leads <img src=x> ![[secret.png]] team 1' })]);
+      insertJournalEvent(db, event({ run_ref: 'night-1', function: 'memory-check', action: 'memory-ended', target: '9', detail: 'memory 9 is over: "<script>x</script>"' }));
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+      const { text } = fake.appends[0]!;
+      expect(text).toContain('- Lee leads &lt;img src=x> team 1. Was:');
+      expect(text).toContain('> - memory 9 is over: "&lt;script>x&lt;/script>"');
+    });
+
+    it('asks about what they said is over, and against what they ruled out', async () => {
+      const { db, fake, deps } = setup();
+      const long = `Lee ${'really '.repeat(40)}runs it`;
+      Object.assign(fake.engine, { markQuestionsAsked: async () => {}, questionsForOwner: async () => [
+        { memory_id: 5, content: 'Dana runs the pilot', owner_said: true, over: true, says: 'Dana runs the pilot', title: 'Kickoff', day: '2026-07-01' },
+        { memory_id: 6, content: 'Acme <b>renews</b>', owner_said: false, ask: 'Is <i>it</i> so?', says: 'Acme does not renew', other_id: 7, ruled_out: true, day: '2026-01-05' },
+        { memory_id: 8, content: 'Dana runs it', owner_said: false, says: long, other_id: 9 },
+      ] });
+      insertJournalEvent(db, event());
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW, { questions: true });
+      const { text } = fake.appends[0]!;
+      expect(text).toContain('- Which holds? You said "Dana runs the pilot" is over; [[Kickoff]] (2026-07-01) says it still holds. (m5)');
+      expect(text).toContain('- Is &lt;i>it&lt;/i> so? I have "Acme &lt;b>renews&lt;/b>"; you ruled out "Acme does not renew" (memory 7). (m6)');
+      expect(text).toMatch(/memory 9 says "Lee really [a-z ]+…"\. \(m8\)/);
+    });
+
+    it('tells a change taken back by its number as an action, with no run to undo', async () => {
+      const { db, fake, deps } = setup();
+      insertJournalEvent(db, event({ run_ref: 'some-undo', function: 'memory-check', action: 'memory-check-undone', target: '1', detail: '1 change of the memory check undone' }));
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW);
+      const { text } = fake.appends[0]!;
+      expect(text).toContain('1 change of the memory check undone');
+      expect(text).not.toMatch(/some-undo|memor(y|ies) changed|What changed/);
+    });
+
+    it('puts up to three open questions to the owner at night, each once, and goes without where the Engine has none', async () => {
+      const { db, fake, deps } = setup();
+      const asked: number[][] = [];
+      const questions = vi.fn(async (limit: number) => [
+        { memory_id: 5, content: 'Dana runs the pilot', owner_said: true, ask: 'Who runs the pilot now: Dana or Lee?', says: 'Lee runs the pilot', title: 'Kickoff', day: '2026-07-01' },
+        { memory_id: 6, content: 'Acme renews in May', owner_said: false, says: 'Acme ![logo](https://example.com/a.png) ![[logo.png]] renews in [June](https://example.com) %%<b>', other_id: 7, day: '2026-01-05' },
+        { memory_id: 8, content: 'Lee leads the team', owner_said: false, says: 'Lee leads the team', other_id: 9 },
+      ].slice(0, limit));
+      Object.assign(fake.engine, { questionsForOwner: questions, markQuestionsAsked: async (ids: number[]) => { asked.push(ids); } });
+      insertJournalEvent(db, event());
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'on-demand sweep', NOW);
+      expect(questions).not.toHaveBeenCalled();
+      insertJournalEvent(db, event());
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW, { questions: true });
+      expect(questions).toHaveBeenCalledWith(3);
+      expect(fake.appends[1]!.text).toContain([
+        '**Questions for you** (answer in any chat, or leave them)',
+        '- Who runs the pilot now: Dana or Lee? You said "Dana runs the pilot"; [[Kickoff]] (2026-07-01) says "Lee runs the pilot". (m5)',
+        '- Which holds? I have "Acme renews in May"; memory 7 (2026-01-05) says "Acme renews in June &lt;b>". (m6)',
+        '- Which holds? I have "Lee leads the team". (m8)',
+      ].join('\n'));
+      expect(asked).toEqual([[5, 6, 8]]);
+      // One that never reached the note is put to them again.
+      fake.failAppend = true;
+      insertJournalEvent(db, event());
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW, { questions: true });
+      expect(asked).toHaveLength(1);
+      fake.failAppend = false;
+      Object.assign(fake.engine, { questionsForOwner: async () => { throw new EngineError('INVALID_PARAMS', 'no such action'); } });
+      await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW, { questions: true });
+      expect(fake.appends).toHaveLength(3);
+      expect(fake.appends[2]!.text).not.toContain('Questions for you');
+    });
   });
 
   it('uses the deterministic lede (no LLM call) for ≤2 clean actions', async () => {

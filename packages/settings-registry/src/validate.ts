@@ -1,6 +1,7 @@
 import type { SettingDescriptor, SettingIssue, SettingsDomain } from './types.js';
 import { descriptorsFor, defaultsFor } from './registry.js';
 import { normalizeModelRef } from './models.js';
+import { RETIRED_SETTINGS } from './notes.js';
 
 export function validateValue(d: SettingDescriptor, value: unknown): string | null {
   const t = d.type;
@@ -72,7 +73,9 @@ export function validateDomainPatch(
   for (const [key, value] of Object.entries(patch)) {
     const d = byKey.get(key);
     if (!d) {
-      issues.push({ key, code: 'SETTINGS_UNKNOWN_KEY', message: `Unknown ${domain} setting: ${key}` });
+      const instead = RETIRED_SETTINGS[domain];
+      issues.push({ key, code: 'SETTINGS_UNKNOWN_KEY', message: instead && Object.hasOwn(instead, key)
+        ? `${key} is no longer a setting: ${instead[key]}` : `Unknown ${domain} setting: ${key}` });
       continue;
     }
     const err = validateValue(d, value);

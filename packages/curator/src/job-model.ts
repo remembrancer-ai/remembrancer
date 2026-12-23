@@ -6,7 +6,7 @@ import type { Config } from './config.js';
 export type InheritingModelKey =
   | 'model' | 'wikiPlanningModel' | 'wikiPageModel' | 'wikiHomeModel' | 'topicEarlyRefreshAssessmentModel'
   | 'memorySweepModel' | 'conversationSweepModel' | 'conversationCaptureModel' | 'conversationCaptureCoverageModel'
-  | 'reconcileModel' | 'orgSweepModel' | 'journalModel';
+  | 'memoryCheckModel' | 'orgSweepModel' | 'journalModel';
 
 type ModelConfig = Partial<Pick<Config, Exclude<InheritingModelKey, 'model'>>> & Pick<Config, 'model'>;
 

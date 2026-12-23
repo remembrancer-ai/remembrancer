@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../src/db/migrate.js';
-import { upsertVerdict } from '../src/db/reconcile.js';
+import { recordVerdict } from './helpers/reconcile-ledger.js';
 import { CurationQueue } from '../src/queue.js';
 import type { CoreDeps } from '../src/core.js';
 import { EvidenceCollector } from '../src/provenance-evidence.js';
@@ -28,14 +28,14 @@ vi.mock('../src/home-evidence.js', async importOriginal => ({
 }) }));
 const dbs: Database.Database[] = [];
 afterEach(() => { dbs.splice(0).forEach(db => db.close()); mocked.memories = []; mocked.prepareInputs.length = 0; });
-/** Two memories that disagree, with the observations a tracked build reads them with (#474 idea 4). */
+/** Two memories, one in doubt, with the observations a tracked build reads them with (#474 idea 4). */
 const disagreeing = [40, 55].map((n, index) => ({ id: index + 2, source: 'curator', scope: 'vault', node_id: null, content: `Headcount is ${n}.`,
   category: 'fact', created_at: '2026-11-02T00:00:00Z', updated_at: '2026-11-02T00:00:00Z', evidence_kind: 'note',
+  ...(index === 0 ? { open_question: { since: '2026-11-03T00:00:00Z', says: 'Headcount is 55, says the board deck.' } } : {}),
   provenance_observation: { source: { kind: 'memory', namespace: 'vault', native_id: String(index + 2) }, authority: 'engine',
     observed_at: '2026-11-07T00:00:00.000Z', native_version: 1, content_hash: `m${index}`, hash_semantics: 'engine_content_hash',
     observation_projection: 'memory-token-v1', observation_digest: `memory-digest-${index}` } }));
-const keepBoth = (db: Database.Database) => upsertVerdict(db, { idA: 2, idB: 3, updatedAtA: 'a', updatedAtB: 'b', verdict: 'kept_both', adjudicatedAt: 't' });
-async function fixture(options: { noUsage?: boolean; invalidOutput?: boolean; invalidSections?: boolean; memories?: boolean; conflicts?: boolean } = {}) {
+async function fixture(options: { noUsage?: boolean; invalidOutput?: boolean; invalidSections?: boolean; memories?: boolean } = {}) {
   const db = new Database(':memory:'); dbs.push(db); runMigrations(db);
   const events: string[] = [];
   const target = { select: 'refresh_target', eligible: true, reasons: [], vault_namespace: 'vault',
@@ -81,7 +81,6 @@ async function fixture(options: { noUsage?: boolean; invalidOutput?: boolean; in
     config: { projectHomeProvenanceEnabled: true, model: 'model', modelProviders: { model: 'openrouter' }, homeMaxTokens: 4000, wikiHomeMaxTokens: 0, wikiHomeReasoningEffort: 'inherit',
       memoryWriteEnabled: options.memories === true, memoryWriteCap: 3 },
   } as unknown as CoreDeps;
-  if (options.conflicts) keepBoth(db);
   const preview = await previewHomeRefresh(deps, 'output');
   const req: HomeRefreshRequest = { request_id: randomUUID(), confirm_paid: true, guard: preview.guard! };
   const drain = () => deps.queue.enqueue('test-drain', async () => {});
@@ -284,7 +283,7 @@ const refusingBudget = (client: any): any => Object.create(client, {
   structuredCall: { value: async () => { throw new BudgetExhaustedError('Daily wiki budget is spent: $3.00 of $3.00.'); } },
   withConfiguration: { value: (configuration: any) => refusingBudget(client.withConfiguration(configuration)) },
 });
-async function pageFixture(options: { budgetRefused?: boolean; logNote?: string | null; sources?: string[]; conflicts?: boolean;
+async function pageFixture(options: { budgetRefused?: boolean; logNote?: string | null; sources?: string[];
   /** The page's current text, and the rule check's rulings in order (#474 idea 4). */
   pageBody?: string; rulings?: Array<Array<{ rule: number; words: string }>> } = {}) {
   const db = new Database(':memory:'); dbs.push(db); runMigrations(db);
@@ -356,7 +355,6 @@ async function pageFixture(options: { budgetRefused?: boolean; logNote?: string 
       homeMaxTokens: 4000, wikiHomeMaxTokens: 0, wikiPageMaxTokens: 2000, wikiHomeReasoningEffort: 'inherit', wikiPageReasoningEffort: 'inherit',
       bodyCharCap: null, semanticGapFillLimit: 5, curatorPagePrompt: 'Page system.' },
   } as unknown as CoreDeps;
-  if (options.conflicts) keepBoth(db);
   const preview = await previewHomeRefresh(deps, 'output');
   expect(preview.eligible, JSON.stringify(preview)).toBe(true);
   const req: HomeRefreshRequest = { request_id: randomUUID(), confirm_paid: true, guard: preview.guard! };
@@ -529,23 +527,26 @@ it('ends the request on a lost connection at capture, with no paid call', async 
 });
 
 it('gives a refreshed home the memory pairs nothing has settled, as a full build does (#474 idea 4)', async () => {
-  const f = await fixture({ conflicts: true });
+  const f = await fixture();
+  recordVerdict(f.db, 2, 3, 'kept_both');
   await executeHomeRefresh(f.deps, f.req);
   await f.drain();
   const readConflicts = mocked.prepareInputs.at(-1)?.readConflicts as (ids: number[]) => unknown;
   expect(readConflicts([2, 3, 9])).toEqual([[2, 3]]);
 });
 
-it('shows a rebuilt page the memory pairs nothing has settled, as a full build does (#474 idea 4)', async () => {
-  mocked.memories = disagreeing;
-  const f = await pageFixture({ conflicts: true });
+it('shows a rebuilt page the memories in doubt, and the pairs nothing has settled, as a full build does (#474 idea 4)', async () => {
+  mocked.memories = [...disagreeing, { ...disagreeing[1]!, id: 4, content: 'Headcount is 61.' }] as never;
+  const f = await pageFixture();
+  recordVerdict(f.db, 3, 4, 'handed_on');
   await executeHomeRefresh(f.deps, f.req);
   await f.drain();
   const user = JSON.parse((f.providerCall.mock.calls[0]![0] as any).messages.at(-1).content);
   expect(user.evidence).toContain('## UNSETTLED CONFLICTS');
   // A midnight-UTC date is that day in any zone (#706).
   const day = '2026-11-02';
-  expect(user.evidence).toContain(`- "Headcount is 40." (noted ${day}, from a note) vs "Headcount is 55." (noted ${day}, from a note)`);
+  expect(user.evidence).toContain(`- "Headcount is 40." (noted ${day}, from a note) vs "Headcount is 55, says the board deck."`);
+  expect(user.evidence).toContain(`- "Headcount is 55." (noted ${day}, from a note) vs "Headcount is 61." (noted ${day}, from a note)`);
 });
 
 it('dates and sources a rebuilt page\'s memory lines, newest first, as a full build does', async () => {

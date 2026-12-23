@@ -4,7 +4,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { VizClientProvider, DEFAULT_VIEW_VOCABULARY, _resetCachesForTest, taskCheckboxOn, type ViewVocabulary, type VizSpec } from '@vault/viz-ui';
 import { kanbanPreset, KANBAN_PRESET, type Board, type BoardCard, type BoardClient } from '@vault/board-core';
 import { vaultSettingsFrom } from '@vault/settings-registry';
-import { Boards, listPreset } from '../../src/boards/Boards.js';
+import { Boards, listPreset } from '@vault/client-core/boards';
 import { VaultVizProvider } from '../../src/view/vault-viz-provider.js';
 import { VaultMapIndex, vaultMapFrom } from '../../src/engine/vault-map.js';
 
@@ -70,7 +70,7 @@ function boardClient(cards: BoardCard[]): BoardClient {
 
 async function renderWith(client: BoardClient, vocabulary?: ViewVocabulary, call = makeCall()) {
   await act(async () => {
-    render(<VizClientProvider call={call} vocabulary={vocabulary}><Boards client={client} /></VizClientProvider>);
+    render(<VizClientProvider call={call} vocabulary={vocabulary}><Boards client={client} notify={() => {}} /></VizClientProvider>);
   });
   return call;
 }
@@ -201,7 +201,7 @@ describe('the List checkbox on the current installation (#488)', () => {
       const call = callWithSchema(status);
       const client = boardClient(savedList);
       await act(async () => {
-        render(<VaultVizProvider call={call} vaultMap={index}><Boards client={client} /></VaultVizProvider>);
+        render(<VaultVizProvider call={call} vaultMap={index}><Boards client={client} notify={() => {}} /></VaultVizProvider>);
       });
       await waitFor(() => expect(call).toHaveBeenCalledWith({ name: 'query-nodes', arguments: { types: ['task'], include_fields: ['status', 'due'], limit: 50 } }));
       await waitFor(() => expect(call).toHaveBeenCalledWith({ name: 'describe-schema', arguments: { name: 'task' } }));
@@ -278,7 +278,7 @@ describe('VaultVizProvider', () => {
     }));
     const client = boardClient([tableCard]);
     await act(async () => {
-      render(<VaultVizProvider call={makeCall()} vaultMap={index}><Boards client={client} /></VaultVizProvider>);
+      render(<VaultVizProvider call={makeCall()} vaultMap={index}><Boards client={client} notify={() => {}} /></VaultVizProvider>);
     });
     await waitFor(() => expect(tabIds()).toEqual(['c0']));
     await openPlus();

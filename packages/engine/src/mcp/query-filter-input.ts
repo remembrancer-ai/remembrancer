@@ -37,7 +37,7 @@ const withoutTitleContainsSchema = z.union([z.string().min(1), z.array(z.string(
 const targetLeafSchema = z.object({
   node_ids: z.array(z.string()).optional(),
   without_node_ids: z.array(z.string()).optional(),
-  types: z.array(z.string()).optional(),
+  types: z.array(z.string()).optional().describe('Nodes that have every type listed, not any of them.'),
   without_types: z.array(z.string()).optional(),
   fields: fieldRecordSchema(fieldFilterSchema).optional(),
   without_fields: z.array(z.string()).optional(),
@@ -64,7 +64,7 @@ const joinFilterSchema = z.object({
 const queryLeafShape = {
   node_ids: z.array(z.string()).optional(),
   without_node_ids: z.array(z.string()).optional(),
-  types: z.array(z.string()).optional(),
+  types: z.array(z.string()).optional().describe('Nodes that have every type listed. For nodes of any of several types, use where: {"any":[{"types":["a"]},{"types":["b"]}]}.'),
   without_types: z.array(z.string()).optional(),
   fields: fieldRecordSchema(fieldFilterSchema).optional(),
   without_fields: z.array(z.string()).optional(),

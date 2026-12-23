@@ -26,6 +26,11 @@ export function ledgerHash(db: Database.Database, nodeId: string): string | unde
   return row?.content_hash;
 }
 
+/** Whether a note was read at another version since a time. */
+export function readSince(db: Database.Database, nodeId: string, sinceIso: string): boolean {
+  return db.prepare('SELECT 1 FROM memory_sweep_ledger WHERE node_id = ? AND swept_at > ?').get(nodeId, sinceIso) !== undefined;
+}
+
 export function upsertLedger(db: Database.Database, nodeId: string, contentHash: string, sweptAt: string): void {
   db.prepare(`
     INSERT INTO memory_sweep_ledger (node_id, content_hash, swept_at) VALUES (?, ?, ?)

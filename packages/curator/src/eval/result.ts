@@ -36,6 +36,8 @@ export interface EvalResult {
   /** Fixtures with no usable answer: the call threw or the answer couldn't be read. */
   failures: number;
   job: EvalCalls;
+  /** The job's calls to a second model, when it uses two (the reconcile's second question, #891). */
+  check?: EvalCalls;
   /** The judge's calls, for the evals that judge the answers with a second call. */
   judge?: EvalCalls;
 }

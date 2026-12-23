@@ -1,5 +1,8 @@
 import type Database from 'better-sqlite3';
 import { buildFtsRow } from '../search/fts-row.js';
+import { createNoteLines } from '../search/note-lines.js';
+import { createMemoryAttention, markDue, NOT_COMPARED } from '../memories/attention.js';
+import { createMemorySources } from '../memories/sources.js';
 
 function tableColumns(db: Database.Database, table: string): Set<string> {
   return new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(column => column.name));
@@ -574,6 +577,24 @@ export function addUndoMemorySubjects(db: Database.Database): void {
       kept_id      TEXT NOT NULL,
       dropped      INTEGER NOT NULL,
       PRIMARY KEY (operation_id, memory_id, name_key)
+    )
+  `).run();
+}
+
+/**
+ * Migration: add undo_memory_sources (2026-12-23, Codex on #923): the `memory_sources` rows of the
+ * notes a merge folds together, as they were, for a restore (`undo/memory-sources.ts`). Rows go
+ * with their operation. Idempotent.
+ */
+export function addUndoMemorySources(db: Database.Database): void {
+  db.prepare(`
+    CREATE TABLE IF NOT EXISTS undo_memory_sources (
+      operation_id TEXT NOT NULL REFERENCES undo_operations(operation_id) ON DELETE CASCADE,
+      memory_id    INTEGER NOT NULL,
+      source_key   TEXT NOT NULL,
+      kept_id      TEXT NOT NULL,
+      row_json     TEXT NOT NULL,
+      PRIMARY KEY (operation_id, memory_id, source_key)
     )
   `).run();
 }
@@ -1366,16 +1387,6 @@ export function upgradeToMemoryHistory(db: Database.Database): void {
 }
 
 /**
- * Memories added without consolidation (#346): create-memory falls back to adding a
- * gray-band memory when its consolidation call fails (a spent key, an outage, an unusable
- * answer), and records it here so `replay-memory-consolidation` can re-run the decision.
- * The replay deletes a row once it has applied that memory's verdict. Like `memory_history`,
- * no foreign key onto `memories`: a purge deletes the memory's row explicitly.
- *
- * Idempotent (`IF NOT EXISTS`); declared only here, and run on every boot and in
- * `createTestDb`.
- */
-/**
  * Node facts (#378, #389) were retired on 2026-11-09: project wikis went back to note evidence
  * and memories stayed the one extraction system (#352). Their tables, first named `node_items*`,
  * held derived data only, so they are dropped rather than left behind. Idempotent.
@@ -1402,6 +1413,21 @@ export function dropRetiredNodeFacts(db: Database.Database): void {
 export function upgradeToMemoryChangedBy(db: Database.Database): void {
   const cols = (db.prepare('PRAGMA table_info(memories)').all() as { name: string }[]).map((c) => c.name);
   if (!cols.includes('changed_by')) db.prepare('ALTER TABLE memories ADD COLUMN changed_by TEXT').run();
+}
+
+/**
+ * The owner's word on a memory, and an open question about it (`src/memories/owner-word.ts`), both
+ * JSON. Existing rows get theirs from `markEarlierOwnerWords`, once.
+ *
+ * Idempotent; run on every boot and in `createTestDb`.
+ */
+export function upgradeToMemoryOwnerWord(db: Database.Database): void {
+  const cols = (db.prepare('PRAGMA table_info(memories)').all() as { name: string }[]).map((c) => c.name);
+  for (const column of ['owner_word_json', 'open_question_json']) {
+    if (!cols.includes(column)) db.prepare(`ALTER TABLE memories ADD COLUMN ${column} TEXT`).run();
+  }
+  // The statements the owner ruled out are read on every save, and the marked memories are few.
+  db.prepare('CREATE INDEX IF NOT EXISTS idx_memories_owner_word ON memories(expired_at) WHERE owner_word_json IS NOT NULL').run();
 }
 
 /**
@@ -1439,7 +1465,7 @@ export function upgradeToMemorySubjects(db: Database.Database): void {
  * - `create`: one per candidate create-memory's merge model judged. `memory_id` is the memory
  *   the create wrote (NULL for a noop, which writes none), `candidate_id` the candidate,
  *   `verdict` the model's operation and `is_target` whether it named this candidate.
- * - `near-pair`: one per pair `list-memory-near-pairs` listed, `memory_id` the lower id and
+ * - `near-pair` (until the nightly check): one per pair the Curator's reconcile was handed, `memory_id` the lower id and
  *   `candidate_id` the higher, as the Curator's `reconcile_ledger` keys them; its verdict is
  *   the Curator's, so `verdict` and `is_target` are NULL. Each pair is scored once.
  * No content is kept, and no foreign key, as `memory_history`: a purge deletes a memory's rows.
@@ -1485,14 +1511,18 @@ export function upgradeToOAuthReuseTimes(db: Database.Database): void {
   }
 }
 
-export function upgradeToMemoryConsolidationPending(db: Database.Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS memory_consolidation_pending (
-      memory_id INTEGER PRIMARY KEY,
-      failed_at TEXT NOT NULL,
-      reason TEXT
-    );
-  `);
+/**
+ * The memories a failed merge check left uncompared (#346) go in line for the nightly check, which
+ * took the place of `replay-memory-consolidation`, and their table goes. Run after
+ * `upgradeToMemoryChecks`; does nothing once the table is gone.
+ */
+export function retireMemoryConsolidationPending(db: Database.Database): void {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_consolidation_pending'").get()) return;
+  db.transaction(() => {
+    const ids = db.prepare('SELECT memory_id FROM memory_consolidation_pending').pluck().all() as number[];
+    markDue(db, ids.map((memory_id) => ({ memory_id, why: NOT_COMPARED })));
+    db.exec('DROP TABLE memory_consolidation_pending');
+  })();
 }
 
 /**
@@ -1550,6 +1580,15 @@ export function upgradeToFallbackEvents(db: Database.Database): void {
   `);
 }
 
+/**
+ * Where a memory comes from beyond its `evidence_*` columns: a source's own words, and each further
+ * source that says the same (memory plan step 3; `memories/sources.ts`). No foreign key, like
+ * `memory_history`. Idempotent; run on every boot and in `createTestDb`.
+ */
+export function upgradeToMemorySources(db: Database.Database): void {
+  createMemorySources(db);
+}
+
 /** Nullable classification metadata; does not activate consumers or touch node data. */
 export function upgradeToEnumGroups(db: Database.Database): void {
   db.transaction(() => {
@@ -1560,4 +1599,29 @@ export function upgradeToEnumGroups(db: Database.Database): void {
     if (!tableColumns(db, 'schema_field_claims').has('enum_groups_override')) db.exec('ALTER TABLE schema_field_claims ADD COLUMN enum_groups_override TEXT');
     db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES ('enum_groups_schema_version','1')").run();
   })();
+}
+
+/**
+ * What picking memories for a question needs (memory plan step 2): which ones a chat is shown
+ * whatever is asked, when each was last shown, and the index of single note lines, which the first
+ * question fills. Idempotent; run on every boot and in `createTestDb`.
+ */
+export function upgradeToMemoriesForQuestions(db: Database.Database): void {
+  const cols = (db.prepare('PRAGMA table_info(memories)').all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes('always_show')) db.prepare('ALTER TABLE memories ADD COLUMN always_show INTEGER NOT NULL DEFAULT 0').run();
+  createMemoryAttention(db);
+  createNoteLines(db);
+}
+
+/**
+ * What the memory check keeps beside each memory (memory plan step 4): when it was last checked
+ * and with what outcome, and whether it is due. Idempotent; run on every boot, after
+ * `upgradeToMemoriesForQuestions`, and in `createTestDb`.
+ */
+export function upgradeToMemoryChecks(db: Database.Database): void {
+  createMemoryAttention(db);
+  const cols = tableColumns(db, 'memory_attention');
+  for (const column of ['checked_at TEXT', 'check_outcome TEXT', 'due_at TEXT', 'due_json TEXT', 'marks INTEGER NOT NULL DEFAULT 0']) {
+    if (!cols.has(column.split(' ')[0]!)) db.exec(`ALTER TABLE memory_attention ADD COLUMN ${column}`);
+  }
 }

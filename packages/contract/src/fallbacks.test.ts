@@ -46,7 +46,7 @@ describe('fallbackLine', () => {
 
   it('words each service in its own terms', () => {
     expect(fallbackLine(group({ service: 'memory-consolidation', failed: 'the consolidation model', reason: 'HTTP 403', count: 40, fell_back_to: { 'added without merging': 40 } })))
-      .toBe('Memory merging: the consolidation model failed 40 times (HTTP 403). Those memories were added without merging; replay-memory-consolidation can merge them later.');
+      .toBe('Memory merging: the consolidation model failed 40 times (HTTP 403). Those memories were added without merging, and wait for the memory check (check-memories).');
     expect(fallbackLine(group({ service: 'model-setting', failed: 'wikiPageModel "[[Gone Model]]"', reason: 'no enabled model matches', count: 3, fell_back_to: { 'the home model': 3 } })))
       .toBe('Model settings: wikiPageModel "[[Gone Model]]" matches no enabled model (seen 3 times). The home model was used instead.');
     expect(fallbackLine(group({ service: 'wiki-memories', failed: '"Harbor Lights"', reason: 'timeout', count: 1, fell_back_to: { 'built without memories': 1 } })))

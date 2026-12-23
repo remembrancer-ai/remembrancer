@@ -5,6 +5,7 @@ import { createAnalyzerRunner } from '../src/analyzer.js';
 import { AnswersError, type Answers } from '../src/answers.js';
 import type { Host } from '../src/host.js';
 import { createScriptedPrompter } from '../src/prompter.js';
+import { TIDY_SAMPLE } from '../src/sample.js';
 import { detectSyncService, findObsidianVaults, MESSY_SAMPLE, parseRelativeDirectory, runVaultStage } from '../src/vault.js';
 import { fakeHost, fm, makeTree, realFilesystemHost, removeTrees, replayPrompter, REPO_ROOT, SOURCE_ANALYZER } from './helpers.js';
 
@@ -433,6 +434,14 @@ describe('runVaultStage interactively', () => {
       .toBe(await readFile(join(sample, 'Bear Notes', (await readdir(join(sample, 'Bear Notes')))[0]!), 'utf8'));
   });
 
+  it('offers the tidy sample beside the messy one, with neither chosen (#610)', async () => {
+    const parent = await makeTree({ 'Keep.md': '# Keep\n' });
+    const { result, selects } = await interactively({ 'vault.path': [join(parent, 'Try')], 'vault.sample': ['tidy'] }, [true]);
+    expect(selects.find(question => question.id === 'vault.sample'))
+      .toMatchObject({ options: ['Empty', 'With a tidy sample', 'With a messy sample'], initialValue: 'empty' });
+    expect(result.discovery.inventory.markdown_files).toBe(await countMarkdown(join(REPO_ROOT, ...TIDY_SAMPLE)));
+  });
+
   it('starts a new folder empty by default', async () => {
     const parent = await makeTree({ 'Keep.md': '# Keep\n' });
     const { result } = await interactively({ 'vault.path': [join(parent, 'Fresh')] }, [true]);
@@ -538,6 +547,12 @@ describe('vault.sample in an answers file (#650)', () => {
     expect(messy.discovery.inventory.markdown_files).toBe(await countMarkdown(join(REPO_ROOT, ...MESSY_SAMPLE)));
     const empty = await headlessVault({ path: join(parent, 'Empty'), sample: 'empty' });
     expect(empty.discovery.inventory.markdown_files).toBe(0);
+  });
+
+  it('creates the folder with the tidy sample (#610)', async () => {
+    const parent = await makeTree({ 'Keep.md': '# Keep\n' });
+    const tidy = await headlessVault({ path: join(parent, 'Tidy'), sample: 'tidy' });
+    expect(tidy.discovery.inventory.markdown_files).toBe(await countMarkdown(join(REPO_ROOT, ...TIDY_SAMPLE)));
   });
 
   it('refuses a folder that already exists, leaving it as it is', async () => {

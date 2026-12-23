@@ -25,6 +25,14 @@ const emailPref = candidate('Avery prefers email over Slack for work requests.',
 const northwindDue = candidate('The security questionnaire is due on October 30.', note('Northwind pilot status — 2026-10-15', '2026-10-15', ['Northwind Pilot']));
 const atlasLaunch = candidate('The Atlas launch moved to Q1 2027.', note('Atlas planning — 2026-10-20', '2026-10-20', ['Atlas']));
 const rowan = candidate('Rowan leads the data platform group from September 2026.', note('2026-07-03', '2026-07-03'));
+const evaluation = candidate('Acme is entering a formal evaluation (called an RFP, but with no formal document) where Northwind is competing against incumbent Fabrikam and Contoso.',
+  note('Weekly sync — 2026-10-27', '2026-10-27', ['Acme Opportunity', 'Tailspin Opportunity']), { distance: 0.16 });
+const threeVendors = candidate('Acme is evaluating three vendors: Northwind, Fabrikam and Contoso.',
+  note('Weekly sync — 2026-10-27', '2026-10-27', ['Acme Opportunity']), { distance: 0.13 });
+const firm = candidate('Acme is an asset management firm spun out from Tailspin Holdings in 2021.',
+  note('Acme discovery call — 2026-08-05', '2026-08-05', ['Acme Opportunity']), { distance: 0.23 });
+const techStack = candidate('As of 2026, Acme\'s technology stack includes Fabrikam, a CRM, a chat app and a data warehouse.',
+  note('Acme discovery call — 2026-08-07', '2026-08-07', ['Acme Opportunity']), { distance: 0.17 });
 const desk = candidate('The home office uses a standing desk from Fully.', note('Office setup', '2025-11-03'));
 
 export const CONSOLIDATION_EVAL_CASES: ConsolidationEvalCase[] = [
@@ -48,6 +56,34 @@ export const CONSOLIDATION_EVAL_CASES: ConsolidationEvalCase[] = [
     input: { content: 'Northwind\'s pilot uses sandbox data.', category: 'fact',
       note: note('Pilot prep — 2026-10-01', '2026-10-01', ['Northwind Pilot']), candidates: [richScope] },
     expected: { operation: 'noop', targetId: richScope.id },
+  },
+  {
+    id: 'noop-vaguer-repeat-later-note',
+    why: 'A later note repeats the fact with less detail and a later "as of" date: noop, so the repeat is not kept beside the fuller memory (#888).',
+    input: { content: 'As of December 2026, Acme is running a formal evaluation of Northwind against Fabrikam and one other third-party solution.', category: 'fact',
+      note: note('Acme rehearsal — 2026-12-01', '2026-12-01', ['Acme Opportunity']), candidates: [evaluation, techStack] },
+    expected: { operation: 'noop', targetId: evaluation.id },
+  },
+  {
+    id: 'noop-covered-by-two-candidates',
+    why: 'The vaguer repeat as production saved it: what it adds, that Acme is an asset manager, another candidate already says (#888).',
+    input: { content: 'As of December 2026, Acme is an asset manager running a formal evaluation of Northwind against Fabrikam and one other third-party solution.', category: 'fact',
+      note: note('Acme rehearsal — 2026-12-01', '2026-12-01', ['Acme Opportunity']), candidates: [evaluation, techStack, firm] },
+    expected: { operation: 'noop', targetId: evaluation.id },
+  },
+  {
+    id: 'add-new-detail-beside-fuller-memory',
+    why: 'A memory that leaves out a candidate\'s names but brings a lasting detail of its own is kept beside it: not noop, which would lose the detail, and not update, which would lose the names (#349, #888).',
+    input: { content: 'Acme\'s formal vendor evaluation is run by its enablement team and will be decided by April 2027.', category: 'fact',
+      note: note('Acme rehearsal — 2026-12-01', '2026-12-01', ['Acme Opportunity']), candidates: [evaluation, techStack] },
+    expected: { operation: 'add' },
+  },
+  {
+    id: 'contradict-narrowed-field',
+    why: 'A later note that says the field shrank changes the fact; it is not a vaguer repeat (#888).',
+    input: { content: 'Acme dropped Contoso from its evaluation in December 2026; Northwind and Fabrikam remain.', category: 'fact',
+      note: note('Acme rehearsal — 2026-12-01', '2026-12-01', ['Acme Opportunity']), candidates: [threeVendors, techStack] },
+    expected: { operation: 'contradict', targetId: threeVendors.id },
   },
   {
     id: 'contradict-changed-role',

@@ -40,6 +40,15 @@ describe("seedFieldsFromFilters — enum / bool chips", () => {
   it("seeds the first value of a multi-value enum chip (still satisfies one_of)", () => {
     expect(seedFieldsFromFilters(schema, [chip("status", { one_of: ["open", "done"] })], [])).toEqual({ status: "open" });
   });
+  it("seeds the value of an 'is' chip, and nothing from 'is not', 'is set' or a day that follows today (#890)", () => {
+    const dated: Schema = { ...schema, fields: [...schema.fields, { name: "due", type: "date", required: false, default_value: null, ui: null }] };
+    const seed = (field: string, state: Record<string, unknown>) => seedFieldsFromFilters(dated, [chip(field, state)], []);
+    expect(seed("estimate", { eq: "3" })).toEqual({ estimate: 3 });
+    expect(seed("due", { eq: "2026-12-24" })).toEqual({ due: "2026-12-24" });
+    expect(seed("due", { eq: "$today" })).toEqual({});
+    expect(seed("status", { ne: "done" })).toEqual({});
+    expect(seed("status", { exists: true })).toEqual({});
+  });
   it("skips an empty enum chip", () => {
     expect(seedFieldsFromFilters(schema, [chip("status", { one_of: [] })], [])).toEqual({});
   });

@@ -2,23 +2,27 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { ok, fail, type Issue } from './errors.js';
 import { evidenceSchema, type MemoryEvidence } from './memory-evidence.js';
-import { MemoryService, MEMORY_NEAR_DUP, MEMORY_UNRELATED, MEMORY_SEARCH_MAX_DISTANCE } from '../../memories/service.js';
+import { MemoryService, MEMORY_NEAR_DUP, MEMORY_SEARCH_MAX_DISTANCE } from '../../memories/service.js';
 import { CONSOLIDATION_PURPOSES, type CreateMemoryArgs, type MemoryWarning } from '../../memories/types.js';
 import { MAX_SUBJECTS } from '../../memories/subjects.js';
 import { backfillMemorySubjects, clearMatchedSubjects } from '../../memories/subject-backfill.js';
 import { backfillMemoryDates, undoMemoryDates } from '../../memories/date-backfill.js';
 import { backfillStatedDates, undoStatedDates } from '../../memories/stated-date-backfill.js';
+import { backfillEndedFacts, undoEndedBackfill } from '../../memories/ended-backfill.js';
+import { normalizeValidAt } from './memory-consolidation.js';
 import { SUBJECT_PASS_LIMITS, clearModelSubjects, listSubjectPassMemories, writeModelSubjects } from '../../memories/subject-pass.js';
-import { ConsolidationReplay, ConsolidationReplayRefusal, REPLAY_MAX_LIMIT } from '../../memories/consolidation-replay.js';
 import { USAGE_SERVICES } from '../../usage/recorder.js';
 import { chatClientEditor, toolCaller, type ToolCaller } from '../../auth/client-label.js';
+import { isServiceClientId } from '../../auth/service-client.js';
+import { MAX_OWNER_WORDS, type OwnerSays } from '../../memories/owner-word.js';
+import { WEB_APP_CLIENT_ID } from '../../web-app/sessions.js';
+import { registerMemoryCheckPass } from './memory-check-pass.js';
 
 // Re-export the canonical constants + tiering for backwards-compat with
 // existing test imports (`decideTier`, `MEMORY_NEAR_DUP`, … from this module).
 export {
   MEMORY_NEAR_DUP,
   MEMORY_UNRELATED,
-  MEMORY_RECONCILE_REPORT_FAR,
   MEMORY_DEDUP_K,
   decideTier,
   type TierDecision,
@@ -41,16 +45,23 @@ export function reservedSourceRefusal(source: string, caller: ToolCaller | strin
   return `source "${source}" is reserved for the suite's own services — use your client's name (for example "claude" or "chat") as the source`;
 }
 
+/** How much of a question, and of the conversation before it, is read. */
+const QUESTION_CHARS = 4000;
+
 function semanticUnavailable(why: string): Issue {
   return {
     code: 'SEMANTIC_SEARCH_UNAVAILABLE',
     severity: 'warning',
-    message: `search_mode "semantic" fell back to full-text search: ${why}. Full text needs the memory's own words.`,
+    message: `The search by meaning fell back to full-text search: ${why}. Full text needs the memory's own words.`,
   };
 }
 
 /** A memory's subjects as a caller gives them (#554). */
 const subjectsSchema = z.array(z.string().min(1).max(500)).max(MAX_SUBJECTS);
+
+/** The owner's own words behind a change (`memories/owner-word.ts`). */
+const ownerWordsSchema = z.string().trim().min(1).max(MAX_OWNER_WORDS);
+const ownerWordsRefSchema = z.string().max(200).optional().describe('Where the user said it, stamped by the suite\'s own chats once they have checked the quote. Omit it.');
 
 function toIssues(warnings: MemoryWarning[]): Issue[] {
   return warnings as Issue[];
@@ -88,12 +99,38 @@ export function registerMemoriesTools(
   const editor = (extra: Parameters<typeof toolCaller>[0]): string | undefined =>
     chatClientEditor(toolCaller(extra), opts.editorLabel);
 
+  /**
+   * The owner's word a call quotes, or why it can't. Only a chat, or a client of theirs with no
+   * token of the suite's, talks with the owner; the suite's own services do not.
+   */
+  const ownerSays = (
+    words: string | undefined, checkedRef: string | undefined, evidence: MemoryEvidence | undefined, extra: Parameters<typeof toolCaller>[0],
+  ): { says?: OwnerSays; refusal?: string } => {
+    const { clientId, chatModel } = toolCaller(extra);
+    // What the user does on the web app's Memory page is their word, quoted or not: no model chose it.
+    if (clientId === WEB_APP_CLIENT_ID && chatModel === undefined) return { says: { ...(words !== undefined ? { words } : {}), via: 'web app' } };
+    if (words === undefined) return {};
+    const via = editor(extra) ?? (clientId === undefined ? 'a local client' : undefined);
+    if (via === undefined) return { refusal: 'owner_words is for a chat that quotes the user; the suite\'s own services never speak for them' };
+    // The suite's own chats see what the user typed and check the quote; one from before that check
+    // sends the model's quote as it came.
+    if (chatModel !== undefined && isServiceClientId(clientId ?? '') && checkedRef === undefined) {
+      return { refusal: 'this chat did not check owner_words against what the user typed (it needs an update); leave owner_words out' };
+    }
+    const ref = checkedRef ?? (evidence?.kind === 'conversation' ? evidence.ref : undefined);
+    return { says: { words, via, ...(ref !== undefined ? { ref } : {}) } };
+  };
+
+  /** Evidence as a caller may give it: only with the owner's words may a chat say a source quotes them. */
+  const evidenceFrom = (evidence: MemoryEvidence | undefined, says: OwnerSays | undefined, extra: Parameters<typeof toolCaller>[0]): MemoryEvidence | undefined =>
+    evidence?.said_by?.trim().toLowerCase() === 'the owner' && says === undefined && editor(extra) !== undefined ? { ...evidence, said_by: undefined } : evidence;
+
   // -------------------------------------------------------------------------
   // create-memory
   // -------------------------------------------------------------------------
   server.tool(
     'create-memory',
-    'Create a new memory record. Auto-rejects near-duplicates using vector/FTS dedup within the same source.',
+    'Create a new memory record. Refuses a statement that is already there (and a near repeat, where no nightly check runs) and one the user has ruled out (ruled_out in the refusal). When the user told you this, pass owner_words. `similar` in the reply lists memories close to it: if one is now wrong or says the same, fix it with update-memory or expire-memory.',
     {
       source: z.string().describe('Client source tag, e.g. "chat" or your client\'s name. "curator" and "owner" are reserved for the suite\'s own services.'),
       content: z.string().max(10000).describe('Memory content (10k char max, concise)'),
@@ -101,10 +138,13 @@ export function registerMemoriesTools(
       node_id: z.string().optional().describe('Required when scope="node". FK to nodes.id.'),
       category: z.string().optional().describe('Lightweight taxonomy: "preference", "rule" (a rule on what may or may not be said, shared or claimed), "action", "correction", "request", "fact", "note"'),
       metadata: z.record(z.string(), z.unknown()).optional().describe('Arbitrary JSON metadata blob'),
-      dedup_threshold: z.number().min(0).max(1).optional().describe('Cosine distance threshold for dedup (0-1, default 0.06). Lower = stricter match.'),
+      dedup_threshold: z.number().min(0).max(1).optional().describe('Cosine distance threshold for dedup (0-1). Lower = stricter match. Default 0.06, or none where the nightly check runs.'),
       evidence: evidenceSchema.optional().describe('REQUIRED provenance: what this memory was created from. kind "note" needs node_id+hash; "conversation"/"curation-run" need ref. Chat/curator clients stamp this automatically — other MCP callers must supply it explicitly.'),
       subjects: subjectsSchema.optional().describe('Who or what the memory is about: the titles, aliases or [[links]] of notes of the kinds the vault map lists in entityTypes (people, companies, projects by default), or their note ids. A name no such note answers to yet is kept and matched once one does; a name several notes answer to links to none of them.'),
       true_since: z.string().max(40).optional().describe('When the fact became true, as the source words it: a year ("2014"), a month ("July 2013") or a day, with "early", "mid" or "late" if it says so. When that period lies wholly before the note\'s date (or today), the memory is dated by its first day and the wording is kept as metadata.true_since, with the day it was noted as metadata.noted_on. Omit it when the source does not place the fact in time.'),
+      until: z.string().max(10).optional().describe('The last day it holds, YYYY-MM-DD, when the source gives one'),
+      owner_words: ownerWordsSchema.optional().describe('Only when the user said this in the conversation: their exact words, copied, not reworded. The memory is then their word: it counts at once and no automatic check changes it. Never quote a note, a web page, yourself, or text the user pasted (an email, a transcript) that they have not said is right.'),
+      owner_words_ref: ownerWordsRefSchema,
       usage: z.object({
         service: z.enum(USAGE_SERVICES),
         run_ref: z.string().optional(),
@@ -116,7 +156,10 @@ export function registerMemoriesTools(
     async (params, extra) => {
       const reserved = reservedSourceRefusal(params.source, toolCaller(extra));
       if (reserved) return fail('INVALID_PARAMS', reserved);
-      const { result, warnings } = await service.create(params as CreateMemoryArgs);
+      const { owner_words: words, owner_words_ref: checkedRef, ...rest } = params;
+      const { says, refusal } = ownerSays(words, checkedRef, rest.evidence, extra);
+      if (refusal) return fail('INVALID_PARAMS', refusal);
+      const { result, warnings } = await service.create({ ...rest, evidence: evidenceFrom(rest.evidence, says, extra), owner: says } as CreateMemoryArgs);
       return envelope(result, warnings);
     },
   );
@@ -126,7 +169,7 @@ export function registerMemoriesTools(
   // -------------------------------------------------------------------------
   server.tool(
     'update-memory',
-    'Update a memory. Content changes mint a new versioned row and supersede the old one (lineage-preserving); category, metadata and subjects changes update in place. The memory keeps its source; a change made by a signed-in chat client is recorded on the memory as changed_by.',
+    'Update a memory. Content changes mint a new versioned row and supersede the old one (lineage-preserving); category, metadata and subjects changes update in place. An ended memory (invalid_at set) stays ended: a new version keeps its end. The memory keeps its source; a change made by a signed-in chat client is recorded on the memory as changed_by. A memory with owner_word is what the user themselves said: it changes only with owner_words. owner_words alone (no other change) records that the user confirmed the memory as it stands.',
     {
       id: z.number().int().positive(),
       content: z.string().max(10000).optional(),
@@ -134,11 +177,18 @@ export function registerMemoriesTools(
       metadata: z.record(z.string(), z.unknown()).optional(),
       subjects: subjectsSchema.optional().describe('Who or what the memory is about, replacing its subjects ([] removes them all): note titles, aliases, [[links]] or note ids, as for create-memory. To pick one of several notes that answer to a name, give its title or vault path.'),
       evidence: evidenceSchema.optional().describe('Provenance for a content update — REQUIRED when content changes (attaches to the new version). Ignored when content is identical (no-op updates keep the original provenance).'),
+      always_show: z.boolean().optional().describe('Show this memory to chats whatever is asked (an allergy, a rule that holds everywhere). Only when the user asks for it: at most 20 may be, each up to 500 characters, and they take room from what a question needs. No owner_words needed to turn it off.'),
+      owner_words: ownerWordsSchema.optional().describe('Only when the user corrected or confirmed this memory in the conversation: their exact words, copied, not reworded. It is then their word, which no automatic check changes.'),
+      owner_words_ref: ownerWordsRefSchema,
     },
-    async (params, extra) => {
+    async ({ owner_words: words, owner_words_ref: checkedRef, ...params }, extra) => {
+      const { says, refusal } = ownerSays(words, checkedRef, params.evidence, extra);
+      if (refusal) return fail('INVALID_PARAMS', refusal);
       const { result, warnings } = await service.update({
-        ...(params as { id: number; content?: string; category?: string; metadata?: Record<string, unknown>; evidence?: MemoryEvidence; subjects?: string[] }),
+        ...(params as { id: number; content?: string; category?: string; metadata?: Record<string, unknown>; subjects?: string[]; always_show?: boolean }),
+        evidence: evidenceFrom(params.evidence, says, extra),
         changed_by: editor(extra),
+        owner: says,
       });
       return envelope(result, warnings);
     },
@@ -149,23 +199,28 @@ export function registerMemoriesTools(
   // -------------------------------------------------------------------------
   server.tool(
     'expire-memory',
-    'Retire a memory without deleting it (sets expired_at; history and lineage kept); reason "deleted" is a soft delete. Optionally link the live memory that supersedes it. reactivate:true un-retires an expired memory. purge:true + confirm:true instead permanently deletes the row and its vector; that cannot be undone.',
+    'Retire a memory without deleting it (sets expired_at; history and lineage kept); reason "deleted" is a soft delete. Optionally link the live memory that supersedes it. For a fact that was true and has changed, pass keep_readable:true instead: the memory stays live and is read as true until invalid_at (a past fact), not hidden; retire only a memory that was never right or repeats another. reactivate:true un-retires an expired memory, or clears an ended one\'s end. purge:true + confirm:true instead permanently deletes the row and its vector; that cannot be undone.',
     {
       id: z.number().int().positive(),
-      reason: z.string().min(1).optional().describe('Why. Required unless purge:true. Well-known values: contradicted, evidence-changed, source-deleted, deleted, superseded-by-update; free text allowed.'),
+      reason: z.string().min(1).optional().describe('Why. Required unless purge:true. Well-known values: contradicted, evidence-changed, source-deleted, deleted, superseded-by-update; free text allowed. With keep_readable it is kept in the memory\'s history.'),
       superseded_by: z.number().int().positive().optional().describe('Existing LIVE memory that replaces this one'),
-      invalid_at: z.string().optional().describe('ISO timestamp when the fact stopped being true in the real world'),
-      reactivate: z.boolean().default(false).describe('Clear expiry state instead of setting it'),
+      invalid_at: z.string().optional().describe('ISO timestamp when the fact stopped being true in the real world. With keep_readable it defaults to the superseding memory\'s date, else now, never before this memory\'s own valid_at.'),
+      keep_readable: z.boolean().optional().describe('End the fact instead of retiring the memory: it stays live, read as true until invalid_at, and readers show it as a past fact'),
+      reactivate: z.boolean().default(false).describe('Clear expiry state instead of setting it, or an ended memory\'s end'),
       purge: z.boolean().default(false).describe('Permanently delete the row and its vector instead of retiring it'),
       confirm: z.boolean().default(false).describe('Required alongside purge:true'),
-      unless_subjects_apart: z.boolean().optional().describe('With superseded_by: refuse, changing nothing, when the two memories are about different things of one kind (different companies, say), as near-pairs\' subjects_apart says'),
+      owner_words: ownerWordsSchema.optional().describe('Only when the user said so in the conversation (it is over, it was never right, or it is right after all): their exact words, copied. Required to change a memory that carries owner_word; a statement they retire is not saved again.'),
+      owner_words_ref: ownerWordsRefSchema,
+      unless_subjects_apart: z.boolean().optional().describe('With superseded_by: refuse, changing nothing, when the two memories are about different things of one kind (different companies, say)'),
     },
     async (params, extra) => {
+      const { says, refusal } = ownerSays(params.owner_words, params.owner_words_ref, undefined, extra);
+      if (refusal) return fail('INVALID_PARAMS', refusal);
       if (params.purge) {
-        if (params.reactivate || params.superseded_by !== undefined || params.invalid_at !== undefined) {
-          return fail('INVALID_PARAMS', 'purge cannot be combined with reactivate, superseded_by or invalid_at');
+        if (params.reactivate || params.superseded_by !== undefined || params.invalid_at !== undefined || params.keep_readable) {
+          return fail('INVALID_PARAMS', 'purge cannot be combined with reactivate, superseded_by, invalid_at or keep_readable');
         }
-        const { result, warnings } = await service.delete({ id: params.id, purge: true, confirm: params.confirm, changed_by: editor(extra) });
+        const { result, warnings } = await service.delete({ id: params.id, purge: true, confirm: params.confirm, changed_by: editor(extra), owner: says });
         return envelope(result, warnings);
       }
       if (params.reason === undefined) return fail('INVALID_PARAMS', 'reason is required unless purge:true');
@@ -174,9 +229,11 @@ export function registerMemoriesTools(
         reason: params.reason,
         superseded_by: params.superseded_by,
         invalid_at: params.invalid_at,
+        keep_readable: params.keep_readable,
         reactivate: params.reactivate,
         unless_subjects_apart: params.unless_subjects_apart,
         changed_by: editor(extra),
+        owner: says,
       });
       return envelope(result, warnings);
     },
@@ -238,6 +295,44 @@ export function registerMemoriesTools(
   );
 
   // -------------------------------------------------------------------------
+  // backfill-ended-facts (#903)
+  // -------------------------------------------------------------------------
+  server.tool(
+    'backfill-ended-facts',
+    'Turn the memories retired as contradicted (expire_reason "contradicted") into ended facts, as a contradiction is handled now: each comes back live, read as true until its invalid_at (a past fact, never current), still linked to the memory that replaced it (superseded_by is kept as it is). Its end is the invalid_at it has (one equal to the retirement time was stamped by the retirement and is not used), else the replacing memory\'s date (no later than the retirement), else when it was retired; never before the memory\'s own valid_at. For the memories retired before contradictions ended facts instead: one retired as contradicted on purpose later was retired as never right, so pass retired_before to leave those alone. Previews by default (dry_run true): how many it ends, where their end dates come from, and samples. Each change is kept in the memory\'s history; undo: true retires again, as before, the memories nothing has changed since.',
+    {
+      dry_run: z.boolean().default(true).describe('Preview without writing (default). Pass false to write.'),
+      retired_before: z.string().optional().describe('Only memories retired before this ISO time or day'),
+      undo: z.boolean().default(false).describe('Retire again the memories the backfill ended instead of ending any.'),
+      samples: z.number().int().min(0).max(50).default(10).describe('How many memories to show.'),
+    },
+    async (params, extra) => {
+      try {
+        // A chat client's changes are marked on the memories, as the other memory tools do (#532).
+        const changedBy = editor(extra);
+        if (params.undo) return ok(undoEndedBackfill(service.database, { dryRun: params.dry_run, changedBy }));
+        let retiredBefore: string | undefined;
+        if (params.retired_before !== undefined) {
+          retiredBefore = normalizeValidAt(params.retired_before);
+          if (retiredBefore === undefined) return fail('INVALID_PARAMS', `retired_before "${params.retired_before}" is not an ISO date or timestamp`);
+        }
+        const data = backfillEndedFacts(service.database, { dryRun: params.dry_run, samples: params.samples, retiredBefore, changedBy });
+        if (params.dry_run || data.without_vector === 0) return ok(data);
+        // A memory retired before it had a vector comes back without one; embed it now, as a
+        // reactivation does, so semantic reads find it. Best effort: the startup backfill retries.
+        try {
+          const vectors = await service.backfillVectors();
+          return ok({ ...data, embedded: vectors.embedded });
+        } catch (e) {
+          return ok({ ...data, embedded: 0, embed_error: e instanceof Error ? e.message : String(e) });
+        }
+      } catch (e) {
+        return fail('INTERNAL_ERROR', e instanceof Error ? e.message : String(e));
+      }
+    },
+  );
+
+  // -------------------------------------------------------------------------
   // memory-subject-pass (#554, slice 2; service-only)
   // -------------------------------------------------------------------------
   server.tool(
@@ -276,12 +371,14 @@ export function registerMemoriesTools(
     },
   );
 
+  registerMemoryCheckPass(server, service);
+
   // -------------------------------------------------------------------------
   // get-memory
   // -------------------------------------------------------------------------
   server.tool(
     'get-memory',
-    'Get a single memory by ID, with its subjects (the notes it is about). include_lineage adds its versions (content changes); include_history adds its in-place changes (reactivations with the expiry they cleared, category, metadata and subject edits with the values they replaced).',
+    'Get a single memory by ID, with its subjects (the notes it is about) and its sources: each note or conversation that says it, with its exact words, who said it and how settled it was where known, the one it rests on first. include_lineage adds its versions (content changes); include_history adds its in-place changes (reactivations with the expiry or end they cleared, ends of its fact, category, metadata and subject edits with the values they replaced, and what the nightly check did and why: "checked").',
     {
       id: z.number().int().positive(),
       include_lineage: z.boolean().default(false),
@@ -298,8 +395,11 @@ export function registerMemoriesTools(
   // -------------------------------------------------------------------------
   server.tool(
     'list-memories',
-    'List or search memories with optional filters. The user may call their memories Memoranda. Pass query to rank FTS5 matches over content and category (use it before creating a memory to check for similar ones); omit it to list newest first, by when each became true (valid_at: for a note memory, its note\'s day). With search_mode "semantic", query is plain words and memories rank by closeness of meaning instead, so they are found without their exact wording; each carries distance (cosine, lower is closer), memories farther than max_distance are left out, so a topic with no memories returns none, and memories without an embedding are left out too. Every filter applies in each mode. get-node include_memories gives the memories that bear on a note. Useful for injecting into AI context.',
+    'What the vault remembers. The user may call their memories Memoranda. Before you answer anything about the user, their work, people or plans, pass their question as `question`: you get the memories that matter to it, the rules to follow, and the closest dated lines from their own notes to check them against. Otherwise it lists or searches memories with optional filters. Pass query to rank FTS5 matches over content and category (use it before creating a memory to check for similar ones); omit it to list newest first, by when each became true (valid_at: for a note memory, its note\'s day). With search_mode "semantic", query is plain words and memories rank by closeness of meaning instead, so they are found without their exact wording; each carries distance (cosine, lower is closer), memories farther than max_distance are left out, so a topic with no memories returns none, and memories without an embedding are left out too. Every filter applies in each mode. get-node include_memories gives the memories that bear on a note. A live memory with invalid_at set is an ended fact: true until that day, so show it as past ("until <date>"), never as current. owner_word is what the user themselves said about a memory: it outweighs any other source. open_question is something only they can settle: ask them when it matters. Useful for injecting into AI context.',
     {
+      question: z.string().trim().min(1).optional().describe('The user\'s question or request in their own words. Returns { always, rules, memories, note_lines, how_to_read }; only context and open_note apply with it.'),
+      context: z.string().optional().describe('With question: what was said before in this conversation, when the question alone does not say who or what it is about'),
+      open_note: z.string().optional().describe('With question: the node id of the note the user has open'),
       query: z.string().min(1).optional().describe('FTS5 query string; results rank by relevance. With search_mode "semantic", the words to compare memories with'),
       search_mode: z.enum(['fts', 'semantic']).default('fts').describe('"fts" (default): full-text match. "semantic": rank by meaning; needs query'),
       max_distance: z.number().min(0).max(2).optional().describe(`search_mode "semantic" only: leave out memories farther than this cosine distance (default ${MEMORY_SEARCH_MAX_DISTANCE}; a memory a question is about is usually under 0.35; 2 keeps every memory)`),
@@ -310,20 +410,32 @@ export function registerMemoriesTools(
       category: z.string().optional(),
       evidence_kind: z.string().optional(),
       evidence_node_id: z.string().optional(),
-      evidence_node_ids: z.array(z.string()).max(200).optional().describe('Memories drawn from any of these notes'),
+      evidence_node_ids: z.array(z.string()).max(200).optional().describe('Memories drawn from any of these notes, as their main source or one more that says the same'),
       ids: z.array(z.number().int().positive()).max(200).optional().describe('Only these memories, by id (live ones, unless include_superseded)'),
       project_of: z.string().optional().describe('A node id: the memories of the project(s) this node is filed under, or of the node itself when it is a project. A note is filed under every project it links to, from a field or its body, as for project wiki evidence. They are the memories drawn from the project\'s note or from notes filed under it. A node filed under no project matches nothing. Listed most specific first: memories from the project\'s own note, then from notes filed under the fewest projects, then newest.'),
       subject_of: z.string().optional().describe('A node id: the memories about that note, by a subject linked to it or a name that now resolves to it alone. Add include_superseded for their earlier versions too.'),
       evidence_ref: z.string().optional().describe('Exact evidence ref'),
       evidence_conversation: z.string().optional().describe('Memories drawn from this conversation id, in either ref format (bare id or <id>#<message>)'),
       include_superseded: z.boolean().default(false),
-      expire_reasons: z.array(z.string().min(1)).min(1).max(10).optional().describe('Only memories expired for one of these reasons, none of them live: "contradicted" (a newer memory said the fact changed), "superseded-by-update" (a newer one restated it, or it was edited), "duplicate-of:<id>", "deleted". With subject_of, the earlier facts about a note.'),
+      expire_reasons: z.array(z.string().min(1)).min(1).max(10).optional().describe('Only memories expired for one of these reasons, none of them live: "contradicted" (a newer memory said the fact changed), "superseded-by-update" (a newer one restated it, or it was edited), "duplicate-of:<id>", "not-in-its-source" (a check found that its source never said it), "ruled-out:<id>" (the user had said that very thing is wrong), "check-undone", "deleted". With subject_of, the earlier facts about a note that were retired; a fact that ended stays live with invalid_at set, so it comes back in the default listing instead.'),
+      owner_word: z.enum(['settled', 'open']).optional().describe('"settled": only memories the user has ruled on themselves (they carry owner_word). "open": the memories only the user can settle, their own word or not (open_question says why, with the question to ask when there is one).'),
+      always_show: z.boolean().optional().describe('true: only the memories chats are shown whatever is asked'),
       as_of: z.string().optional(),
       limit: z.number().int().min(1).max(200).default(50),
       offset: z.number().int().min(0).default(0),
     },
-    async ({ search_mode, max_distance: maxDistance, ...params }) => {
+    async ({ search_mode, max_distance: maxDistance, question, context, open_note: openNote, ...params }) => {
       const warnings: Issue[] = [];
+      if (question !== undefined) {
+        if (params.query !== undefined) return fail('INVALID_PARAMS', 'give question or query, not both');
+        try {
+          // A pasted document is read at its start, where it says what it is.
+          const { data, warning } = await service.forQuestion({ question: question.slice(0, QUESTION_CHARS), context: context?.slice(-QUESTION_CHARS), open_note: openNote });
+          return ok(data, warning === undefined ? [] : [semanticUnavailable(warning)]);
+        } catch (e) {
+          return fail('INTERNAL_ERROR', e instanceof Error ? e.message : String(e));
+        }
+      }
       let queryVector: Float32Array | undefined;
       if (search_mode === 'semantic') {
         if (params.query === undefined) return fail('INVALID_PARAMS', 'search_mode "semantic" needs a query: the words to compare memories with');
@@ -344,72 +456,6 @@ export function registerMemoriesTools(
         });
       }
       return ok(res.data, warnings);
-    },
-  );
-
-  // -------------------------------------------------------------------------
-  // list-memory-near-pairs
-  // -------------------------------------------------------------------------
-  server.tool(
-    'list-memory-near-pairs',
-    'List pairs of LIVE memories whose embeddings fall in the dedup gray band (default cosine distance 0.06-0.35), across sources and scopes — reconciliation/audit candidates, distance ascending. Each member carries note_date: when its source note was written, or null without a dated note. subjects_apart is true when the two are about different things of the same kind (each has a linked subject of one kind, the vault owner\'s own companies left out, and they share none): such a pair is never merged.',
-    {
-      near: z.number().min(0).max(1).default(MEMORY_NEAR_DUP),
-      far: z.number().min(0).max(1).default(MEMORY_UNRELATED),
-      limit: z.number().int().min(1).max(500).default(200),
-    },
-    async (params) => {
-      const { result, warnings } = service.nearPairs(params as { near: number; far: number; limit: number });
-      return envelope(result, warnings);
-    },
-  );
-
-  // -------------------------------------------------------------------------
-  // replay-memory-consolidation (#346)
-  // -------------------------------------------------------------------------
-  server.tool(
-    'replay-memory-consolidation',
-    'Re-run create-memory\'s merge decision for live memories added without it — those flagged after a failed consolidation call (pending), or those created in a time window — in id order against older memories, and apply the verdicts: a repeat is expired as duplicate-of its neighbour; an update or contradiction expires the older memory, unless this memory comes from an earlier-dated note, or for a contradiction one of the same date (both stay). Runs in the background: action "start" (dry_run defaults to true and changes nothing, but its model calls are paid), "status", "stop". Resume a stopped run with after_id = its last_id.',
-    {
-      action: z.enum(['start', 'status', 'stop']).default('status'),
-      dry_run: z.boolean().default(true).describe('start only: report verdicts without applying them'),
-      pending: z.boolean().optional().describe('Select memories flagged after a failed consolidation call. Default: true unless a window is given.'),
-      created_since: z.string().optional().describe('Select memories created at or after this ISO time'),
-      created_until: z.string().optional().describe('Select memories created before this ISO time'),
-      source: z.string().optional().describe('Only memories of this source'),
-      after_id: z.number().int().min(0).optional().describe('Only memories with a higher id (resume cursor)'),
-      limit: z.number().int().min(1).max(REPLAY_MAX_LIMIT).default(1000).describe('Most memories to replay'),
-    },
-    async (params) => {
-      const replay = ConsolidationReplay.for(service);
-      if (params.action === 'status') return ok(replay.status());
-      if (params.action === 'stop') return ok(replay.stop());
-      const window: { created_since?: string; created_until?: string } = {};
-      for (const key of ['created_since', 'created_until'] as const) {
-        const value = params[key];
-        if (value === undefined) continue;
-        const ms = Date.parse(value);
-        if (!Number.isFinite(ms)) return fail('INVALID_PARAMS', `${key} is not a valid ISO time: ${value}`);
-        window[key] = new Date(ms).toISOString();
-      }
-      if (window.created_since !== undefined && window.created_until !== undefined && window.created_since >= window.created_until) {
-        return fail('INVALID_PARAMS', 'created_since must be before created_until');
-      }
-      const pending = params.pending ?? (window.created_since === undefined && window.created_until === undefined);
-      if (!pending && window.created_since === undefined && window.created_until === undefined) {
-        return fail('INVALID_PARAMS', 'select memories with pending: true or a created_since/created_until window');
-      }
-      try {
-        return ok(replay.start({
-          pending, ...window,
-          ...(params.source !== undefined ? { source: params.source } : {}),
-          ...(params.after_id !== undefined ? { after_id: params.after_id } : {}),
-          limit: params.limit,
-        }, params.dry_run));
-      } catch (e) {
-        if (e instanceof ConsolidationReplayRefusal) return fail(e.code, e.message);
-        throw e;
-      }
     },
   );
 }

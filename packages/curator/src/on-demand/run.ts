@@ -248,17 +248,17 @@ export async function startOnDemandRun(deps: OnDemandDeps, spec: OnDemandJobSpec
     const refused = overCeiling(runCeiling(deps), limitUsd);
     if (refused !== null) throw new OnDemandError('RUN_CEILING', refused);
   };
+  // A cheap look first, so a caller asking while a run is going gets it back without a scan, and before
+  // that run's own limit is counted against it.
+  releaseAbandonedRuns(db);
+  const running = activeOnDemandRun(db);
+  if (running !== null) return { run: running, started: false };
   underCeiling();
   const noKey = missingKey(deps, input.model, input.provider, spec.modelSetting);
   if (noKey !== null) throw new OnDemandError('NO_PROVIDER_KEY', `A run cannot start: ${noKey}`);
   if (catalogPricing(deps.config)(input.model) === null) {
     throw new OnDemandError('MODEL_UNPRICED', `The model ${input.model} has no price, so a limit cannot be kept. Add pricing to its Settings/Models note.`);
   }
-  // A cheap look first, so a caller asking while a run is going gets it back without a scan.
-  releaseAbandonedRuns(db);
-  const running = activeOnDemandRun(db);
-  if (running !== null) return { run: running, started: false };
-
   const notes = await input.countScope();
   if (notes === 0) throw new OnDemandError('NOTHING_TO_DO', input.nothingToDo());
 

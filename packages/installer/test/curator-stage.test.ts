@@ -1,11 +1,11 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCuratorStage } from '../src/curator-stage.js';
 import { EngineToolError, type EngineCall } from '../src/engine-client.js';
 import { createScriptedPrompter } from '../src/prompter.js';
 import type { Secret } from '../src/secret.js';
-import { ServiceError, type ServiceBackend } from '../src/services.js';
+import { ServiceError, ServicePausedError, type ServiceBackend } from '../src/services.js';
 import { loadState, saveState, type InstallState } from '../src/state.js';
 import { makeTree, realFilesystemHost, removeTrees } from './helpers.js';
 
@@ -16,6 +16,7 @@ const CURATOR = { daily_budget_cents: 250, sweep_at: '05:00', tz: 'UTC', wiki_mo
 async function setup(curator: typeof CURATOR | null = CURATOR) {
   const dataDir = await makeTree({});
   await mkdir(join(dataDir, 'installer'), { recursive: true });
+  await writeFile(join(dataDir, 'engine.env'), 'VAULT_PATH=/notes\n');
   const state = {
     format: 'vault-installer-state',
     version: 1,
@@ -51,12 +52,13 @@ function deps(
   reachesEngine = true,
 ) {
   const starts: string[] = [];
+  const restarts: string[] = [];
   const runs: string[][] = [];
   const tokens: string[] = [];
   const lines: string[] = [];
   const backend: ServiceBackend = {
     start: async unit => { starts.push(unit); },
-    restart: async () => {},
+    restart: async unit => { restarts.push(unit); },
     health: async () => ({ stopped: false, restarts: 0, detail: 'running' }),
     startedAt: async () => new Date(0),
     recentLogs: async () => '',
@@ -89,28 +91,51 @@ function deps(
       connectCurator,
       pollMs: 1,
     },
-    starts, runs, tokens, lines, tools,
+    starts, restarts, runs, tokens, lines, tools,
   };
 }
 
 describe('runCuratorStage', () => {
   it('starts Curator, then confirms with a read-only token that it reads the approved settings', async () => {
-    const { state, path } = await setup();
-    const { deps: stageDeps, starts, runs, tokens, lines, tools } = deps();
+    const { state, path, dataDir } = await setup();
+    const { deps: stageDeps, starts, restarts, runs, tokens, lines, tools } = deps();
 
     await runCuratorStage(stageDeps, state, path);
 
     expect(starts).toEqual(['vault-curator.service']);
     expect(tools).toEqual(['curator-cost-report', 'curator-status']);
     // Curator's own script, against its database, minted after Curator started.
-    expect(runs).toEqual([['--import', 'tsx', '/repo/packages/curator/scripts/issue-service-token.ts', '--name', 'installer', '--ttl-days', '1', '--scope', 'curate:read']]);
+    const script = ['--import', 'tsx', '/repo/packages/curator/scripts/issue-service-token.ts'];
+    expect(runs).toEqual([
+      [...script, '--name', 'installer', '--ttl-days', '1', '--scope', 'curate:read'],
+      // The web app's own token, which Engine reads from its env file when it starts again.
+      [...script, '--name', 'web-app', '--ttl-days', '36500', '--scope', 'curate:read,curate:trigger'],
+    ]);
+    expect(await readFile(join(dataDir, 'engine.env'), 'utf8')).toContain(`WEB_APP_CURATOR_URL=http://127.0.0.1:3335/mcp\nWEB_APP_CURATOR_TOKEN=${'c'.repeat(64)}\n`);
+    expect(restarts).toEqual(['vault-engine.service']);
     expect(tokens).toEqual(['c'.repeat(64)]);
     expect(lines.join('\n')).toContain('Daily cap: $2.50; wiki mode: live.');
     expect(lines.join('\n')).toContain('Next sweep: 2026-10-27T05:00:00.000Z.');
     const saved = await loadState(path);
-    expect(saved?.stages.curator).toEqual({ started_at: '2026-10-26T14:00:00.000Z', completed_at: '2026-10-26T14:00:00.000Z' });
-    // The token was used, never saved.
+    expect(saved?.stages.curator).toMatchObject({ started_at: '2026-10-26T14:00:00.000Z', completed_at: '2026-10-26T14:00:00.000Z' });
+    // The tokens were used, never saved in the installer's own record.
     expect(JSON.stringify(saved)).not.toContain('c'.repeat(64));
+  });
+
+  it('mints the web app\'s token once, and takes a restart done by hand', async () => {
+    const { state, path } = await setup();
+    const first = deps();
+    first.deps.backend.restart = async () => { throw new ServicePausedError('Restart Engine, then run the install again.'); };
+    await expect(runCuratorStage(first.deps, state, path)).rejects.toThrow(ServicePausedError);
+    expect(state.stages.curator?.completed_at).toBeNull();
+
+    const second = deps();
+    second.deps.backend.startedAt = async () => new Date(Date.now() + 1000);
+    await runCuratorStage(second.deps, state, path);
+
+    expect(second.runs.map(args => args[args.indexOf('--name') + 1])).toEqual(['installer']);
+    expect(second.restarts).toEqual([]);
+    expect(state.stages.curator?.completed_at).toBe('2026-10-26T14:00:00.000Z');
   });
 
   it('stops when Curator cannot reach Engine, even when its fallback settings match the plan', async () => {

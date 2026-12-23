@@ -4,7 +4,7 @@ export type JournalTrigger = 'scheduled' | 'on-demand' | 'cli';
 
 export type JournalFunction =
   | 'wiki-curation' | 'topic-curation' | 'requested-page'
-  | 'org-sweep' | 'memory-sweep' | 'conversation-sweep' | 'reconcile' | 'staleness-nudge' | 'link-sweep'
+  | 'org-sweep' | 'memory-sweep' | 'conversation-sweep' | 'memory-check' | 'reconcile' | 'staleness-nudge' | 'link-sweep'
   | 'conversation-capture'
   | 'memory-note-refresh'
   | 'field-guess-sweep'
@@ -61,6 +61,11 @@ export function insertJournalEvent(db: Database.Database, e: JournalEventInsert)
     INSERT INTO journal_events (ts, run_ref, "trigger", "function", kind, action, node_id, target, detail, dry_run)
     VALUES (@ts, @run_ref, @trigger, @function, @kind, @action, @node_id, @target, @detail, @dry_run)
   `).run(e);
+}
+
+/** When an action was last recorded, journaled or not; null when it never was. */
+export function lastRecorded(db: Database.Database, action: string): string | null {
+  return db.prepare('SELECT MAX(ts) FROM journal_events WHERE action = ? AND dry_run = 0').pluck().get(action) as string | null;
 }
 
 /** Everything not yet journaled, oldest first. Dry-run events are never journaled. */

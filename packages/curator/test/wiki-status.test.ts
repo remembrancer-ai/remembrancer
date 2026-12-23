@@ -67,16 +67,21 @@ describe('wiki status transitions (#547)', () => {
   });
 
   it('a failed build is failed, or keeps a paused wiki\'s own status', () => {
-    expect(failedStatus('behind', false)).toBe('failed');
-    expect(failedStatus('paused-behind', true)).toBe('paused-behind');
-    expect(failedStatus('paused', true)).toBe('paused');
-    expect(failedStatus(null, true)).toBe('paused');
+    expect(failedStatus('behind', false, true)).toBe('failed');
+    expect(failedStatus('paused-behind', true, true)).toBe('paused-behind');
+    expect(failedStatus('paused', true, true)).toBe('paused');
+    expect(failedStatus(null, true, true)).toBe('paused');
+    // Never built: its page still says it is being built, so `paused` would hide the failure (#873).
+    expect(failedStatus('paused', true, false)).toBe('failed');
   });
 
   it('settles a leftover building, a missing status and one the pause table disagrees with', () => {
     expect(startupStatus('building', false, true)).toBe('current');
     expect(startupStatus('building', false, false)).toBe('failed');
     expect(startupStatus('building', true, true)).toBe('paused');
+    expect(startupStatus('building', true, false)).toBe('failed');
+    expect(startupStatus('failed', true, false)).toBeNull(); // the next check leaves it
+    expect(startupStatus('failed', true, true)).toBe('paused');
     expect(startupStatus(null, true, false)).toBe('paused');
     expect(startupStatus(null, false, true)).toBe('current');
     expect(startupStatus(null, false, false)).toBeNull();

@@ -24,7 +24,6 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'list-field-values',
   'list-global-fields',
   'list-memories',
-  'list-memory-near-pairs',
   'list-schemas',
   'list-transcripts',
   'list-undo-history',

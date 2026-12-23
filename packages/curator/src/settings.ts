@@ -1,5 +1,9 @@
 import { resolvePricing } from '@vault/pricing';
 import { recordFallback } from './fallbacks.js';
+import { providerForModel } from './llm/provider-for-model.js';
+import { jobModel } from './job-model.js';
+import { catalogPricing } from './pricing.js';
+import { mostACheckCosts } from './memory-check/questions.js';
 import {
   defaultsFor,
   descriptorsFor,
@@ -308,10 +312,11 @@ export function buildRuntimeConfig(
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
   }
 
-  let reconcileModel: string | null = null;
-  if (s.reconcileModel !== null) {
-    const resolved = resolveSweepModel(catalog, s.reconcileModel, home, 'reconcileModel');
-    reconcileModel = resolved.model;
+  let memoryCheckModel: string | null = null;
+  // An Engine from before the nightly memory check sends none of its keys.
+  if ((s.memoryCheckModel ?? null) !== null) {
+    const resolved = resolveSweepModel(catalog, s.memoryCheckModel as string, home, 'memoryCheckModel');
+    memoryCheckModel = resolved.model;
     registerModelProviderRoute(modelProviders, resolved.model, resolved.provider);
   }
 
@@ -334,6 +339,17 @@ export function buildRuntimeConfig(
   const entryPricing = new Map(catalog.filter(entry => entry.enabled).map(entry => [entry.model, entry.pricing]));
   const modelPricing = Object.fromEntries(Object.keys(modelProviders)
     .map(model => [model, resolvePricing(model, entryPricing.get(model))]));
+  // The night's limit can't be kept with a model whose price nobody knows, and one without a key answers
+  // nothing. Decided here, once, so that everything that asks whether the check is on does the older work instead.
+  const checkModel = jobModel({ model: home.model, memorySweepModel, memoryCheckModel }, 'memoryCheckModel');
+  const checkProvider = providerForModel(modelProviders)(checkModel);
+  // Only Anthropic's own service takes batches.
+  const oneCheckUsd = mostACheckCosts({ ...bootstrap, modelPricing } as Config, checkModel, 1, checkProvider === 'anthropic');
+  const limitUsd = (s.memoryDailyBudgetCents ?? 30) / 100;
+  const checkOffWhy = catalogPricing({ modelPricing })(checkModel) === null
+    ? `${checkModel} has no price in its Settings/Models note, so memoryDailyBudgetCents could not be kept`
+    : !bootstrap.llmKeys.keys[checkProvider] ? `${checkModel} needs a key for ${checkProvider}, and the Curator has none`
+    : oneCheckUsd > limitUsd ? `checking one memory on ${checkModel} could cost $${oneCheckUsd.toFixed(2)}, too much for memoryDailyBudgetCents (${Math.round(limitUsd * 100)})` : null;
 
   return {
     ...bootstrap,
@@ -427,10 +443,10 @@ export function buildRuntimeConfig(
     conversationCaptureCoverageModel,
     conversationCaptureCoverageMaxTokens: s.conversationCaptureCoverageMaxTokens,
     conversationCaptureComposerMaxTokens: s.conversationCaptureComposerMaxTokens,
-    reverifyEnabled: s.reverifyEnabled,
-    reconcileEnabled: s.reconcileEnabled,
-    reconcilePairCap: s.reconcilePairCap,
-    reconcileModel,
+    memoryCheckEnabled: s.memoryCheckEnabled === true && checkOffWhy === null,
+    ...(s.memoryCheckEnabled === true && checkOffWhy !== null ? { memoryCheckOffWhy: checkOffWhy } : {}),
+    memoryCheckModel,
+    memoryDailyBudgetCents: s.memoryDailyBudgetCents ?? 30,
     orgSweepEnabled: s.orgSweepEnabled,
     orgTypePaths: s.orgTypePaths,
     orgTypeExcludePaths: [...new Set(

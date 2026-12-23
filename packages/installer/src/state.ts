@@ -54,7 +54,12 @@ export interface InstallState {
       restart_requested_at?: string;
     };
     /** Complete at once when the plan installs no Curator. */
-    curator?: { started_at: string; completed_at: string | null };
+    curator?: {
+      started_at: string;
+      completed_at: string | null;
+      /** When Engine was asked to restart with the web app's Curator token; a later Engine start completes it. */
+      web_app_restart_requested_at?: string;
+    };
     /** The last verification; complete only when no check failed. */
     verify?: { checked_at: string; completed_at: string | null; checks: CheckResult[] };
     /** The public-access guide, the Obsidian plugin, and revoking the installer's tokens. */

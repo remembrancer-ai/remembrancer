@@ -102,12 +102,12 @@ it('adds it to a project note\'s context menu only when offered', async () => {
   } };
   const offered = await loaded();
   offered.handlers.get('file-menu')!(menu, note('Project'));
-  expect(items.map(i => i.title)).toEqual(['Create project wiki', 'Create topic wiki from this note']);
+  expect(items.map(i => i.title)).toEqual(['Create project wiki', 'Create topic wiki from this note', 'Merge this note into…']);
   items[0]!.click!();
   expect(modals[0]!.input).toMatchObject({ project: 'Project' });
   const hidden = await loaded({ offers: false });
   hidden.handlers.get('file-menu')!(menu, note('Project'));
-  expect(items.map(i => i.title)).toEqual(['Create project wiki', 'Create topic wiki from this note', 'Create topic wiki from this note']);
+  expect(items.slice(3).map(i => i.title)).toEqual(['Create topic wiki from this note', 'Merge this note into…']);
 });
 
 it('warms what it knows when a note opens', async () => {

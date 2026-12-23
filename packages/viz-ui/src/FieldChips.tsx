@@ -1,7 +1,10 @@
 import { useState, useRef, useEffect } from "react";
 import { useDismissOnOutside } from "./use-dismiss-on-outside.js";
-import type { Schema, SchemaField, FilterChip, CallerFragment } from "@vault/query-core";
-import { MAX_RELATIVE_DAYS, relativeDayLabel, relativeDayOffset, relativeDayToken, widgetForField, summarizeFragment } from "@vault/query-core";
+import type { Schema, SchemaField, FilterChip, FilterOp, CallerFragment } from "@vault/query-core";
+import {
+  MAX_RELATIVE_DAYS, filterOpOf, filterOpsFor, relativeDayLabel, relativeDayOffset, relativeDayToken, filterWidgetForField,
+  withFilterOp, summarizeFragment,
+} from "@vault/query-core";
 import { ReferenceAutocomplete } from "./ReferenceAutocomplete.js";
 import { useVizClient } from "./viz-client-context.js";
 
@@ -32,21 +35,42 @@ export interface FieldChipsProps {
 
 // ---- per-widget editors ----
 
-function EnumEditor({
-  field,
-  chip,
-  onSet,
-}: {
-  field: SchemaField;
-  chip: FilterChip;
-  onSet: (state: Record<string, unknown>) => void;
-}) {
-  const sel = Array.isArray(chip.state.one_of) ? (chip.state.one_of as string[]) : [];
-  const values = field.enum_values ?? [];
+const OP_LABEL: Record<FilterOp, string> = {
+  any_of: "is any of", is: "is", is_not: "is not", range: "is between", contains: "contains", has: "has", set: "is set", empty: "is empty",
+};
+/** "is not" leaves out notes with no value, as Engine reads it: say so, since it isn't obvious. */
+const OP_HINT: Partial<Record<FilterOp, string>> = { is_not: "Notes with nothing in this field are left out too" };
+
+/** How the row compares: a menu of every comparison the field can hold (#890). */
+function OpSelect({ field, chip, onSet }: { field: SchemaField; chip: FilterChip; onSet: (state: Record<string, unknown>) => void }) {
+  const op = filterOpOf(field, chip.state);
+  return (
+    <select
+      className="fchip-op"
+      aria-label={`${chip.field} comparison`}
+      title={OP_HINT[op]}
+      value={op}
+      onChange={(e) => onSet(withFilterOp(field, chip.state, e.target.value as FilterOp))}
+    >
+      {filterOpsFor(field).map((o) => <option key={o} value={o}>{OP_LABEL[o]}</option>)}
+    </select>
+  );
+}
+
+/** The field's values, several at once for "is any of", one for "is not". */
+function EnumEditor({ field, chip, onSet }: { field: SchemaField; chip: FilterChip; onSet: (state: Record<string, unknown>) => void }) {
+  const single = "ne" in chip.state;
+  const sel = single
+    ? [String(chip.state.ne ?? "")].filter(Boolean)
+    : Array.isArray(chip.state.one_of) ? chip.state.one_of.map(String) : [];
+  // A value the field doesn't list (a misspelling, a value since removed) still filters: show it, so
+  // it can be switched off.
+  const values = [...new Set([...(field.enum_values ?? []), ...sel])];
 
   function toggle(v: string) {
-    const next = sel.includes(v) ? sel.filter((x) => x !== v) : [...sel, v];
-    onSet({ one_of: next });
+    const on = sel.includes(v);
+    if (single) onSet({ ne: on ? "" : v });
+    else onSet({ one_of: on ? sel.filter((x) => x !== v) : [...sel, v] });
   }
 
   return (
@@ -65,31 +89,34 @@ function EnumEditor({
   );
 }
 
-function NumberEditor({
-  chip,
-  onSet,
-}: {
-  chip: FilterChip;
-  onSet: (state: Record<string, unknown>) => void;
+/** Whether a range's end counts as inside it: `from` or `after`, `≤` or `<`. */
+function EdgeSelect({ label, inside, outside, excluded, onChange }: {
+  label: string; inside: string; outside: string; excluded: boolean; onChange: (excluded: boolean) => void;
 }) {
+  return (
+    <select className="fchip-edge" aria-label={label} value={excluded ? "outside" : "inside"} onChange={(e) => onChange(e.target.value === "outside")}>
+      <option value="inside">{inside}</option>
+      <option value="outside">{outside}</option>
+    </select>
+  );
+}
+
+/** A range state with one part changed; an end's edge flag is kept only while it is excluded. */
+function rangeState(state: Record<string, unknown>, change: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries({ ...state, ...change }).filter(([k, v]) => (k !== "above" && k !== "below") || v === true));
+}
+
+function NumberEditor({ chip, onSet }: { chip: FilterChip; onSet: (state: Record<string, unknown>) => void }) {
   const min = chip.state.min == null ? "" : String(chip.state.min);
   const max = chip.state.max == null ? "" : String(chip.state.max);
+  const set = (change: Record<string, unknown>) => onSet(rangeState({ ...chip.state, min, max }, change));
 
   return (
     <span className="fchip-editor">
-      <input
-        type="number"
-        placeholder="min"
-        value={min}
-        onChange={(e) => onSet({ min: e.target.value, max })}
-      />
-      <span className="fop">–</span>
-      <input
-        type="number"
-        placeholder="max"
-        value={max}
-        onChange={(e) => onSet({ min, max: e.target.value })}
-      />
+      <EdgeSelect label="min: edge" inside="≥" outside=">" excluded={chip.state.above === true} onChange={(above) => set({ above })} />
+      <input type="number" placeholder="min" value={min} onChange={(e) => set({ min: e.target.value })} />
+      <EdgeSelect label="max: edge" inside="≤" outside="<" excluded={chip.state.below === true} onChange={(below) => set({ below })} />
+      <input type="number" placeholder="max" value={max} onChange={(e) => set({ max: e.target.value })} />
     </span>
   );
 }
@@ -107,7 +134,7 @@ function boundKind(value: string): BoundKind {
  * One end of a date range: a date, or a day counted from today (#846), which Engine reads as a
  * date each time the view runs, so a saved "next 7 days" stays about the coming week.
  */
-function DayBound({ label, value, onChange }: { label: "from" | "to"; value: string; onChange: (value: string) => void }) {
+function DayBound({ label, value, onChange }: { label: "from" | "to" | "day"; value: string; onChange: (value: string) => void }) {
   const kind = boundKind(value);
   const offset = relativeDayOffset(value);
   const [days, setDays] = useState(offset === null || offset === 0 ? "1" : String(Math.abs(offset)));
@@ -157,21 +184,35 @@ function DayBound({ label, value, onChange }: { label: "from" | "to"; value: str
   );
 }
 
-function DateEditor({
-  chip,
-  onSet,
-}: {
-  chip: FilterChip;
-  onSet: (state: Record<string, unknown>) => void;
-}) {
+function DateEditor({ chip, onSet }: { chip: FilterChip; onSet: (state: Record<string, unknown>) => void }) {
   const gte = chip.state.gte == null ? "" : String(chip.state.gte);
   const lte = chip.state.lte == null ? "" : String(chip.state.lte);
+  const set = (change: Record<string, unknown>) => onSet(rangeState({ ...chip.state, gte, lte }, change));
 
   return (
+    <span className="fchip-editor fchip-range">
+      <span className="fchip-end">
+        <EdgeSelect label="from: edge" inside="from" outside="after" excluded={chip.state.above === true} onChange={(above) => set({ above })} />
+        <DayBound label="from" value={gte} onChange={(value) => set({ gte: value })} />
+      </span>
+      <span className="fchip-end">
+        <EdgeSelect label="to: edge" inside="to" outside="before" excluded={chip.state.below === true} onChange={(below) => set({ below })} />
+        <DayBound label="to" value={lte} onChange={(value) => set({ lte: value })} />
+      </span>
+    </span>
+  );
+}
+
+/** The one value "is" and "is not" compare with, on a text, number or date field. */
+function OneValueEditor({ field, chip, onSet }: { field: SchemaField; chip: FilterChip; onSet: (state: Record<string, unknown>) => void }) {
+  const key = "ne" in chip.state ? "ne" : "eq";
+  const value = chip.state[key] == null ? "" : String(chip.state[key]);
+  const widget = filterWidgetForField(field);
+  return (
     <span className="fchip-editor">
-      <DayBound label="from" value={gte} onChange={(value) => onSet({ gte: value, lte })} />
-      <span className="fop">→</span>
-      <DayBound label="to" value={lte} onChange={(value) => onSet({ gte, lte: value })} />
+      {widget === "date"
+        ? <DayBound label="day" value={value} onChange={(v) => onSet({ [key]: v })} />
+        : <input type={widget === "number" ? "number" : "text"} aria-label={`${chip.field} value`} placeholder="…" value={value} onChange={(e) => onSet({ [key]: e.target.value })} />}
     </span>
   );
 }
@@ -183,20 +224,23 @@ function BoolEditor({
   chip: FilterChip;
   onSet: (state: Record<string, unknown>) => void;
 }) {
-  const eq = chip.state.eq;
-  const opts: Array<[string, boolean | null]> = [
-    ["any", null],
-    ["true", true],
-    ["false", false],
+  const { eq, exists } = chip.state;
+  const has = (state: Record<string, unknown>) => (typeof exists === "boolean" ? state.exists === exists : state.exists === undefined && state.eq === (eq ?? null));
+  const opts: Array<[string, Record<string, unknown>]> = [
+    ["any", { eq: null }],
+    ["true", { eq: true }],
+    ["false", { eq: false }],
+    ["set", { eq: null, exists: true }],
+    ["empty", { eq: null, exists: false }],
   ];
 
   return (
     <span className="fchip-editor seg">
-      {opts.map(([lbl, val]) => (
+      {opts.map(([lbl, state]) => (
         <button
           key={lbl}
-          data-on={eq === val ? "true" : "false"}
-          onClick={() => onSet({ eq: val })}
+          data-on={has(state) ? "true" : "false"}
+          onClick={() => onSet(state)}
         >
           {lbl}
         </button>
@@ -256,6 +300,23 @@ function LinkEditor({
     );
   }
 
+  // --- Name mode: the linked note's name contains some text (#890) ---
+  if (typeof chip.state.contains === "string") {
+    return (
+      <span className="fchip-editor">
+        <span className="fop">name contains</span>
+        <input
+          type="text"
+          aria-label={`${chip.field} name contains`}
+          placeholder="…"
+          value={chip.state.contains}
+          onChange={(e) => onSet({ exists: null, target: null, contains: e.target.value })}
+        />
+        <button className="fchip-target-clear" aria-label="clear name" onClick={() => onSet({ exists: null, target: null })}>×</button>
+      </span>
+    );
+  }
+
   // --- Picker mode: autocomplete open ---
   if (pickerOpen) {
     return (
@@ -302,28 +363,28 @@ function LinkEditor({
       >
         pick…
       </button>
+      <button
+        title="Links to notes whose name contains some text"
+        onClick={() => onSet({ exists: null, target: null, contains: "" })}
+      >
+        name…
+      </button>
     </span>
   );
 }
 
-function TextEditor({
-  chip,
-  onSet,
-}: {
-  chip: FilterChip;
-  onSet: (state: Record<string, unknown>) => void;
-}) {
-  // tags widget uses "value" key, text widget uses "contains"
-  const isTagsKey = "value" in chip.state;
-  const key = isTagsKey ? "value" : "contains";
+/** The text of a "contains", "has" or "is any of" row. */
+function TextEditor({ chip, onSet }: { chip: FilterChip; onSet: (state: Record<string, unknown>) => void }) {
+  // tags widget uses "value" key, text widget uses "contains", or "any" for a list of values
+  const key = "value" in chip.state ? "value" : "any" in chip.state ? "any" : "contains";
   const val = chip.state[key] == null ? "" : String(chip.state[key]);
 
   return (
     <span className="fchip-editor">
-      <span className="fop">{isTagsKey ? "has" : "contains"}</span>
       <input
         type="text"
-        placeholder="…"
+        aria-label={`${chip.field} value`}
+        placeholder={key === "any" ? "a, b…" : "…"}
         value={val}
         onChange={(e) => onSet({ [key]: e.target.value })}
       />
@@ -333,34 +394,20 @@ function TextEditor({
 
 // ---- pick the right editor ----
 
-function ChipEditor({
-  field,
-  chip,
-  onSet,
-}: {
-  field: SchemaField;
-  chip: FilterChip;
-  onSet: (state: Record<string, unknown>) => void;
-}) {
-  const widget = widgetForField(field);
+function ChipEditor({ field, chip, onSet }: { field: SchemaField; chip: FilterChip; onSet: (state: Record<string, unknown>) => void }) {
+  const widget = filterWidgetForField(field);
+  if (widget === "bool") return <BoolEditor chip={chip} onSet={onSet} />;
+  if (widget === "link") return <LinkEditor field={field} chip={chip} onSet={onSet} />;
 
-  switch (widget) {
-    case "enum":
-      return <EnumEditor field={field} chip={chip} onSet={onSet} />;
-    case "number":
-      return <NumberEditor chip={chip} onSet={onSet} />;
-    case "date":
-      return <DateEditor chip={chip} onSet={onSet} />;
-    case "bool":
-      return <BoolEditor chip={chip} onSet={onSet} />;
-    case "link":
-      return <LinkEditor field={field} chip={chip} onSet={onSet} />;
-    case "tags":
-    case "text":
-    case "textarea":
-    default:
-      return <TextEditor chip={chip} onSet={onSet} />;
-  }
+  const op = filterOpOf(field, chip.state);
+  const value = op === "set" || op === "empty" ? null
+    : widget === "enum" ? <EnumEditor field={field} chip={chip} onSet={onSet} />
+    : op === "any_of" ? <TextEditor chip={chip} onSet={onSet} />
+    : op === "is" || op === "is_not" ? <OneValueEditor field={field} chip={chip} onSet={onSet} />
+    : widget === "number" ? <NumberEditor chip={chip} onSet={onSet} />
+    : widget === "date" ? <DateEditor chip={chip} onSet={onSet} />
+    : <TextEditor chip={chip} onSet={onSet} />;
+  return <><OpSelect field={field} chip={chip} onSet={onSet} />{value}</>;
 }
 
 // ---- main component ----

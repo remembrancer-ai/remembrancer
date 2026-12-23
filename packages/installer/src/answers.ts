@@ -31,10 +31,12 @@ export const AnswersSchema = z.object({
   vault: z.object({
     path: z.string().min(1),
     /**
-     * Create `path`, which must not exist yet: `empty`, or `messy` with the messy sample
-     * (`examples/messy-vault`: made-up notes from three apps, to try the sorting on).
+     * Create `path`, which must not exist yet: `empty`, `tidy` with the tidy sample
+     * (`examples/sample-vault`: a small studio's made-up notes, to see search and wikis work),
+     * or `messy` with the messy one (`examples/messy-vault`: made-up notes from three apps, to
+     * try the sorting on).
      */
-    sample: z.enum(['empty', 'messy']).optional(),
+    sample: z.enum(['empty', 'tidy', 'messy']).optional(),
     exclude: z.array(z.string()).optional(),
     settings_dir: z.string().min(1).optional(),
     wiki_dir: z.string().min(1).optional(),

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icon.js';
 import type { VizKind, VizRow, VizSpec } from './viz-spec.js';
-import { columnLabel, defaultDisplayFields, deriveVizTitle, foldedGroups, groupByOptions, groupsByDay, nextTableSort, sectionField, showsLinkCounts, sortsByColumn, specWithFoldToggled, tableSortOf, type ServerSortKey } from './viz-spec.js';
+import { columnLabel, defaultDisplayFields, deriveVizTitle, foldedGroups, groupByOptions, groupsByDay, nextTableSort, sectionField, showsLinkCounts, sortsByColumn, specTypes, specWithFoldToggled, tableSortOf, type ServerSortKey } from './viz-spec.js';
 import { VizTable, type RowSections } from './VizTable.js';
 import { VizKanban } from './VizKanban.js';
 import { VizTaskList } from './VizTaskList.js';
@@ -150,10 +150,12 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   // filters so a board "filtered by project" inherits the project into new rows.
   const seedFields = useSeedFields(vm.lockedType ? schema : null, vm.chips, vm.fragments);
 
-  // Map addableFields (string[]) to SchemaField[] for FieldChips
-  const addableSchemaFields = schema
+  // Map addableFields (string[]) to SchemaField[] for FieldChips. A view of several types offers the
+  // fields they share; its rows, columns and New button still need one type (`schema`).
+  const filterSchema = vm.schema;
+  const addableSchemaFields = filterSchema
     ? vm.addableFields
-        .map((name) => schema.fields.find((f) => f.name === name))
+        .map((name) => filterSchema.fields.find((f) => f.name === name))
         .filter((f): f is NonNullable<typeof f> => f !== undefined)
     : [];
 
@@ -165,9 +167,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   const calendarField = spec.date_field ?? resolveDateField(spec, rows[0] ? Object.keys(rows[0].fields) : [], calendarDateFields(vocabulary));
   const calendarOptions = useMemo(
     () => {
-      const types = spec.query['types'];
-      const names = Array.isArray(types) ? types.filter((t): t is string => typeof t === 'string') : [];
-      return calendarFieldOptions(names, allSchemas, [calendarField, spec.end_date_field]);
+      return calendarFieldOptions(specTypes(spec.query), allSchemas, [calendarField, spec.end_date_field]);
     },
     [spec.query, allSchemas, calendarField, spec.end_date_field],
   );
@@ -176,10 +176,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   // section per day, in the calendar's zone. Folded sections are saved on the view; a view that
   // can't be saved (no onSpecChange) keeps them folded while it stays open.
   const sectionBy = sectionField({ kind, group_by: spec.group_by });
-  const viewTypes = useMemo(() => {
-    const t = spec.query['types'];
-    return Array.isArray(t) ? t.filter((x): x is string => typeof x === 'string') : [];
-  }, [spec.query]);
+  const viewTypes = useMemo(() => specTypes(spec.query), [spec.query]);
   const sectionDay = useMemo(
     () => (sectionBy !== null && groupsByDay(sectionBy, viewTypes, allSchemas, rows) ? calendarZone(timeZone) : undefined),
     [sectionBy, viewTypes, allSchemas, rows, timeZone],
@@ -307,7 +304,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
 
   const pane = presentation === 'pane';
   const showTitleRow = !pane || !!onToggleCollapse || !!onPin || !!onClose;
-  const types = (spec.query['types'] as string[] | undefined) ?? [];
+  const types = specTypes(spec.query);
   const canNew = editable && !!vm.lockedType && !!schema;
 
   return (
@@ -464,7 +461,8 @@ export function VizCard({ spec, onPin, pinned, onClose, collapsed, onToggleColla
   // onAfterCommit triggers a refresh via the ref so it always calls the latest refresh.
   const bulk = useVizBulk(client, displayRows, () => refreshRef.current());
 
-  const refFields = useVizRefFields(spec.query['types'] as string[] | undefined);
+  const viewedTypes = specTypes(spec.query);
+  const refFields = useVizRefFields(viewedTypes.length > 0 ? viewedTypes : undefined);
   return (
     <VizCardView
       spec={effectiveSpec}

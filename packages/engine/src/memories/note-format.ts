@@ -5,6 +5,7 @@ import { renderNode } from '../renderer/render.js';
 import type { MemoryProjectionRow } from './types.js';
 import { linkKey } from '../resolver/near-miss.js';
 import { subjectName } from './subjects.js';
+import type { OwnerWord } from './owner-word.js';
 
 /**
  * Pure parser + deterministic renderer for the editable
@@ -148,6 +149,10 @@ export interface MemoryBlockPayload {
    * when there is one, so a block no chat client touched reads exactly as it did before.
    */
   changed_by?: string;
+  /** What the owner said about the memory (`owner-word.ts`), in one line, and the newer source that
+   *  disagrees with it. Present only when there is one. */
+  your_word?: string;
+  open_question?: string;
   scope: 'vault' | 'node';
   node_id: string | null;
   created_at: string;
@@ -186,6 +191,11 @@ function isOwnerDraft(p: ParsedBlockPayload): p is NewMemoryBlockPayload {
   return typeof p.id === 'string' && p.id.startsWith('new:');
 }
 
+/** The owner's word as the note shows it: `corrected 2026-12-23 in memory note: "their words"`. */
+function ownerWordLine(word: OwnerWord): string {
+  return `${word.act.replace('_', ' ')} ${word.at.slice(0, 10)} in ${word.via}${word.words !== undefined ? `: "${word.words}"` : ''}`;
+}
+
 export function rowToPayload(row: MemoryProjectionRow): MemoryBlockPayload {
   return {
     id: row.id,
@@ -195,6 +205,8 @@ export function rowToPayload(row: MemoryProjectionRow): MemoryBlockPayload {
     ...(row.subjects.length > 0 ? { subjects: row.subjects } : {}),
     source: row.source,
     ...(row.changed_by !== null ? { changed_by: row.changed_by } : {}),
+    ...(row.owner_word ? { your_word: ownerWordLine(row.owner_word) } : {}),
+    ...(row.open_question ? { open_question: `${row.open_question.since.slice(0, 10)}: ${[row.open_question.ask, row.open_question.says].filter((text) => text !== undefined && text !== '').join(' ')}` } : {}),
     scope: row.scope,
     node_id: row.node_id,
     created_at: row.created_at,
@@ -246,14 +258,17 @@ export interface RenderedMemoryNote {
   snapshot_at: string;
 }
 
-function sectionTitle(group: 'live-corrections' | 'live-other' | 'historical'): string {
+function sectionTitle(group: 'live-corrections' | 'live-other' | 'ended' | 'historical'): string {
   if (group === 'live-corrections') return 'Live — Rules, corrections and preferences';
   if (group === 'live-other') return 'Live — Other memories';
+  if (group === 'ended') return 'Ended — True until their invalid_at, kept as past facts';
   return 'Historical — Expired and superseded';
 }
 
-function sectionFor(row: MemoryProjectionRow): 'live-corrections' | 'live-other' | 'historical' {
+function sectionFor(row: MemoryProjectionRow): 'live-corrections' | 'live-other' | 'ended' | 'historical' {
   if (row.expired_at !== null) return 'historical';
+  // An ended fact (#903) is live but past: never among the live memories a reader takes as current.
+  if (row.invalid_at !== null) return 'ended';
   const cat = row.category;
   if (cat === 'rule' || cat === 'correction' || cat === 'preference') return 'live-corrections';
   return 'live-other';
@@ -318,7 +333,10 @@ const DOCS_FOOTER = [
   '(watcher or scheduled sweep). Removing a block is a no-op; to retire a memory',
   'set `status: expired`. Stale edits (a block whose `revision` no longer matches',
   'the row) are rejected — the newer database value wins and is rendered here on',
-  'the next daily refresh. New blocks with `id: new:<uuid>` create live',
+  'the next daily refresh. What you add, correct, retire or bring back here is your',
+  'word (`your_word`): no automatic check changes it. `open_question` is what only',
+  'you can settle: what a newer source says, or what a check could not tell.',
+  'New blocks with `id: new:<uuid>` create live',
   '`source: owner` memories. See `docs/memory-markdown-log.md` in the repo for',
   'the complete format, scheduling, and recovery notes.',
   '',
@@ -333,6 +351,7 @@ export function renderMemoryNote(
   const historical = snapshot.filter((r) => r.expired_at !== null);
   const liveCorrections = sortRows(live.filter((r) => sectionFor(r) === 'live-corrections'));
   const liveOther = sortRows(live.filter((r) => sectionFor(r) === 'live-other'));
+  const ended = sortRows(live.filter((r) => sectionFor(r) === 'ended'));
   const historicalSorted = sortRows(historical);
 
   // Deterministic snapshot_at: max(memory.updated_at) across the whole stock.
@@ -364,6 +383,8 @@ export function renderMemoryNote(
   const sections: Array<[string, MemoryProjectionRow[]]> = [
     [sectionTitle('live-corrections'), liveCorrections],
     [sectionTitle('live-other'), liveOther],
+    // Only when there is one, so a note with no ended fact renders as before.
+    ...(ended.length > 0 ? [[sectionTitle('ended'), ended] as [string, MemoryProjectionRow[]]] : []),
     [sectionTitle('historical'), historicalSorted],
   ];
   for (const [title, rows] of sections) {
@@ -451,6 +472,9 @@ const existingPayloadSchema = z.object({
   subjects: subjectsField,
   source: z.string(),
   changed_by: z.string().optional(),
+  // Read-only lines: whatever is left of them is read past.
+  your_word: z.unknown().optional(),
+  open_question: z.unknown().optional(),
   scope: z.enum(['vault', 'node']),
   node_id: nullableString,
   created_at: z.string(),
@@ -651,10 +675,11 @@ export interface ValidationFailure {
 
 // The memory's own read-only state: every change to it moves the memory's
 // `updated_at`, so a block whose revision is current and differs here was
-// edited in the note. `predecessors` (other memories' `superseded_by`) and
-// `embedded` (a vector attached) are rendered too but left out: they change
-// without the memory's revision moving (a memory retired into this one, the
-// startup vector backfill), so a mismatch on a current revision is the
+// edited in the note. `predecessors` (other memories' `superseded_by`),
+// `embedded` (a vector attached), `your_word` and `open_question` are rendered
+// too but left out: they change without the memory's revision moving (a memory
+// retired into this one, the startup vector backfill, an earlier ruling marked,
+// a newer source that disagrees), so a mismatch on a current revision is the
 // database's drift, not an edit, and comparing them rejected the whole note
 // until the next refresh. An edit to them is ignored; the refresh renders them
 // again.

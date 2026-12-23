@@ -18,7 +18,7 @@ export class SuggestModal<T> {
   // Real Obsidian gives every SuggestModal a search <input>; tests that drive
   // selectSuggestion (which clears/re-triggers it) need a real element here.
   inputEl: HTMLInputElement = document.createElement('input');
-  constructor(_app: unknown) {}
+  constructor(public app: unknown) {}
   setPlaceholder(_text: string): void {}
   open(): void {}
   // Real Obsidian's Modal.close() invokes onClose(); mirror that so tests can

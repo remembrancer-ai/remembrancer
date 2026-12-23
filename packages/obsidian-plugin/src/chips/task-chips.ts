@@ -4,6 +4,7 @@ import {
   type NoteChipState, type NoteTypes, type PriorityTone, type TaskChipSource, type TaskFacts, type ViewVocabulary,
 } from '@vault/viz-ui';
 import { editableFields, type EditableField, type FieldRule } from '../engine/note-types.js';
+import { isTextOf } from '../engine/note-text.js';
 import { noteTypes } from '../engine/type-key.js';
 import { frontmatterIn } from '../tasks/frontmatter.js';
 import { checkEditable, checkSeen, NotATask, NotEditable, StaleEdit } from '../tasks/task-writer.js';
@@ -83,24 +84,6 @@ interface ChipSide {
   vault(): { vocabulary: ViewVocabulary; timeZone: string | null };
   /** What may be edited on a note that is no task; null: nothing. */
   rule(): FieldRule | null;
-}
-
-/** SHA-256 of a note's text, in hex: how Engine identifies the text of a file it has read. */
-async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-const BOM = '\uFEFF';
-
-/**
- * Whether `text`, as Obsidian read a file, is the text Engine holds under `hash`. Engine hashes a
- * file as it is on disk; Obsidian leaves out a leading byte-order mark when it reads one (seen in
- * Obsidian 1.15.1), so a file saved with a mark is the same text under either reading.
- */
-async function isTextOf(text: string, hash: string): Promise<boolean> {
-  const bare = text.startsWith(BOM) ? text.slice(1) : text;
-  return await sha256(bare) === hash || await sha256(BOM + bare) === hash;
 }
 
 /** The rule a write goes by. It can be gone since the menu or the dialog opened: the setting was

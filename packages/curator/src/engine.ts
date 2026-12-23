@@ -75,6 +75,9 @@ export interface LinkSweepBacklogRef extends LinkSweepNoteRef {
   outlink_count: number;
 }
 
+/** Whether an Engine from before the memory check was asked for it: it knows no such tool. */
+export const lacksMemoryCheck = (error: unknown): boolean => error instanceof EngineError && /\bTool memory-check-pass not found\b/.test(error.message);
+
 export class EngineError extends Error {
   constructor(public code: string, message: string, public details?: unknown) {
     super(`engine ${code}: ${message}`);
@@ -99,13 +102,6 @@ export interface ModelsDomainPayload {
   issues: unknown[];
 }
 
-/** One cross-source/scope memory pair in the dedup gray band (list-memory-near-pairs wire shape). */
-/** `note_date` is when the member's source note was written, by the Engine's rule; null or absent without a dated note.
- *  `note_title` and `note_projects` name that note and the projects it is filed under (#352). */
-export type NearPairMember = Memory & { note_date?: string | null; note_title?: string | null; note_projects?: string[] };
-/** `subjects_apart`: the Engine's subject rule keeps the two apart (#718); absent from an older Engine. */
-export interface NearPair { a: NearPairMember; b: NearPairMember; distance: number; subjects_apart?: boolean }
-
 /** What create-memory did: `add` wrote a new memory, `update`/`contradict` wrote one that
  *  replaces an existing memory, `noop` wrote nothing (already known). */
 export type MemoryCreateOperation = 'add' | 'update' | 'contradict' | 'noop';
@@ -117,6 +113,8 @@ export interface MemoryState {
   expired_at: string | null;
   expire_reason: string | null;
   superseded_by: number | null;
+  /** Set on an ended fact (#903): live, true until this time. Older Engines leave it out. */
+  invalid_at?: string | null;
   /** Moves with every change to the memory, in place or not (#554's subjects included). */
   updated_at?: string;
   evidence_node_id?: string | null;
@@ -150,6 +148,68 @@ function assertRequestedPage(page: FieldGuessCandidatePage, fields: readonly str
 }
 
 /** undo-operations over a run's stored operations: ids no longer active are reported, not fatal. */
+/** Why a memory is in line for the check: a note or chat that bears on it. */
+export interface MemoryDueMark { memory_id: number; why: string; note_id?: string; other_id?: number }
+
+/** A passage shown with a memory, as the Engine names it (its `check-packets.ts`). */
+export interface CheckPassage { from: string; node_id?: string; memory_id?: number; day: string | null; text: string }
+
+/** A memory with the passages that can settle it. `read` goes back unchanged with the verdict. */
+export interface CheckPacket { memory_id: number; read: Record<string, unknown>; text: string; refs: Record<string, CheckPassage>; near: number[] }
+
+/** A note with what is remembered about its matters. */
+export interface KnownForNote { node_id: string; content_hash: string | null; text: string; known: number[] }
+
+export type CheckVerdictName = 'stands' | 'ended' | 'never_right' | 'part_changed' | 'same_as' | 'cannot_tell';
+
+export interface CheckVerdict {
+  memory_id: number;
+  read: Record<string, unknown>;
+  verdict: CheckVerdictName;
+  same_as?: number;
+  now_reads?: string;
+  day?: string;
+  ask?: string;
+  source_says: 'fully' | 'says_less' | 'no';
+  rests_on?: CheckPassage;
+  details?: { quote: string; said_by?: string; standing?: 'settled' | 'planned' | 'view'; reach?: string };
+}
+
+/** What a verdict did, or would do (the Engine's `check-pass.ts`). */
+export interface CheckResult {
+  memory_id: number;
+  outcome: 'stands' | 'answered' | 'reworded' | 'corrected' | 'changed' | 'ended' | 'repeat' | 'removed' | 'asked' | 'unclear' | 'skipped';
+  category: string | null;
+  before: string;
+  after?: string;
+  now_id?: number;
+  until?: string;
+  ask?: string;
+  because?: { node_id?: string; title?: string; memory_id?: number; day: string | null; text: string };
+  why?: string;
+  /** The memories it was said to disagree with that the check was shown. */
+  told?: number[];
+}
+
+/** What only the owner can settle about a memory (Engine `questions.ts`). */
+export interface QuestionForOwner {
+  memory_id: number;
+  content: string;
+  owner_said: boolean;
+  /** They said it is over. */
+  over?: true;
+  ask?: string;
+  says: string;
+  title?: string;
+  /** The memory that says so, and whether they have ruled that one out. */
+  other_id?: number;
+  ruled_out?: true;
+  day?: string;
+}
+
+/** `run`: the one that had made the change. */
+export interface UndoneCheck { memory_id: number; run: string | null; undone: boolean; content: string; why?: string }
+
 /** A memory the subject model pass asks about (Engine `memory-subject-pass` list, #554). */
 export interface SubjectPassMemory {
   id: number;
@@ -327,9 +387,11 @@ export interface EngineClientLike {
  *  regularly takes 30–60 s and can run longer when the provider is slow, so the MCP SDK's
  *  60 s default gave up on calls the Engine then finished. */
 export const CREATE_MEMORY_TIMEOUT_MS = 5 * 60_000;
+/** Reading what bears on a batch of memories compares each with the vault's lines, after loading the embedder. */
+const CHECK_READ_TIMEOUT_MS = 5 * 60_000;
 
 /** The MCP SDK's request timeout: the Engine received the request and may still complete it. */
-function isRequestTimeout(err: unknown): boolean {
+export function isRequestTimeout(err: unknown): boolean {
   return err instanceof McpError && err.code === ErrorCode.RequestTimeout;
 }
 
@@ -385,6 +447,13 @@ export class Engine {
    *  which otherwise reads the ledger only once a day (#298). */
   setSpendObserver(observer: (usd: number | null) => void): void {
     this.spendObserver = observer;
+  }
+
+  private readonly spendWatchers = new Set<(usd: number | null) => void>();
+  /** Tells a second tally about the same costs until the returned function is called: the night's own memory limit. */
+  watchSpend(watcher: (usd: number | null) => void): () => void {
+    this.spendWatchers.add(watcher);
+    return () => { this.spendWatchers.delete(watcher); };
   }
 
 
@@ -693,6 +762,18 @@ export class Engine {
       if (data.nodes.length < 200) return { titles, truncated: false };
     }
     return { titles, truncated: true };
+  }
+
+  /**
+   * The id of the note this one was merged into, from the Engine's log of its deletion (#883).
+   * Null when it was not merged: still there, deleted another way, or too long ago for the log.
+   */
+  async mergedInto(nodeId: string): Promise<string | null> {
+    const data = await this.call<{ rows: Array<{ details: Record<string, unknown> }> }>('query-edits-log', {
+      node_id: nodeId, event_types: ['file-deleted'], limit: 1,
+    });
+    const into = data.rows[0]?.details.merged_into;
+    return typeof into === 'string' ? into : null;
   }
 
   /** The listed notes that still exist, with the same fields as {@link listCreatedNotes}. */
@@ -1104,8 +1185,12 @@ export class Engine {
     /** When the fact began, ended or held, as the source words it (#773). The Engine dates the
      *  memory by it when it reads it as a time before the note; an older Engine drops it. */
     true_since?: string;
-    /** First-class provenance (Memories v3 §3). REQUIRED by the engine once P2 enforcement flips. */
-    evidence?: { kind: 'note' | 'curation-run' | 'conversation'; node_id?: string; hash?: string; ref?: string };
+    /** The last day it holds (YYYY-MM-DD), when its source gives one. */
+    until?: string;
+    /** First-class provenance (Memories v3 §3). REQUIRED by the engine once P2 enforcement flips.
+     *  A note's reading adds its words for the claim, who said it, how settled it is and what it covers. */
+    evidence?: { kind: 'note' | 'curation-run' | 'conversation'; node_id?: string; hash?: string; ref?: string;
+      quote?: string; said_by?: string; standing?: 'settled' | 'planned' | 'view'; reach?: string };
     /** The run (and source) the consolidation call, if any, is spent under; `purpose` names a run
      *  paid from its own limit (#659), so the daily tally leaves the call out. */
     usage?: { runRef: string; sourceRef?: string; purpose?: 'memory-consolidation-run' };
@@ -1128,7 +1213,8 @@ export class Engine {
     // Only a call made on the Curator's account counts against its cap.
     if (usage && res.consolidation_cost_usd !== undefined) {
       const cost = res.consolidation_cost_usd;
-      try { (opts.onSpend ?? this.spendObserver)?.(typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null); }
+      const usd = typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null;
+      try { if (opts.onSpend) opts.onSpend(usd); else { this.spendObserver?.(usd); for (const watcher of this.spendWatchers) watcher(usd); } }
       catch (error) { console.warn(`[curator] consolidation spend not counted: ${error instanceof Error ? error.message : String(error)}`); }
     }
     const operation: MemoryCreateOperation = res.operation === 'noop' || res.operation === 'update' || res.operation === 'contradict'
@@ -1168,17 +1254,6 @@ export class Engine {
   /** Bring a retired memory back (expire-memory reactivate). A memory retired again meanwhile is a CONFLICT. */
   async reactivateMemory(id: number, reason: string): Promise<MemoryState> {
     return this.call<MemoryState>('expire-memory', { id, reason, reactivate: true });
-  }
-
-  /** Retire a memory via expire-memory (Memories v3). Every automated expiry is
-   *  journaled here — the one place §4a re-verify and §4c reconciliation both
-   *  route through. Never used for reactivate. */
-  async expireMemory(args: { id: number; reason: string; superseded_by?: number; unless_subjects_apart?: boolean }): Promise<void> {
-    await this.call('expire-memory', args);
-    this.recorder?.record({
-      action: 'memory-expired', target: args.reason,
-      detail: `memory ${args.id} expired (${args.reason})${args.superseded_by !== undefined ? ` → superseded by ${args.superseded_by}` : ''}`,
-    });
   }
 
   /** Conversation metadata for the conversation sweep. Archived conversations
@@ -1262,14 +1337,6 @@ export class Engine {
   async searchMemories(args: { query: string; source?: string; limit?: number }): Promise<Memory[]> {
     const data = await this.call<{ memories?: Memory[] }>('list-memories', args);
     return data.memories ?? [];
-  }
-
-  /** Live cross-source near-pairs in the dedup gray band, distance ascending —
-   *  the §4c reconciliation shortlist. Ledger exclusion is CLIENT-side by design
-   *  (an exclude param would grow unboundedly with the ledger). */
-  async listMemoryNearPairs(args: { near?: number; far?: number; limit?: number }): Promise<{ pairs: NearPair[]; total_in_band: number }> {
-    const r = await this.call<{ pairs?: NearPair[]; total_in_band?: number }>('list-memory-near-pairs', args);
-    return { pairs: r.pairs ?? [], total_in_band: r.total_in_band ?? 0 };
   }
 
   /**
@@ -1474,6 +1541,71 @@ export class Engine {
     return { operationId: typeof data?.operation_id === 'string' ? data.operation_id : null };
   }
 
+  /** The memories to check next, those due first; how many are due, how many were never checked, and whether a
+   *  new memory is compared with the others as it is saved (a paid call) or by the nightly check. */
+  async checkQueue(limit: number, exclude: readonly number[] = []): Promise<{ next: Array<{ id: number; due: boolean }>; due: number; unchecked: number; comparedWhenSaved: boolean }> {
+    const data = await this.call<Partial<{ next: Array<{ id: number; due: boolean }>; due: number; unchecked: number; compared_when_saved: boolean }>>('memory-check-pass', { action: 'queue', limit, exclude: [...exclude] });
+    return { next: data.next ?? [], due: data.due ?? 0, unchecked: data.unchecked ?? 0, comparedWhenSaved: data.compared_when_saved !== false };
+  }
+
+  /** The nightly check began, so what is saved now is compared by it; or it ran, so that goes on for the next days. */
+  async noteNight(state: 'began' | 'ran'): Promise<void> {
+    await this.call('memory-check-pass', { action: 'night', state });
+  }
+
+  /** Each memory with the passages that can settle it; one that is gone or has ended is left out. */
+  async checkPackets(ids: readonly number[]): Promise<CheckPacket[]> {
+    return (await this.call<{ packets?: CheckPacket[] }>('memory-check-pass', { action: 'packets', ids: [...ids] }, CHECK_READ_TIMEOUT_MS)).packets ?? [];
+  }
+
+  /** Each note with what is remembered about its matters. */
+  async knownForNotes(nodeIds: readonly string[]): Promise<KnownForNote[]> {
+    return (await this.call<{ notes?: KnownForNote[] }>('memory-check-pass', { action: 'known', node_ids: [...nodeIds] }, CHECK_READ_TIMEOUT_MS)).notes ?? [];
+  }
+
+  /** Puts memories in line for the check. */
+  async markMemoriesDue(marks: readonly MemoryDueMark[]): Promise<number> {
+    if (marks.length === 0) return 0;
+    return (await this.call<{ marked?: number }>('memory-check-pass', { action: 'mark_due', marks: [...marks] })).marked ?? 0;
+  }
+
+  /** Puts the memories of a note in line when it reads differently from when they were taken from it.
+   *  An Engine from before the check has no line: the note counts as read all the same. */
+  async noteReadAgain(nodeId: string): Promise<number> {
+    try {
+      return (await this.call<{ marked?: number }>('memory-check-pass', { action: 'note_read', node_ids: [nodeId] })).marked ?? 0;
+    } catch (error) {
+      if (lacksMemoryCheck(error)) return 0;
+      throw error;
+    }
+  }
+
+  /** Carries out verdicts under a run's name, or tells what each would do. The caller journals them. */
+  async applyMemoryChecks(run: string, verdicts: readonly CheckVerdict[], dryRun: boolean): Promise<CheckResult[]> {
+    if (verdicts.length === 0) return [];
+    return (await this.call<{ results?: CheckResult[] }>('memory-check-pass', { action: 'apply', run, verdicts: [...verdicts], dry_run: dryRun }, CHECK_READ_TIMEOUT_MS)).results ?? [];
+  }
+
+  /** Ends the memories whose own last day has passed. */
+  async endPastMemories(run: string): Promise<CheckResult[]> {
+    return (await this.call<{ results?: CheckResult[] }>('memory-check-pass', { action: 'end_past', run })).results ?? [];
+  }
+
+  /** Open questions for the owner that no journal entry has put to them yet, those that matter most first. */
+  async questionsForOwner(limit: number): Promise<QuestionForOwner[]> {
+    return (await this.call<{ questions?: QuestionForOwner[] }>('memory-check-pass', { action: 'questions', limit })).questions ?? [];
+  }
+
+  /** An entry has put these to the owner. */
+  async markQuestionsAsked(memoryIds: readonly number[]): Promise<void> {
+    await this.call('memory-check-pass', { action: 'asked', ids: [...memoryIds] });
+  }
+
+  /** Takes back a run's changes, or what the check last did to the given memories. */
+  async undoMemoryChecks(what: { run: string; ids?: readonly number[] } | { ids: readonly number[] }, dryRun: boolean): Promise<UndoneCheck[]> {
+    return (await this.call<{ results?: UndoneCheck[] }>('memory-check-pass', { action: 'undo', ...what, dry_run: dryRun })).results ?? [];
+  }
+
   /**
    * A page of the live memories with no subjects, in id order after `afterId`, each with its source
    * note's title and the entity names that note is or links to: the model pass's scope (#554).
@@ -1515,15 +1647,6 @@ export class Engine {
       action: 'moved', nodeId, target: title,
       detail: `moved "${title}" → ${directory}/`,
     });
-  }
-
-  /** listMemories variant that also surfaces the engine's total row count —
-   *  the sweep's live-stock observability line, and the wiki memory selection's limits. */
-  /** Memories flagged after a failed merge, waiting for replay-memory-consolidation (#354). */
-  async consolidationPendingTotal(): Promise<number> {
-    const status = await this.call<{ pending_total?: unknown }>('replay-memory-consolidation', { action: 'status' });
-    if (typeof status.pending_total !== 'number') throw new Error('replay status omitted pending_total');
-    return status.pending_total;
   }
 
   async listMemoriesWithTotal(filters: {

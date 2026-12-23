@@ -11,6 +11,7 @@
 // would be fiction.
 
 import {
+  ConversationMemories,
   SYSTEM_PROMPT,
   TIERING_SYSTEM_NOTE,
   CORE_TOOL_NAMES,
@@ -20,7 +21,7 @@ import {
   createPresentVizTool,
   createToolTiering,
   docRefProvider,
-  memoriesProvider,
+  fetchQuestionMemories,
   mergeToolSets,
   nodesProvider,
   resolveModel,
@@ -61,8 +62,8 @@ const RETRY_BACKOFF_MS: readonly number[] = [2000, 8000];
 /** Wall-clock cap on one replay attempt. A hung provider must not stall a sweep. */
 const DEFAULT_TIMEOUT_MS = 120_000;
 
-/** Production's provider list and order (packages/obsidian-plugin/src/chat/build-context.ts). */
-const CONTEXT_PROVIDERS: ContextProvider[] = [docRefProvider, boardProvider, nodesProvider, memoriesProvider];
+/** Production's provider list and order (packages/client-core/src/chat/build-context.ts). */
+const CONTEXT_PROVIDERS: ContextProvider[] = [docRefProvider, boardProvider, nodesProvider];
 
 /** Production's token estimator (same file). */
 const estimateTokens = (text: string): number => Math.ceil(text.length / 3.7);
@@ -303,7 +304,7 @@ async function drainStream(
  * bumps its epoch on `reset()` and discards outcomes from a superseded turn.
  */
 async function runAttempt(args: {
-  turn: CorpusTurn;
+  messages: CorpusTurn['history'];
   model: LanguageModel;
   system: string;
   tools: ToolSet;
@@ -312,7 +313,7 @@ async function runAttempt(args: {
   executor: ReturnType<typeof makeBenchExecutor>;
   timeoutMs: number;
 }): Promise<AttemptOutcome> {
-  const { turn, system, tools, maxSteps, prepareStep, executor, timeoutMs } = args;
+  const { messages, system, tools, maxSteps, prepareStep, executor, timeoutMs } = args;
   executor.reset();
 
   let captured: unknown = null;
@@ -339,7 +340,7 @@ async function runAttempt(args: {
     const stream = runChatStream({
       model,
       system,
-      messages: turn.history,
+      messages,
       tools,
       prepareStep,
       maxSteps,
@@ -438,6 +439,10 @@ export async function runReplayTurn(input: RunReplayTurnInput): Promise<TurnResu
     estimateTokens,
   });
 
+  // What the vault remembers for the question, beside it, as production's transport puts it. Only
+  // the last message gets a pick: what the earlier ones carried was never stored.
+  const messages = await new ConversationMemories((asked) => fetchQuestionMemories(hostEngineCall(client), asked)).around(turn.history);
+
   // Rule 2: `now` is the conversation's own updated_at, not replay-day — the
   // closest available anchor for the date line. Its divergence from the
   // original turn's date is a known fidelity limit, recorded in the manifest.
@@ -457,7 +462,7 @@ export async function runReplayTurn(input: RunReplayTurnInput): Promise<TurnResu
     // deferred set from a failed attempt must not leak into the retry.
     const request = tiering.forRequest(turn.history);
     attempt = await runAttempt({
-      turn,
+      messages,
       model: baseModel,
       system,
       tools: request.tools,

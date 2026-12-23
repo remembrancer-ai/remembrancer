@@ -6,18 +6,16 @@
   "description": "Obsidian thin client for the Remembrancer Engine MCP server.",
   "scripts": {
     "dev": "node esbuild.config.mjs",
-    "build": "npm run build -w @vault/contract -w @vault/settings-registry -w @vault/pricing -w @vault/query-core -w @vault/chat-core -w @vault/viz-ui -w @vault/board-core -w @vault/conversation-core -w @vault/chat-ui && tsc --noEmit && node esbuild.config.mjs --prod",
+    "build": "npm run build -w @vault/contract -w @vault/settings-registry -w @vault/pricing -w @vault/query-core -w @vault/chat-core -w @vault/viz-ui -w @vault/board-core -w @vault/conversation-core -w @vault/chat-ui -w @vault/client-core && tsc --noEmit && node esbuild.config.mjs --prod",
     "test": "vitest run"
   },
   "dependencies": {
-    "@ai-sdk/react": "^4.0.40",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@vault/board-core": "^0.1.0",
     "@vault/chat-core": "^0.1.0",
     "@vault/chat-ui": "^0.1.0",
+    "@vault/client-core": "^0.1.0",
     "@vault/contract": "^0.1.0",
-    "@vault/conversation-core": "^0.1.0",
-    "@vault/pricing": "^0.1.0",
     "@vault/query-core": "^0.1.0",
     "@vault/settings-registry": "^0.1.0",
     "@vault/viz-ui": "^0.1.0",

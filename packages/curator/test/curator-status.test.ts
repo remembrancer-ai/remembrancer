@@ -69,6 +69,17 @@ describe('curator-status', () => {
   });
 
 
+  it('says whether memories are checked at night, why not, and what waits', async () => {
+    const db = new Database(':memory:'); runMigrations(db);
+    const status = async (over: object, checkQueue?: () => Promise<unknown>) => JSON.parse((await call(makeCuratorStatusHandler(
+      { ...deps(db), engine: (checkQueue ? { checkQueue } : {}) as never, config: { ...config, ...over } as never }, new Date()), ['curate:read'])).content[0]!.text).memory_check;
+    const queue = async () => ({ next: [], due: 3, unchecked: 40, comparedWhenSaved: true });
+    expect(await status({ memoryCheckEnabled: true }, queue)).toEqual({ nightly: true, in_line: 3, never_checked: 40 });
+    expect(await status({ memoryCheckEnabled: false, memoryCheckOffWhy: 'no price' }, queue)).toEqual({ nightly: false, nightly_off_because: 'no price', in_line: 3, never_checked: 40 });
+    expect(await status({})).toEqual({ nightly: false }); // an older Engine
+    db.close();
+  });
+
   it('reports each exact wiki reconciliation mode', async () => {
     for (const wikiReconciliationMode of ['off', 'dry-run', 'live'] as const) {
       const db = new Database(':memory:'); runMigrations(db);

@@ -260,6 +260,36 @@ is `SERVICE_ONLY_TOOL_NAMES` in `src/mcp/tool-surface.ts`.
 The HTTP listener binds to loopback. Put TLS termination, such as a reverse proxy or
 Cloudflare Tunnel, in front of it for remote access.
 
+## The web app
+
+Over HTTP the Engine also serves the [web app](../web-app/README.md), a full client for the
+browser, at `/app/`. It is built with the rest of the monorepo and needs no service of its
+own.
+
+- **Where it answers.** By default only a browser on the Engine's own computer, at
+  `http://localhost:3334/app/`. Any other name gets a 404, so an Engine already published
+  through a tunnel for MCP clients does not publish the app. To open it elsewhere, name the
+  https origin in `WEB_APP_ORIGINS`; the proxy or tunnel in front has to pass the original
+  `Host` header on. A request for localhost that carries a proxy's headers is refused too.
+  `WEB_APP=off` serves none.
+- **Sign-in.** The owner password, five tries a minute per address. The browser holds an
+  HttpOnly, SameSite=Strict cookie for 30 days after the last visit; the Engine stores its
+  hash in `oauth_tokens` (type `web`). It is not a bearer token, and
+  `issue-service-token.ts --revoke-sign-ins` ends it with every other sign-in.
+- **What it can do.** The page calls the same MCP tools as any client, at `/app/api/mcp`,
+  with the full tool surface. A call its chat model chose carries the chat-model mark, so
+  the rules for chat clients apply to it.
+- **The Curator.** With `WEB_APP_CURATOR_TOKEN` set, `/app/api/curator` passes the app's MCP
+  messages to the Curator with that token, which the browser never sees. Mint it in
+  `packages/curator`:
+  `npx tsx scripts/issue-service-token.ts --name web-app --scope curate:read,curate:trigger`.
+  The installer does this on a new install.
+- **Models.** `/app/api/model` streams a chat turn to the provider of the chosen catalog
+  model and adds the Engine's own provider key. Only the providers' chat endpoints are
+  allowed, and the keys never reach the browser.
+- **Content security.** The page loads scripts, images and connections from the Engine only.
+  An image in a note or a model's reply that points at another site is not fetched.
+
 ## Configuration
 
 Configuration is split into bootstrap/secrets and validated settings notes.
@@ -676,14 +706,27 @@ The registered surface spans:
   and companies that changed since the home's last build, which is why its `wiki_status`
   reads behind (#781).
 - **Memory:** create, read, update, expire or purge, list with an optional full-text
-  or meaning-based (`search_mode: "semantic"`) query, near-pair discovery,
-  consolidation replay, and Markdown-projection refresh. `get-node` and
+  or meaning-based (`search_mode: "semantic"`) query, and
+  Markdown-projection refresh. `list-memories` with a `question`
+  (and optionally the `context` before it and the `open_note`) returns what that question needs: the
+  memories that always show, the rules that may apply, the memories closest to it, and the closest
+  dated lines of the user's own notes to check them against. The suite's chats ask it at every message
+  ([what a question gets](../../docs/memories-explained.md#what-a-question-gets)). `update-memory` with
+  `always_show: true` has a memory shown whatever is asked (at most 20). `get-node` and
   `project-evidence` take `include_memories: true` to return the memories that bear on
   what is read, each with its source. Two memories about different things of one kind
   (each with a linked subject of that kind, the vault owner's own companies left out,
   none shared) never merge: create leaves such a look-alike out of its comparison and says
-  so in `kept_apart`, the replay does the same, and `list-memory-near-pairs` marks the pair
-  `subjects_apart` (#718).
+  so in `kept_apart`, and the nightly check never merges the two (#718). What the user themselves says is final: a create, update or
+  expire call with `owner_words` (their exact words) marks the memory `owner_word`, and from
+  then on nothing but their word changes, ends, retires or purges it (`CONFLICT` with
+  `owner_settled`). A statement they retired or corrected is not saved again in the same words (`ruled_out`), nor is
+  one they said is over from an older source (`over`).
+  When a newer source disagrees both are kept and the memory carries `open_question`, for the
+  user to be asked; so does any memory the nightly check could not settle. `list-memories` with
+  `owner_word: "open"` lists them all. Editing the memory
+  note is their word too. The suite's own chats check each quote against what the user typed
+  and keep the whole sentence; a client that signs in is trusted to quote them.
 - **Application state:** boards, conversations, document links, settings, model
   discovery/addition, model price refresh (`refresh-model-pricing`, see
   [Refreshing model prices](#refreshing-model-prices)), and prompt defaults.
@@ -1173,6 +1216,7 @@ a row that was fixed is smaller the next time, or has moved to `clear`.
 | `unclaimed-fields` | Typed notes with a field none of their kinds claims (Obsidian's own `aliases`, `tags` and `cssclasses` are not counted) |
 | `missing-notes` | Notes with a link, in the text or in a field, to a note that does not exist. A link left unresolved although a note by that name exists (two notes share the name, or it is of another kind than the field takes) is not counted. `find-missing-nodes` lists the names in full, and adds names written as plain text in the people and company fields, which this row does not count |
 | `duplicates` | Notes with the same text as another note: the notes `find-duplicate-nodes` puts in its exact groups with no arguments. Near copies are left to that tool. The row reads every note, past the 50,000 the tool reads in one call |
+| `leftover-wiki-pages` | Pages of a second wiki for one note, left when two notes that each had a wiki are merged in Obsidian: the homes that are not the note's wiki, and their sub-pages. This is the one row that counts wiki pages, since nothing updates these |
 
 - **Each row** has `notes` (notes affected) `out_of` (notes the check looked at), `why`,
   `examples` and `next`. An example is a note, or a value with the notes that carry it:
@@ -1333,7 +1377,9 @@ the whole merge with `undo-operations`.
     added (`fields.combined`).
   - Where both hold different values, the kept note's stays, and `fields.conflicts`
     shows both. `set_fields` chooses another value, and can set or remove (`null`) any
-    other field.
+    other field. Where the other value holds a link in a field no kind defines, `written`
+    gives it with its brackets, a link to a merged note already naming the kept one: pass
+    that, since the bare `value` would be saved as plain text.
   - Text the kept note's file holds that the Engine did not take (a value that fails
     its field's rules) counts as the kept note's value, whether the database holds
     nothing for the field or its value from before: the field is left alone, and a
@@ -1365,11 +1411,26 @@ the whole merge with `undo-operations`.
   - **Left alone:** a field of a linking note whose file holds text there that the Engine
     did not take. Rewriting it would replace what was typed, so it is listed in
     `links.fields_left_alone` with a warning, and its stored link is not repointed.
+- **Wikis and dossiers** (`wiki`). Wikis are not combined: a wiki is built from its note's
+  evidence, which is the kept note's after the merge, so one is kept and can be refreshed.
+  - **Both have one:** the merged note's wiki pages are deleted with it (`wiki.removed`).
+    `pinned` and `own_text` mark a page that is pinned or holds text outside its marked
+    sections, which no rebuild brings back. An edit inside a section is not detected. A link to the
+    removed home names the kept note's home; a link to a removed sub-page is left naming
+    no note, and `wiki.links_left` counts the notes that have one.
+  - **Only a merged note has one:** its pages become the kept note's wiki, under the titles
+    they have (`wiki.moved`). With several merged notes, the first that has a wiki gives it.
+    The Curator does not maintain it until `create-project-wiki` registers the kept note.
+  - **The kept wiki is not refreshed.** It reads `behind` until it is. The Curator drops the
+    merged project's registration within about 15 minutes (see its README).
+  - **A merge made in Obsidian** reaches the Engine as file edits, so both wikis then belong
+    to the kept note. The one named after it (`<title> Wiki` or `<title> Dossier`) is its
+    wiki, or the newest when neither is. The clean-up report lists the other's pages.
 - **Also moved to the kept note** (`moved`): memories scoped to or drawn from a merged
   note, and boards, conversations and transcripts linked to one. Deleting a note expires
   its memories; a merged note's text lives on, so its memories do too.
-- **One undo** restores the removed notes and their files, the kept note and every
-  rewritten link. It does not move memories, boards, conversations or transcripts back.
+- **One undo** restores the removed notes and wiki pages and their files, the kept note and
+  every rewritten link. It does not move memories, boards, conversations or transcripts back.
 - **Refused:**
   - a wiki page, a settings note, the memory note or the journal, as either side;
   - a merge while one of its notes, or a note that links to them, has an edit the Engine
@@ -1746,6 +1807,13 @@ than one:
   },
   "limit": 25
 }
+```
+
+It is also how to ask for notes of several types. A `types` list means nodes that have every type in
+it, so `["task", "project"]` finds only notes that are both; tasks and projects together are:
+
+```json
+{ "where": { "any": [{ "types": ["task"] }, { "types": ["project"] }] } }
 ```
 
 Each node is a nonempty ordinary filter leaf or exactly one `all`/`any` group.

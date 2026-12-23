@@ -1,0 +1,47 @@
+{
+  "name": "@vault/web-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The Remembrancer web app: a full client for the browser, served by the Engine at /app.",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json && node build.mjs",
+    "dev": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "~6.8.1",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.38.6",
+    "@lezer/highlight": "^1.2.5",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.0.0",
+    "@types/node": "^25.6.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vault/board-core": "^0.1.0",
+    "@vault/chat-core": "^0.1.0",
+    "@vault/chat-ui": "^0.1.0",
+    "@vault/client-core": "^0.1.0",
+    "@vault/conversation-core": "^0.1.0",
+    "@vault/query-core": "^0.1.0",
+    "@vault/settings-registry": "^0.1.0",
+    "@vault/viz-ui": "^0.1.0",
+    "ai": "^7.0.37",
+    "jsdom": "^26.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^6.0.2",
+    "vite": "^6.4.2",
+    "vitest": "^4.1.4"
+  }
+}

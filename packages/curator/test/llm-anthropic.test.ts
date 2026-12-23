@@ -18,6 +18,7 @@ import {
   AnthropicLlmClient,
   acceptsForcedToolChoice,
   anthropicProviderPayloadChars,
+  buildAnthropicParams,
 } from '../src/llm/anthropic.js';
 import { StructuredCallFailure, type StructuredCallRequest } from '../src/llm/types.js';
 import { ProviderLimits, ProviderSpendLimitError } from '../src/provider-limits.js';
@@ -89,6 +90,20 @@ describe('AnthropicLlmClient', () => {
       'claude-mythos-5-2', 'claude-opus-6']) {
       expect(acceptsForcedToolChoice(model), model).toBe(false);
     }
+  });
+
+  it('says how much to think only to a model that thinks by itself, and then asks for the tool instead of forcing it', async () => {
+    for (const model of ['claude-haiku-5-5', 'claude-sonnet-5', 'claude-opus-5-6', 'claude-fable-5-2', 'claude-haiku-6']) {
+      const params = buildAnthropicParams({ ...req, model, effort: 'low' });
+      expect(params, model).toMatchObject({ tool_choice: { type: 'auto' }, output_config: { effort: 'low' } });
+      expect(params.system, model).toHaveLength(2);
+    }
+    // Every other model's request, and every request without an effort, is what it was.
+    for (const model of ['claude-sonnet-4-6', 'claude-opus-4-8', 'claude-haiku-4-5', 'claude-opus-4-1-20250805', 'claude-3-5-haiku-20241022']) {
+      expect(buildAnthropicParams({ ...req, model, effort: 'low' }), model).toEqual(buildAnthropicParams({ ...req, model }));
+    }
+    expect(buildAnthropicParams({ ...req, model: 'claude-haiku-5-5' })).toMatchObject({ tool_choice: { type: 'tool' } });
+    expect(buildAnthropicParams({ ...req, model: 'claude-haiku-5-5' })).not.toHaveProperty('output_config');
   });
 
   it('throws when no matching tool_use block comes back', async () => {
@@ -219,6 +234,15 @@ describe('AnthropicLlmClient', () => {
     expect(`${(error as Error).message}\n${(error as Error).stack}\n${inspect(error)}`).not.toContain(marker);
     expect(create).toHaveBeenCalledTimes(1);
     expect((create as Mock).mock.calls[0]?.[1]).toEqual({ maxRetries: 0 });
+  });
+
+  it('does not take a tool call cut off at the limit for a whole answer', async () => {
+    const { client } = fakeAnthropic({
+      stop_reason: 'max_tokens',
+      content: [{ type: 'tool_use', id: 't', name: req.toolName, input: { facts: [] } }],
+      usage: { input_tokens: 10, output_tokens: 4000 },
+    });
+    await expect(new AnthropicLlmClient(client).structuredCall(req)).rejects.toMatchObject({ reason: 'truncated', usage: { output: 4000 } });
   });
 
   it('rejects a truncated fail-closed tool response with exact billed usage', async () => {

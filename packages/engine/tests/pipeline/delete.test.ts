@@ -251,6 +251,20 @@ describe('executeDeletion', () => {
     expect(un.expired_at).toBeNull();
   });
 
+  it('keeps a memory the owner settled when its source note goes, except one filed on the note itself', () => {
+    seedNode(db, 'n1', 'a.md', 'A');
+    const settle = (id: number) => db.prepare('UPDATE memories SET owner_word_json = ? WHERE id = ?')
+      .run(JSON.stringify({ at: '2026-06-01T00:00:00.000Z', act: 'confirmed', via: 'memory note' }), id);
+    const linked = seedMemory(db, { scope: 'vault', evidence_node_id: 'n1', content: 'settled fact' });
+    const scoped = seedMemory(db, { scope: 'node', node_id: 'n1', content: 'about the note' });
+    settle(linked); settle(scoped);
+    const result = executeDeletion(db, writeLock, vaultPath, { source: 'tool', node_id: 'n1', file_path: 'a.md', unlink_file: false });
+    expect(result.memories_expired).toBe(1);
+    const expiry = (id: number) => (db.prepare('SELECT expire_reason FROM memories WHERE id = ?').get(id) as { expire_reason: string | null }).expire_reason;
+    expect(expiry(linked)).toBeNull();
+    expect(expiry(scoped)).toBe('source-deleted');
+  });
+
   it('deleting the Settings/Memories.md projection keeps the memories edited there (#300)', () => {
     seedNode(db, 'proj', 'Settings/Memories.md', 'Memories');
     db.prepare('INSERT INTO node_fields (node_id, field_name, value_text, source) VALUES (?, ?, ?, ?)')

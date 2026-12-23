@@ -8,6 +8,11 @@ export interface LlmStreamDeps {
   allowedHosts?: string[];
   /** Injectable for tests; defaults to UPSTREAM_INACTIVITY_MS. */
   inactivityMs?: number;
+  /**
+   * Last word on the request headers, for a caller whose key the Engine holds (the web app,
+   * src/web-app/model-access.ts). Returning a status refuses the request.
+   */
+  prepare?: (target: URL, headers: Record<string, string>) => { headers: Record<string, string> } | { status: number; error: string };
 }
 
 /**
@@ -55,6 +60,16 @@ export function createLlmStreamHandler(deps: LlmStreamDeps = {}): (req: Request,
       return;
     }
 
+    let headers = (envelope.headers ?? {}) as Record<string, string>;
+    if (deps.prepare) {
+      const prepared = deps.prepare(target, headers);
+      if ('status' in prepared) {
+        res.status(prepared.status).json({ error: prepared.error });
+        return;
+      }
+      headers = prepared.headers;
+    }
+
     const controller = new AbortController();
     // Wire the abort BEFORE the await so a disconnect during connect still aborts.
     res.on('close', () => controller.abort());
@@ -80,7 +95,7 @@ export function createLlmStreamHandler(deps: LlmStreamDeps = {}): (req: Request,
       try {
         upstream = await fetchImpl(envelope.url, {
           method: 'POST',
-          headers: (envelope.headers ?? {}) as Record<string, string>,
+          headers,
           body: typeof envelope.body === 'string' ? envelope.body : JSON.stringify(envelope.body ?? {}),
           // The allowlist covers the host that was asked for. A redirect would lead somewhere it
           // never checked, so a redirect is an error.

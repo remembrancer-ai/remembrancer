@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { LinkCountKind, LinkCountOp, LinkCountRule, Schema, SchemaField } from '@vault/query-core';
+import type { LinkCountKind, LinkCountOp, LinkCountRule, Schema, SchemaField, StripState } from '@vault/query-core';
 import { LINK_COUNT_HINT, LINK_COUNT_KINDS, LINK_COUNT_OPS, LINK_COUNT_OP_SYMBOL, linkCountRuleCount, summarizeFragment, withLinkCountRule } from '@vault/query-core';
 import { Icon, type IconName } from './icon.js';
 import type { TableSort, VizKind, VizSpec } from './viz-spec.js';
-import { VIZ_KINDS, SORT_OPTIONS, columnLabel, sortOptionKey, specForTypeChange, tableSortLabel } from './viz-spec.js';
+import { VIZ_KINDS, SORT_OPTIONS, columnLabel, sortOptionKey, specForTypeChange, specWithTypes, tableSortLabel } from './viz-spec.js';
 import type { VizQueryVM } from './use-viz-query.js';
 import { useDismissOnOutside } from './use-dismiss-on-outside.js';
 import { TypeLockChip } from './TypeLockChip.js';
@@ -50,7 +50,7 @@ type Pop = 'layout' | 'results' | 'sort' | 'filter' | 'properties' | 'more';
 
 /** Number of active filters shown on the Filter button's badge. */
 export function activeFilterCount(vm: VizQueryVM): number {
-  return (vm.lockedType ? 1 : 0) + vm.chips.length + vm.fragments.length + (vm.strip.title_contains.trim() ? 1 : 0)
+  return (vm.types.length > 0 ? 1 : 0) + vm.chips.length + vm.fragments.length + (vm.strip.title_contains.trim() ? 1 : 0) + (vm.strip.path_prefix ? 1 : 0)
     + linkCountRuleCount(vm.strip.link_counts);
 }
 
@@ -62,12 +62,18 @@ const FIRST_COUNT: Record<LinkCountOp, number> = { lte: 1, eq: 0, gte: 1 };
 const FILTER_ROW_LABEL: Record<LinkCountKind, string> = { incoming: 'links in', outgoing: 'links out', unresolved: 'unresolved' };
 
 /** The filters "+ filter" adds beside the type's fields (#617), in the order their rows show. */
-type BuiltinFilter = 'title' | LinkCountKind;
-const BUILTIN_FILTERS: readonly BuiltinFilter[] = ['title', ...LINK_COUNT_KINDS];
+type BuiltinFilter = 'title' | 'folder' | LinkCountKind;
+const BUILTIN_FILTERS: readonly BuiltinFilter[] = ['title', 'folder', ...LINK_COUNT_KINDS];
 const BUILTIN_MENU_LABEL: Record<BuiltinFilter, string> = {
-  title: 'title contains', incoming: 'links in', outgoing: 'links out', unresolved: 'unresolved links',
+  title: 'title contains', folder: 'folder', incoming: 'links in', outgoing: 'links out', unresolved: 'unresolved links',
 };
 const isBuiltinFilter = (key: string): key is BuiltinFilter => (BUILTIN_FILTERS as readonly string[]).includes(key);
+
+/** The strip with its folder set; none is no key at all, as a view saved without one has. */
+function withFolder(strip: StripState, folder: string): StripState {
+  const { path_prefix: _was, ...rest } = strip;
+  return folder === '' ? rest : { ...rest, path_prefix: folder };
+}
 
 /** A built-in row's ×: removes the row and clears its filter. */
 function RemoveRowButton({ label, onClick }: { label: string; onClick: () => void }) {
@@ -172,9 +178,9 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
   const linkFragment = vm?.fragments.find((f) => f.key === 'link_counts');
   // A link_counts filter the rows can't show (a rel_type, two comparisons on one count) stays a
   // caller chip in their place, and the link rows aren't offered until it is removed.
-  const builtinOffered = (row: BuiltinFilter) => row === 'title' || !linkFragment;
+  const builtinOffered = (row: BuiltinFilter) => row === 'title' || row === 'folder' || !linkFragment;
   const builtinSet = (row: BuiltinFilter) =>
-    !!vm && (row === 'title' ? vm.strip.title_contains !== '' : !!vm.strip.link_counts?.[row]);
+    !!vm && (row === 'title' ? vm.strip.title_contains !== '' : row === 'folder' ? !!vm.strip.path_prefix : !!vm.strip.link_counts?.[row]);
   const shownRows = new Set(BUILTIN_FILTERS.filter((r) => builtinOffered(r) && (keptRows.has(r) || builtinSet(r))));
   const addRow = (row: BuiltinFilter) => { keepRow(row); setFocusRow(row); };
   const removeRow = (row: BuiltinFilter) => {
@@ -182,6 +188,7 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
     if (!vm || !builtinSet(row)) return;
     vm.setStrip(row === 'title'
       ? { ...vm.strip, title_contains: '' }
+      : row === 'folder' ? withFolder(vm.strip, '')
       : { ...vm.strip, link_counts: withLinkCountRule(vm.strip.link_counts, row, undefined) });
   };
   const resultsText = `${shown}${total > shown ? ` of ${total}` : ''} ${shown === 1 && total <= 1 ? 'result' : 'results'}`;
@@ -421,14 +428,16 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                 <div className="viz-pop-title">All the following are true</div>
                 <div className="viz-filter-row">
                   <span className="viz-filter-prop">type</span>
-                  <span className="viz-filter-op">is</span>
+                  <span className="viz-filter-op">{vm.types.length > 1 ? 'is any of' : 'is'}</span>
                   <TypeLockChip
                     lockedType={vm.lockedType}
+                    types={vm.types}
                     availableTypes={query.availableTypes}
                     counts={query.typeCounts}
                     // Bypasses vm.dispatch on purpose: writing the new spec re-inits useVizQuery from
                     // spec.query (clearing chips/strip for the new type) — the desired type-switch reset.
                     onPick={(t) => query.onSpecChange(specForTypeChange(query.spec, t))}
+                    onToggle={vm.fragments.some((f) => f.key === 'where') ? undefined : (t) => query.onSpecChange(specWithTypes(query.spec, vm.types.includes(t) ? vm.types.filter((x) => x !== t) : [...vm.types, t]))}
                     onUnlock={() => vm.setTypeLock(null)}
                   />
                 </div>
@@ -445,6 +454,21 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                       onChange={(e) => { keepRow('title'); vm.setStrip({ ...vm.strip, title_contains: e.target.value }); }}
                     />
                     <RemoveRowButton label="title contains" onClick={() => removeRow('title')} />
+                  </div>
+                )}
+                {shownRows.has('folder') && (
+                  <div className="viz-filter-row">
+                    <span className="viz-filter-prop">folder</span>
+                    <span className="viz-filter-op" title="Notes whose path starts with this, subfolders included">starts with</span>
+                    <input
+                      aria-label="folder"
+                      type="text"
+                      placeholder="Projects/"
+                      autoFocus={focusRow === 'folder'}
+                      value={vm.strip.path_prefix ?? ''}
+                      onChange={(e) => { keepRow('folder'); vm.setStrip(withFolder(vm.strip, e.target.value)); }}
+                    />
+                    <RemoveRowButton label="folder" onClick={() => removeRow('folder')} />
                   </div>
                 )}
                 {linkFragment ? (
@@ -475,9 +499,9 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                     onRemove={() => removeRow(kind)}
                   />
                 ))}
-                {/* Also on a view with no type, where "+ filter" offers only the four built-in filters. */}
+                {/* Also on a view with no type, where "+ filter" offers only the built-in filters. */}
                 <FieldChips
-                  schema={query.schema}
+                  schema={vm.schema}
                   chips={vm.chips}
                   addableFields={query.addableSchemaFields}
                   fragments={vm.fragments.filter((f) => f.key !== 'link_counts')}
@@ -488,7 +512,7 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                   extraAddOptions={BUILTIN_FILTERS.filter((r) => builtinOffered(r) && !shownRows.has(r)).map((r) => ({
                     key: r,
                     label: BUILTIN_MENU_LABEL[r],
-                    hint: r === 'title' ? undefined : LINK_COUNT_HINT[r],
+                    hint: r === 'title' ? undefined : r === 'folder' ? 'Notes in a folder, subfolders included' : LINK_COUNT_HINT[r],
                   }))}
                   onAddExtra={(key) => { if (isBuiltinFilter(key)) addRow(key); }}
                 />

@@ -186,15 +186,20 @@ describe('expire-memory', () => {
 });
 
 describe('contradict verdict records expire_reason (v3)', () => {
-  it("consolidator 'contradict' stamps the loser with expire_reason=contradicted", async () => {
+  it("consolidator 'contradict' ends the loser: live, with an end date and the verdict's reason in its history (#903)", async () => {
     const { server, db } = makeMemoriesServer({
       embedder: bandEmbedder(), consolidator: fakeConsolidator({ operation: 'contradict', target_id: 1, reason: 'changed' }),
     });
     await callTool(server, 'create-memory', { evidence: EV, source: 'chat', content: 'GRAY old fact' });
     const res = await callTool(server, 'create-memory', { evidence: EV, source: 'chat', content: 'GRAY new fact' });
     expect(res.data.operation).toBe('contradict');
-    const loser = db.prepare('SELECT expire_reason FROM memories WHERE id = 1').get() as { expire_reason: string | null };
-    expect(loser.expire_reason).toBe('contradicted');
+    const loser = db.prepare('SELECT expired_at, expire_reason, invalid_at, superseded_by FROM memories WHERE id = 1').get() as {
+      expired_at: string | null; expire_reason: string | null; invalid_at: string | null; superseded_by: number | null;
+    };
+    expect(loser).toMatchObject({ expired_at: null, expire_reason: null, superseded_by: res.data.id });
+    expect(loser.invalid_at).not.toBeNull();
+    const history = db.prepare("SELECT change, reason FROM memory_history WHERE memory_id = 1").all();
+    expect(history).toEqual([{ change: 'ended', reason: 'changed' }]);
     db.close();
   });
 });
@@ -205,8 +210,9 @@ describe('update and contradict from an earlier note (#349)', () => {
     if (date) db.prepare("INSERT INTO node_fields (node_id, field_name, value_date) VALUES (?, 'date', ?)").run(id, date);
   }
   const fromNote = (nodeId: string) => ({ kind: 'note', node_id: nodeId, hash: 'h' }) as const;
+  // Current: live and not ended. A contradiction ends the loser and keeps it live (#903).
   const liveIds = (db: Database.Database) =>
-    (db.prepare('SELECT id FROM memories WHERE expired_at IS NULL ORDER BY id').all() as Array<{ id: number }>).map((r) => r.id);
+    (db.prepare('SELECT id FROM memories WHERE expired_at IS NULL AND invalid_at IS NULL ORDER BY id').all() as Array<{ id: number }>).map((r) => r.id);
 
   async function pair(operation: 'update' | 'contradict', existing: Record<string, unknown>, incoming: Record<string, unknown>, notes: (db: Database.Database) => void) {
     const { server, db } = makeMemoriesServer({
@@ -257,6 +263,17 @@ describe('update and contradict from an earlier note (#349)', () => {
     expect(res.data.superseded).toEqual([]);
     expect(res.data.valid_at).toBe('2026-03-01T00:00:00.000Z');
     expect(liveIds(db)).toEqual([1, res.data.id]);
+    db.close();
+  });
+
+  it.each([['now', 'contradict'], ['before its last edit', 'add']] as const)('a contradict from the same note replaces when that is what it says now: %s (Codex, #930)', async (reading, operation) => {
+    const reads = { now: 'h3', 'before its last edit': 'h1' }[reading];
+    const { db, res } = await pair('contradict', { ...fromNote('a'), hash: 'h2' }, { ...fromNote('a'), hash: reads }, (d) => {
+      sameDay(d);
+      d.prepare("UPDATE nodes SET content_hash = 'h3' WHERE id = 'a'").run();
+    });
+    expect(res.data.operation).toBe(operation);
+    expect(liveIds(db)).toEqual(operation === 'add' ? [1, res.data.id] : [res.data.id]);
     db.close();
   });
 

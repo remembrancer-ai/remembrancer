@@ -1,4 +1,4 @@
-import { estimateCostUsdWith } from '@vault/pricing';
+import { callCostUsdWith } from '@vault/pricing';
 import { isBudgetRefusal } from '../budget.js';
 import { safeDiagnostics } from '../llm/diagnostics.js';
 import { StructuredCallFailure, type LlmClient } from '../llm/types.js';
@@ -19,7 +19,7 @@ function callCostUsd(result: Awaited<ReturnType<LlmClient['structuredCall']>>, p
     return responses.reduce((sum, response) => sum + response.providerCostUsd!, 0);
   }
   if (result.usageKnown === false || pricing === null) return null;
-  return estimateCostUsdWith(pricing, result.usage);
+  return callCostUsdWith(pricing, result.usage);
 }
 
 /**
@@ -41,7 +41,7 @@ function failedCallCost(error: unknown, pricing: Pricing): { sent: boolean; usd:
   if (responses.length > 0 && responses.every(response => response.providerCostUsd !== undefined)) {
     return { sent: true, usd: responses.reduce((sum, response) => sum + response.providerCostUsd!, 0) };
   }
-  if (error.usage !== undefined) return { sent: true, usd: pricing === null ? null : estimateCostUsdWith(pricing, error.usage) };
+  if (error.usage !== undefined) return { sent: true, usd: pricing === null ? null : callCostUsdWith(pricing, error.usage) };
   // The provider's own HTTP error answer, and nothing else: it billed nothing.
   const answeredOnly = diagnostics !== undefined && responses.length === 0 && diagnostics.adapterAttempts === 1
     && diagnostics.failure?.status !== undefined;

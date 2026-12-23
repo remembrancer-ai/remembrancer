@@ -75,6 +75,14 @@ describe('flattenTranscript', () => {
     expect(flattenTranscript([msg('system', [{ type: 'text', text: 'ignored' }])]).turns).toEqual([]);
   });
 
+  it('counts tool calls and files apart from the other parts it drops', () => {
+    const r = flattenTranscript([
+      msg('user', [{ type: 'text', text: 'read this' }, { type: 'file', url: 'x' }]),
+      msg('assistant', [{ type: 'reasoning', text: 'hm' }, { type: 'step-start' }, { type: 'dynamic-tool', output: {} }, { type: 'tool-query-nodes', output: {} }, { type: 'text', text: 'done' }]),
+    ]);
+    expect(r).toMatchObject({ droppedParts: 5, toolParts: 3 });
+  });
+
   it('skips empty and whitespace-only text parts without counting them as dropped', () => {
     const r = flattenTranscript([msg('user', [{ type: 'text', text: '   ' }])]);
     expect(r.turns).toEqual([]);

@@ -40,7 +40,7 @@ export interface CuratorSettings {
   conversationCaptureModel: string | null; conversationCapturePlannerMaxTokens: number;
   conversationCaptureCoverageModel: string | null; conversationCaptureCoverageMaxTokens: number;
   conversationCaptureComposerMaxTokens: number;
-  reverifyEnabled: boolean; reconcileEnabled: boolean; reconcilePairCap: number; reconcileModel: string | null;
+  memoryCheckEnabled: boolean; memoryCheckModel: string | null; memoryDailyBudgetCents: number;
   orgSweepEnabled: boolean; orgTypePaths: string[]; orgTypeExcludePaths: string[]; orgMoveEnabled: boolean; orgMovePaths: string[]; orgMovePin: string[];
   orgTypeExclude: string[]; orgTypeCap: number; orgMoveCap: number; orgSweepMaxTokens: number; orgSweepModel: string | null;
   linkSweepEnabled: boolean; linkSweepMode: 'report' | 'apply'; linkSweepBacklog: 'fewest-links' | 'off'; linkSweepSchedule: 'daily' | 'timer'; linkSweepQuietMinutes: number;
@@ -249,7 +249,7 @@ export const CURATOR_DESCRIPTORS: SettingDescriptor[] = [
   list('memorySweepPaths', [], 'CURATOR_MEMORY_SWEEP_PATHS',
     'Allowlisted path prefixes for the memory sweep.'),
   n('memorySweepCap', 10, 'CURATOR_MEMORY_SWEEP_CAP',
-    'Per-run cap on persisted facts. Note-granular: a note that would exceed it is deferred whole to the next run.'),
+    'While memoryCheckEnabled is off. Per-run cap on persisted facts. Note-granular: a note that would exceed it is deferred whole to the next run.'),
   { key: 'memorySweepExtractionCap', domain: D, type: { kind: 'int', min: 1 }, default: 50, reload: 'next-use',
     description: 'Per-run cap on extraction calls, one per changed note. Notes arrive newest first, so a backlog drains over several runs; raise it to clear a backlog in one run.' },
   n('memorySweepNoteCap', 3, 'CURATOR_MEMORY_SWEEP_NOTE_CAP',
@@ -275,14 +275,12 @@ export const CURATOR_DESCRIPTORS: SettingDescriptor[] = [
   nullModel('conversationSweepModel', 'CURATOR_CONVERSATION_SWEEP_MODEL',
     'Extraction model override for the conversation sweep — a Settings/Models/ catalog reference. null = use model.'),
   ...captureDescriptors,
-  { key: 'reverifyEnabled', domain: D, type: { kind: 'bool' }, default: true, reload: 'next-use',
-    description: 'Memories v3 §4a: when the memory or conversation sweep re-processes changed source content, previously extracted facts the model reports unsupported are expired (reason evidence-changed). Also implicitly gated by memorySweepEnabled and conversationSweepEnabled.' },
-  { key: 'reconcileEnabled', domain: D, type: { kind: 'bool' }, default: true, reload: 'next-use',
-    description: 'Memories v3 §4c: nightly cross-source memory reconciliation (duplicate/contradiction adjudication over embedding near-pairs). THE kill switch — set false to halt the reconciler without a deploy.' },
-  { key: 'reconcilePairCap', domain: D, type: { kind: 'int', min: 1 }, default: 10, reload: 'next-use',
-    description: 'Max near-pairs adjudicated per nightly reconciliation run (cost + blast-radius bound; the backlog drain lever).' },
-  { key: 'reconcileModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, inheritsFrom: 'model', reload: 'next-use',
-    description: 'Verdict model override for reconciliation — a Settings/Models/ catalog reference. null = use model.' },
+  { key: 'memoryCheckEnabled', domain: D, type: { kind: 'bool' }, default: false, reload: 'next-use',
+    description: 'The nightly memory check. Each night it reads the memories that new notes and chats bear on, then older ones, against the note or chat each came from and the newest notes about the same things. It keeps, rewords, ends or retires each one, or asks you; every change can be undone (check-memories). A new install starts with it on. An install from before it starts with it off: look at a preview first (check-memories), then turn it on. While it is on, a memory is no longer compared with the others by a model as it is saved. Off: that comparison is the only check, and check-memories runs when you ask.' },
+  { key: 'memoryCheckModel', domain: D, type: { kind: 'model-ref', nullable: true }, default: null, inheritsFrom: 'memorySweepModel', reload: 'next-use',
+    description: 'Model for the nightly memory check, a Settings/Models/ catalog reference. null uses memorySweepModel, then model. Measured on Claude Haiku 5.5, which Anthropic also takes in batches at half price; other models are asked one call at a time.' },
+  { key: 'memoryDailyBudgetCents', domain: D, type: { kind: 'int', min: 1 }, default: 30, reload: 'next-use',
+    description: 'Most the memory work may cost in a day, in cents, while memoryCheckEnabled is on: reading new notes and chats, then checking memories. What does not fit waits for the next night. It counts toward dailyBudgetCents too.' },
   { key: 'orgSweepEnabled', domain: D, type: { kind: 'bool' }, default: false, reload: 'next-use',
     envSeed: { var: 'CURATOR_ORG_SWEEP_ENABLED', parse: isTrue },
     description: 'Organization sweep (typing untyped nodes + re-filing misfiled ones) — OPT-IN master switch (enable only after inspecting a dry run).' },

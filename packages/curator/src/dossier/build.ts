@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { estimateCostUsdWith } from '@vault/pricing';
+import { callCostUsdWith } from '@vault/pricing';
 import type { ModelProvider } from '@vault/settings-registry';
 import { projectBuildKey } from '../background-builds.js';
 import { budgetRefusalDetail, isBudgetRefusal, isShutdownRefusal, worstCaseCallUsd } from '../budget.js';
@@ -276,18 +276,14 @@ function costOf(deps: CoreDeps, request: StructuredCallRequest, answer: RecentAn
   web: { readonly estimate: number; readonly bound: number } | null = null): CostEstimate {
   const pricing = catalogPricing(deps.config)(request.model);
   if (!pricing) return { priced: false, estimated_usd: null, worst_case_usd: null };
-  let estimated = estimateCostUsdWith(pricing, { input: Math.ceil(requestBytes(request) / BYTES_PER_TOKEN),
+  // The pages a build would add to the request (#745), not known before it searches: the estimate
+  // takes a typical size, the worst case every page at its cap, one token a byte.
+  let estimated = callCostUsdWith(pricing, { input: Math.ceil((requestBytes(request) + (web?.estimate ?? 0)) / BYTES_PER_TOKEN),
     output: Math.min(request.maxTokens, answer?.tokens ?? ESTIMATED_OUTPUT_TOKENS), cacheRead: 0, cacheWrite: 0 });
-  let worst = worstCaseCallUsd(request, pricing);
-  if (web !== null) {
-    // The pages a build would add to the request (#745), not known before it searches: the estimate
-    // takes a typical size, the worst case every page at its cap, one token a byte.
-    estimated += estimateCostUsdWith(pricing, { input: Math.ceil(web.estimate / BYTES_PER_TOKEN), output: 0, cacheRead: 0, cacheWrite: 0 });
-    worst += estimateCostUsdWith(pricing, { input: web.bound, output: 0, cacheRead: 0, cacheWrite: 0 });
-  }
+  let worst = worstCaseCallUsd(request, pricing, web?.bound);
   if (check !== null && check.rules.length > 0) {
     const empty = buildDossierRuleCheckRequest({ model: request.model, maxTokens: request.maxTokens, lines: [], rules: check.rules });
-    estimated += estimateCostUsdWith(pricing, { input: Math.ceil((requestBytes(empty) + ESTIMATED_LINES_BYTES) / BYTES_PER_TOKEN),
+    estimated += callCostUsdWith(pricing, { input: Math.ceil((requestBytes(empty) + ESTIMATED_LINES_BYTES) / BYTES_PER_TOKEN),
       output: Math.min(request.maxTokens, check.answer?.tokens ?? ESTIMATED_CHECK_OUTPUT_TOKENS), cacheRead: 0, cacheWrite: 0 });
     const largest = buildDossierRuleCheckRequest({ model: request.model, maxTokens: request.maxTokens,
       lines: [{ section: 'Who', text: 'x'.repeat(WORST_BYTES_PER_OUTPUT_TOKEN * request.maxTokens) }], rules: check.rules });

@@ -5,10 +5,9 @@
 // weeks, then read them and propose a threshold; turning it on is a separate step.
 //
 // While the Engine setting `memoryMergeScores` is `record`, this scores (in the embedder's worker,
-// `src/search/pair-scorer.ts`) and stores in `memory_merge_scores`:
-// - each candidate create-memory's merge model judged, beside the model's verdict;
-// - each pair list-memory-near-pairs lists, whose verdict the Curator keeps in its own
-//   `reconcile_ledger` under the same ordered ids.
+// `src/search/pair-scorer.ts`) and stores in `memory_merge_scores` each candidate create-memory's
+// merge model judged, beside the model's verdict. Rows of kind `near-pair` are from the nightly
+// comparison of similar memories, which the nightly check replaced.
 // It never changes a decision and never delays one: scoring runs after the caller has its answer,
 // one job at a time, and a failure is logged and dropped.
 
@@ -20,8 +19,6 @@ export type MergeScoresMode = 'off' | 'record';
 
 /** The most candidates of one create scored: the nearest, plus the verdict's target. */
 export const MERGE_SCORE_CANDIDATES = 10;
-/** The most near pairs scored from one listing; the rest wait for the next. */
-export const MERGE_SCORE_NEAR_PAIRS = 200;
 /** Jobs waiting beyond this are dropped: the trial must never build a backlog. */
 const MAX_QUEUED = 50;
 /** After a scoring failure (a model that won't download, say), score nothing for this long. */
@@ -38,14 +35,8 @@ export interface CreateMergeScore {
   targetId: number | null;
 }
 
-export interface NearPairMergeScore {
-  a: { id: number; content: string };
-  b: { id: number; content: string };
-  distance: number;
-}
-
 interface Row {
-  kind: 'create' | 'near-pair';
+  kind: 'create';
   memoryId: number | null;
   candidateId: number;
   distance: number;
@@ -82,25 +73,6 @@ export class MergeScoreRecorder {
       pair: [input.content, c.content],
     }));
     this.enqueue(() => rows);
-  }
-
-  recordNearPairs(pairs: ReadonlyArray<NearPairMergeScore>): void {
-    if (!this.on() || pairs.length === 0) return;
-    // Read which are scored already when the job runs, so a listing made twice before the first
-    // job finished scores each pair once.
-    this.enqueue(() => {
-      const scored = this.db.prepare(
-        "SELECT 1 FROM memory_merge_scores WHERE kind = 'near-pair' AND memory_id = ? AND candidate_id = ?",
-      );
-      const rows: Row[] = [];
-      for (const p of pairs) {
-        const [low, high] = p.a.id < p.b.id ? [p.a, p.b] : [p.b, p.a];
-        if (scored.get(low.id, high.id)) continue;
-        rows.push({ kind: 'near-pair', memoryId: low.id, candidateId: high.id, distance: p.distance, verdict: null, isTarget: null, pair: [low.content, high.content] });
-        if (rows.length >= MERGE_SCORE_NEAR_PAIRS) break;
-      }
-      return rows;
-    });
   }
 
   /** Resolves once every job queued so far has finished; for tests. */

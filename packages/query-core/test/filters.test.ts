@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { initialFilterState, buildFieldFilters, parseFieldFilters, parseJoinFilters, parseFieldFilterOps } from "../src/filters.js";
+import { initialFilterState, buildFieldFilters, filterOpOf, filterOpsFor, parseFieldFilters, parseJoinFilters, parseFieldFilterOps, withFilterOp } from "../src/filters.js";
 import type { Schema, SchemaField, FilterChip } from "../src/types.js";
 
 function field(name: string, p: Partial<SchemaField> & { type: SchemaField["type"] }): SchemaField {
@@ -186,14 +186,15 @@ describe("parseFieldFilterOps", () => {
     expect(parseFieldFilterOps(field("tags", { type: "list", list_item_type: "string" }), { includes: "x" }))
       .toEqual({ state: { value: "x" }, consumed: ["includes"] });
   });
-  it("text: contains, with eq fallback", () => {
+  it("text: contains, and eq as the exact match it is (#890)", () => {
     expect(parseFieldFilterOps(field("location", { type: "string" }), { contains: "zoom" }))
       .toEqual({ state: { contains: "zoom" }, consumed: ["contains"] });
     expect(parseFieldFilterOps(field("location", { type: "string" }), { eq: "zoom" }))
-      .toEqual({ state: { contains: "zoom" }, consumed: ["eq"] });
+      .toEqual({ state: { eq: "zoom" }, consumed: ["eq"] });
   });
   it("returns null when no expressible op is present", () => {
-    expect(parseFieldFilterOps(field("location", { type: "string" }), { ne: "x" })).toBeNull();
+    expect(parseFieldFilterOps(field("location", { type: "string" }), { includes: "x" })).toBeNull();
+    expect(parseFieldFilterOps(field("status", { type: "enum" }), { contains: "op" })).toBeNull();
     expect(parseFieldFilterOps(field("estimate", { type: "number" }), {})).toBeNull();
   });
   it("empty-string gte/lte is NOT chip-expressible (stays a caller fragment)", () => {
@@ -204,5 +205,106 @@ describe("parseFieldFilterOps", () => {
       .toEqual({ state: { min: "", max: "5" }, consumed: ["lte"] });
     expect(parseFieldFilterOps(field("estimate", { type: "number" }), { gte: 0 }))
       .toEqual({ state: { min: "0", max: "" }, consumed: ["gte"] });
+  });
+});
+
+describe("every comparison a view can hold has a row (#890)", () => {
+  /** The filter, as the row that holds it, and back out again. */
+  const roundTrip = (name: string, ops: Record<string, unknown>) => {
+    const chips = parseFieldFilters({ [name]: ops }, schema);
+    expect(chips, JSON.stringify(ops)).toHaveLength(1);
+    expect(buildFieldFilters(chips, schema).fields).toEqual({ [name]: ops });
+    return chips[0]!.state;
+  };
+
+  it("reads each one in and sends it back out unchanged", () => {
+    roundTrip("status", { one_of: ["open", "done"] });
+    roundTrip("status", { ne: "done" });
+    roundTrip("status", { exists: false });
+    roundTrip("due", { lt: "$today" }); // overdue, as the composer's prompt writes it
+    roundTrip("due", { gte: "$today", lt: "$today+7d" }); // the next seven days
+    roundTrip("due", { gt: "2026-01-01", lte: "2026-02-01" });
+    roundTrip("due", { eq: "$today" });
+    roundTrip("due", { ne: "2026-01-01" });
+    roundTrip("due", { exists: true });
+    roundTrip("estimate", { gt: 2, lt: 8 });
+    roundTrip("estimate", { eq: 0 });
+    roundTrip("estimate", { ne: 3 });
+    roundTrip("estimate", { exists: false });
+    roundTrip("estimate", { one_of: [1, 3.5] });
+    roundTrip("location", { eq: "Lisbon" });
+    roundTrip("location", { ne: "Lisbon" });
+    roundTrip("location", { one_of: ["Lisbon", "Porto"] });
+    roundTrip("location", { exists: true });
+    roundTrip("tags", { exists: false });
+    roundTrip("done", { exists: false });
+    roundTrip("project", { contains: "Atlas" });
+    roundTrip("project", { exists: false });
+  });
+
+  it("keeps an end that is left out of the range apart from one inside it", () => {
+    expect(roundTrip("due", { gte: "$today", lt: "$today+7d" })).toEqual({ gte: "$today", lte: "$today+7d", below: true });
+    expect(roundTrip("estimate", { gt: 2 })).toEqual({ min: "2", max: "", above: true });
+  });
+
+  it("'not yes' on a yes/no field is the no it means", () => {
+    expect(parseFieldFilterOps(field("done", { type: "boolean" }), { ne: true })).toEqual({ state: { eq: false }, consumed: ["ne"] });
+  });
+
+  it("a listed value the row couldn't give back exactly stays a caller chip: a comma in it, or spaces around it", () => {
+    expect(parseFieldFilterOps(field("location", { type: "string" }), { one_of: ["Lisbon, PT", "Porto"] })).toBeNull();
+    expect(parseFieldFilterOps(field("location", { type: "string" }), { one_of: [" Lisbon ", "Porto"] })).toBeNull();
+    expect(parseFieldFilterOps(field("location", { type: "string" }), { one_of: [" "] })).toBeNull();
+  });
+
+  it("an unfinished row filters nothing", () => {
+    const chips: FilterChip[] = [
+      { field: "status", state: { ne: "" } }, { field: "estimate", state: { eq: "" } },
+      { field: "location", state: { any: " , " } }, { field: "done", state: { eq: null } }, { field: "project", state: { exists: null, target: null, contains: "" } },
+    ];
+    expect(buildFieldFilters(chips, schema)).toEqual({ fields: {}, join_filters: [] });
+  });
+
+  it("every comparison a row offers is the one its state then holds, and keeps the value", () => {
+    for (const f of schema.fields) {
+      let state = initialFilterState(f);
+      for (const op of filterOpsFor(f)) {
+        state = withFilterOp(f, state, op);
+        expect(filterOpOf(f, state), `${f.name} ${op}`).toBe(op);
+      }
+    }
+    const status = schema.fields[0]!;
+    expect(withFilterOp(status, { one_of: ["done", "open"] }, "is_not")).toEqual({ ne: "done" });
+    expect(withFilterOp(status, { ne: "done" }, "any_of")).toEqual({ one_of: ["done"] });
+    expect(withFilterOp(field("location", { type: "string" }), { contains: "Lis" }, "is")).toEqual({ eq: "Lis" });
+  });
+});
+
+describe("a link that stands for a day filters as a date (#890)", () => {
+  const day = field("date", { type: "reference", reference_target: "daily-note", default_value: "$now:YYYY-MM-DD" });
+  const meeting: Schema = { name: "meeting", display_name: null, fields: [day] };
+
+  it("holds a range or one day, and goes back out unchanged", () => {
+    for (const ops of [{ gte: "$today-7d", lte: "$today" }, { eq: "$today" }, { exists: false }]) {
+      const chips = parseFieldFilters({ date: ops }, meeting);
+      expect(chips).toHaveLength(1);
+      expect(buildFieldFilters(chips, meeting)).toEqual({ fields: { date: ops }, join_filters: [] });
+    }
+    expect(initialFilterState(day)).toEqual({ gte: "", lte: "" });
+  });
+
+  it("leaves a saved filter on one picked daily note as it was, a chip that can be removed", () => {
+    const join = { rel_type: "date", target: { node_ids: ["n1"] } };
+    expect(parseJoinFilters([join], meeting)).toEqual({ chips: [], foreign: [join] });
+  });
+
+  it("a link filled in with the day its note was made or changed is one too, and one filled in with a time is not", () => {
+    const filled = (default_value: string) => initialFilterState(field("made", { type: "reference", reference_target: "daily-note", default_value }));
+    for (const day of ["$now", "$ctime", "$ctime:YYYY-MM-DD", "$mtime:YYYY-MM-DD"]) expect(filled(day), day).toEqual({ gte: "", lte: "" });
+    for (const other of ["$now:HH:mm", "$ctime:YYYY", "2026-12-20"]) expect(filled(other), other).toEqual({ exists: null, target: null });
+  });
+
+  it("a link to a daily note that isn't filled in with a day stays a link", () => {
+    expect(initialFilterState(field("published", { type: "reference", reference_target: "daily-note" }))).toEqual({ exists: null, target: null });
   });
 });

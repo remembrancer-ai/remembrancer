@@ -73,6 +73,10 @@ export interface Memory {
   evidence_kind?: string;
   /** The note it was drawn from, when the Engine gives it. */
   evidence_node_id?: string | null;
+  /** The owner's own word on it, which no automatic check changes (Engine `memories/owner-word.ts`). */
+  owner_word?: { at: string; act: string; words?: string; via: string };
+  /** A newer source that disagrees with their word: a question for them. */
+  open_question?: { since: string; says: string };
   /** Set by a build, not the Engine (#474 idea 4): when the memory was noted, the time its source
    *  states when it gives one (#773), and where it came from, as its line in a prompt shows them. */
   source_label?: string;

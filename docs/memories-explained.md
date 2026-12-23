@@ -21,9 +21,10 @@ Last checked against `main` at `2b58e3c9` on 2026-11-16.
   a rebuild or mark the wiki behind (it isn't part of `evidence_hash`, by decision); the next
   build sees it. With `projectHomeProvenanceEnabled` on (default off), each memory line is
   recorded in the home's and sub-pages' provenance.
-- **Who else reads them:** the Obsidian chat on every turn, MCP callers that ask for them
-  (`include_memories` on `get-node` and `project-evidence`, or `list-memories`), and the
-  sweeps, to skip what is already known.
+- **Who else reads them:** the Obsidian chat and the web app's chat at every message, each
+  message getting what it needs (see [What a question gets](#what-a-question-gets)); MCP callers
+  that ask for them (`list-memories` with the `question`, or `include_memories` on `get-node` and
+  `project-evidence`); and the conversation sweep, to skip what is already known.
 
 ## The flow
 
@@ -54,15 +55,15 @@ flowchart LR
   dedup -- "far (> 0.35)" --> store
   dedup -- "in between" --> consol --> store
 
-  reconcile["Nightly reconcile\nnear-pairs → expire loser"] --> store
+  check["Nightly check\neach memory beside its source\nand the newest notes"] --> store
   store --> projection["Settings/Memories.md\n(rewritten nightly)"]
 
   subgraph Readers
     wiki["Project wiki build\nincl. sub-pages"]
     topic["Topic wiki build\nincl. sub-pages"]
-    chatctx["Chat context\n≤ 6000 chars"]
+    chatctx["Chats, message by message\nlist-memories question"]
     mcpread["MCP reads\ninclude_memories, list-memories"]
-    sweeps["Sweeps' 'already known' lists"]
+    sweeps["Conversation sweep's\n'already known' list"]
   end
 
   store --> wiki
@@ -85,9 +86,16 @@ source and scope** (a node-scoped memory is only compared with memories on the s
 | Any MCP client | A `create-memory` / `update-memory` call (claude.ai, Claude Code) | Caller's | — | Whatever the caller sends (claude.ai's are `claude`), except that an OAuth-flow client may not create `curator` or `owner` memories (service tokens and local callers may). It may update, retire and purge them; what it writes is marked `changed_by` with the client (#532) |
 | `Settings/Memories.md` | The owner adds a `new:` block or edits one; ingested on a file event or at boot | — | — | source `owner`, evidence = the Memories.md note |
 | Wiki synthesis | Any project or topic build, if `memoryWriteEnabled` (default on); the home output may carry `memories[]` | The home model (no extra call) | `memoryWriteCap` 3 per build | source `curator`, scope = the wiki home, evidence `curation-run` |
-| Memory sweep | Nightly, after wiki work, if `memorySweepEnabled` | `memorySweepModel` (else `model`) | 50 extraction calls, 10 facts per run, 3 per note | source `curator`, scope `vault`, evidence = the note |
+| Memory sweep | Nightly, after wiki work, if `memorySweepEnabled` | `memorySweepModel` (else `model`) | 50 notes a night, 3 facts per note, and the day's 30 cents (with the check off, 10 facts per run) | source `curator`, scope `vault`, evidence = the note |
 | Extraction run | The Curator's `extract-memories` tool, over notes a caller chooses (#659); shares the sweep's ledger and call | `memorySweepModel` (else `model`) | The run's own dollar limit, which also pays for the Engine's consolidation checks; 3 facts per note unless the run asks for up to 10 | source `curator`, scope `vault`, evidence = the note |
 | Conversation sweep | Nightly, if `conversationSweepEnabled` (default off) | `conversationSweepModel` (else `model`) | 5 facts per run, 2 per conversation | source `curator`, scope `vault`, evidence `conversation` (bare id) |
+
+**When the nightly check runs, saving asks no model.** Only a statement that is already there word for
+word, or that the owner ruled out, is turned away. Everything else is saved at once, the reply names up
+to three memories close to it, and the nightly check settles them with the notes in front of it: first
+what a chat or a wiki build saved and what reads much like another memory, then the rest, newest first,
+as far as the night's money goes. This holds where the check has run in the last three days. Elsewhere, and for a statement that carries the
+owner's own words, consolidation runs as follows.
 
 **Consolidation.** This is the path when the Engine has an embedder and a consolidation model
 configured. Without an embedder it only rejects exact-text duplicates (with a
@@ -96,11 +104,14 @@ configured. Without an embedder it only rejects exact-text duplicates (with a
 When a new memory is close to an existing one of the same source and scope (cosine distance 0.06–0.35),
 the Engine asks `memoryConsolidationModel` whether to:
 - **add** it;
-- **noop**: nothing is written, the existing row comes back;
+- **noop**: nothing is written, the existing row comes back. For a new memory that adds nothing
+  worth keeping, also when it repeats an old one with less detail (#888): the old row keeps it;
 - **update**: new row, old one expired as superseded. Only for a new memory that says everything
   the old one says, because only the new text is kept;
-- **contradict**: new row, old one expired as contradicted. Only when the old one is no longer
-  true, not when both can be true at once.
+- **contradict**: new row, and the old one is ended, not retired (#903): it stays live, true
+  until the new memory's date (`invalid_at`), linked to it by `superseded_by`, and every reader
+  shows it as a past fact ("true until <day>"). Only when the old one is no longer true, not when
+  both can be true at once. A wrong verdict then costs a label, not a lost fact.
 
 The model sees each memory's source note: its title, its date and up to five projects it is
 filed under (#412). It is told that memories from notes under different projects, accounts,
@@ -116,9 +127,28 @@ on the same date stands, because it has to cover everything the old memory says.
 note's `date` field, else the last date in its title. An old memory drawn from a chat (the
 conversation sweep's) is dated by the day it was written, which is when the chat said it, so an
 older note's fact does not replace it either. A new memory from a chat is never held back, so a
-correction made in chat still replaces a note's memory. The nightly reconcile applies the same
-rule to a contradictory pair: a chat-drawn loser is dated by its write, and a survivor with no
-dated note is not held back.
+correction made in chat still replaces a note's memory.
+
+**Its sources, in their own words** (memory plan step 3). A memory rests on one source, in its
+`evidence_*` columns. `memory_sources` holds what more is known: a source's exact words
+(`quote`), who said it (`said_by`), how settled it was (`standing`: settled, planned or view) and
+what it covers (`reach`), and every further source that says the same.
+- **A repeat adds its source** to the memory that already says it, when it is the same statement or
+  the merge check judges it a noop, and changes nothing else about that memory. One refused only for
+  being close (another amount, say) adds none, and neither do statements the owner ruled out. An update's new row keeps the old one's sources, and so does the memory
+  kept of two repeats; a contradiction or a corrected text does not, since the old sources said
+  something else.
+- **It still goes with the source it rests on.** When that note is deleted, or no longer says it
+  (`expire-memory` with `evidence-changed`), the memory is retired as before, whatever other
+  sources it has.
+- **Reads** by `evidence_node_ids` and `project_of` find a memory by any of its sources, and
+  `get-memory` lists them, the one it rests on first. `evidence_node_id` finds only the memories
+  that rest on that note, which is what a changed note is checked against.
+- Memories from before this have the one source in their columns, which is what `get-memory` shows.
+
+**The last day it holds** (`until` on `create-memory`): a source that says when something ends ("on
+leave through January 9") gives that day, kept in `metadata.until` when it is not already past on
+the day it was noted. It is not `invalid_at`: the fact still holds. A new text has its own, or none.
 
 Closer than 0.06 is rejected as a duplicate; further than 0.35 is just added. Any failure
 falls back to add. The model's `valid_at` is kept only when it parses as a date, and is
@@ -127,9 +157,9 @@ stored as a UTC ISO timestamp.
 **Merge scores, a trial (#775).** With the Engine setting `memoryMergeScores` at `record` (default
 `off`), a local cross-encoder (`bge-reranker-base`, run in the embedder's worker and downloaded
 on first use) scores each pair the merge decision looks at, and the score is kept in
-`memory_merge_scores` beside the decision. That covers each candidate the consolidation model
-judged, with its verdict, and each pair `list-memory-near-pairs` hands the nightly reconcile, whose
-verdict the Curator keeps under the same ids. Nothing is decided by the score. Scoring runs after
+`memory_merge_scores` beside the decision, one for each candidate the consolidation model judged.
+Where the nightly check runs, few saves reach that model, so few are scored. Nothing is decided by the
+score. Scoring runs after
 the decision returns, and a failure is logged and stops scoring for an hour. The point is to read
 two weeks of real decisions against their scores and propose a threshold. Using the score is a
 separate change. On production's merge history the cross-encoder separated duplicates from
@@ -161,44 +191,89 @@ early 2018", "As of 2020"), and the note that mentions it can be years later. Ow
   2018 (as the source gives it), noted 2026-08-18". A memory dated only by its note shows
   "noted <day>". A past fact (#717) with a stated time shows it the same way, with when it
   stopped ("early 2018, until 2026-06-01"), and the time is never read as the start of a span.
-- **Kept as dated:** a new version keeps its own stated time or none, never the old memory's,
-  and the consolidation replay leaves a stated date alone.
+- **Kept as dated:** a new version keeps its own stated time or none, never the old memory's.
 - **Newest first is still the noted day:** lists, wikis, dossiers and chat keep their newest few
   by when the vault last heard each memory, so a long-standing fact is not pushed out (below).
 
-A memory added because the call failed is flagged in `memory_consolidation_pending`, and the
-caller gets a `MEMORY_CONSOLIDATION_FAILED` warning. The Curator's memory sweep stops if the
-warning says the Engine's key has hit its spend limit, and leaves the remaining notes for the
-next run. Its summary and the journal show how many memories that run added without merging,
-and how many are flagged in all. `replay-memory-consolidation` makes the decision later, for flagged memories or for
-every live memory created in a time window:
-- It goes in id order, comparing each memory with the older live memories of its source and
-  scope, using stored vectors, and applies what create would have done. A repeat is expired as
-  `duplicate-of:<id>`; an update or contradiction expires the older memory, unless the note
-  dates rule it out as they do in create. That keeps both and counts as `kept_both`.
-- It runs in the background (`start`, `status`, `stop`), and one failed call leaves a memory
-  flagged. Three failures in a row stop the run, which `after_id` resumes.
-- `dry_run` is the default and changes nothing, but its model calls are paid, so dry-run a
-  sample with `limit`. It tracks what a live run would expire and the fields it would edit, so
-  later memories in the run see them, but the verdicts are still an estimate, because the model
-  can answer differently. Spend is recorded on the Engine's account.
+A memory that reads almost like another is turned away as a repeat, unless it comes from the same note
+or chat as it reads now: a corrected date reads almost like the old one, so the call decides.
+
+A memory added because the call failed goes in line for the memory check, and the caller gets a
+`MEMORY_CONSOLIDATION_FAILED` warning. Where the check is off, the Curator's memory sweep stops if the
+warning says the Engine's key has hit its spend limit, and leaves the remaining notes for the next run.
 
 The consolidation call is recorded against whoever asked for the memory, through
 `create-memory`'s `usage` argument. The Curator passes its run, so the call counts in its
 ledger and its daily cap. Chat passes its conversation. A caller that passes nothing leaves
 the spend with the Engine. The Curator counts a noop as "already known", not as written.
 
-**Retiring without creating:**
-- **Nightly reconcile:** asks a model about near-identical pairs among the newest 1,500 live,
-  embedded memories, whatever their source or scope, and expires the loser (`duplicate-of:<id>`
-  or `contradicted`). The model sees each memory's source note (its title, its date and the
-  projects it is filed under), or `valid_at` without a dated note, and is told that memories
-  from different projects, accounts, people or products are usually distinct (#412). A
-  contradiction expires nothing unless the survivor's note is later than the loser's, or a
-  date is unknown. Otherwise both stay, and the pair is ledgered as `kept_both` until either
-  memory changes.
-- **Re-verify** (memory and conversation sweeps): expires facts the source no longer
-  supports (`evidence-changed`).
+**Ended facts (#903):** a memory whose fact was true and changed is ended rather than retired:
+it stays live (`expired_at` empty) with `invalid_at` set to when it stopped being true, and
+`superseded_by` names the memory that said so, when one did. Default reads return it, with its
+`invalid_at`; `as_of` reads return it only before that time. Wiki builds label it "true until
+<day>" and tell the model to write it as past; chat shows it "(true until <day>; past, not
+current)" and ranks an ended preference or rule with the rest; dossiers put it with the past
+facts, for History only. An ended rule is no longer a page's rule. An ended memory is never a
+merge candidate, so a fact said again is added, not dropped as a repeat.
+`expire-memory` `keep_readable: true` ends a memory (its `invalid_at` defaults to the superseding
+memory's date, else now; a date in the future is refused, since every reader would show the fact
+as past at once) and `reactivate: true` clears an end; each is kept in `memory_history`
+(`ended`, `reactivated`). A new version of an ended memory's text (`update-memory`, or an edit in
+the memory note) keeps its end. Retiring is for a memory that was never right or repeats another.
+Memories retired as contradicted before #903 are given the same state by `backfill-ended-facts`
+(preview by default): each comes back live and ended, its end the `invalid_at` it had, else the
+replacing memory's date (no later than the retirement), else the time it was retired, with
+`superseded_by` kept as it was. An `invalid_at` equal to the retirement time is ignored: older
+retirements stamped one, and it marks when a sweep ran, not when the fact changed. No end, here
+or when a fact is ended at all, falls before the memory's own `valid_at`: a replacement drawn
+from an older note would otherwise end a fact before a later note stated it. `retired_before` leaves out memories retired later, which were
+retired on purpose; `undo: true` retires again, as before, those nothing has changed since.
+
+**Changing without creating:**
+- **The nightly check** (`memoryCheckEnabled`, on by default in a new install; memory plan step 4). An
+  install from before it starts with it off, so that nobody's memories change, and nothing is spent at
+  night, before they have looked at a preview (`check-memories`). A small model reads a
+  memory beside its own source, the newest notes about the same thing, the nearest memories and what the
+  owner has said, and answers whether it still stands. The Engine then does one of these:
+
+  | Outcome | What happens |
+  | --- | --- |
+  | It stands | Nothing. It is checked again after 90 days, or 30 while chats still show it |
+  | Its source says it differently | Reworded; its dates and sources stay |
+  | A newer note changed part of it | Brought up to date; it takes that note's day, and the note becomes its main source |
+  | It is over | Marked "until <date>", linked to what replaced it |
+  | It repeats another memory | Retired; the other one takes its sources |
+  | Its own source never said it | Retired, but only when the whole source was read |
+  | The notes disagree | Marked open, with a question for the owner |
+
+  What the owner settled is never changed, only asked about, and neither is a memory they have shown in
+  every chat (`always_show`): that one changes only by their word. Nothing newer changes a rule: only its
+  own source or its own date can. No change is made without a passage that shows it.
+
+  In line come first the memories that a new or edited note or a chat raised, then the ones never
+  checked, starting with those chats have shown. The Curator's memory work stops at `memoryDailyBudgetCents` a
+  day (30 cents). `check-memories` previews, runs and undoes the check by hand. The Curator's
+  README has [the details](../packages/curator/README.md#the-memory-check).
+- **What the owner hears about it** is in the morning's journal entry (the Curator's
+  `src/journal/memories.ts`):
+  - **What changed**, up to five lines: a memory a note of the last 14 days brought up to date or ended,
+    as it is now, as it was, and the note. The newest notes come first, and one the owner has corrected or
+    taken back since is not told as news.
+  - **Questions for you**, up to three: open questions, each put to them once. First those where a newer
+    note disagrees with something they said, then memories a chat showed in the last 30 days, then rules,
+    preferences and corrections, then memories of the last 90 days; never two about the same person,
+    company or project (your own company aside), and a disagreement between two memories only once. What
+    the owner said is over is asked about when a newer source says it still holds. A question whose other
+    source is gone, over or no longer says so is closed, and its memory checked again. An older one waits
+    until a chat needs it, or in "To settle" on the web app's Memory page. Any chat can record the answer.
+  - Every other change in a folded list at the end, with how to take one or all of them back. What an
+    erased memory said is not repeated.
+- **An answer reaches further than its memory.** When the owner rules on a memory, up to five others
+  close to it that they have not ruled on go in line for the check, which reads their word beside them.
+- **With the check off** nothing compares or re-checks memories until someone runs `check-memories`; what is
+  put in line waits. A new memory is then compared with the others as it is saved. The journal says so
+  after the update and once a month from then on, with how many wait, and `curator-status` shows it under
+  `memory_check`.
 - **Node deletion:** expires memories scoped to or evidenced by the deleted note
   (`source-deleted`). The exception is `Settings/Memories.md`, a rendered view of the store:
   memories written or edited there record it as their evidence, but deleting it retires none
@@ -210,7 +285,7 @@ the spend with the Engine. The Curator counts a noop as "already known", not as 
 | Purpose | October 2026 | 9–15 November 2026 |
 | --- | --- | --- |
 | Memory sweep | 124 calls, $0.32 | 145 calls, $0.39 |
-| Reconcile | 104 calls, $0.04 | 152 calls, $0.14 |
+| Reconcile (retired December 2026) | 104 calls, $0.04 | 152 calls, $0.14 |
 | Conversation sweep | 1 call, $0.0007 | none |
 | Engine consolidation | 142 calls, $0.28 (estimated) | 159 calls, $0.94 |
 
@@ -292,8 +367,11 @@ Wiki-synthesis memories ride on the home call and cost nothing extra.
     format (`evidence_ref` stays an exact match).
 
   Hard purge is `expire-memory purge:true confirm:true`.
-- **No undo** for memory changes. Content history is the chain of superseded rows; the
-  rest is `memory_history`. A purge deletes both.
+- **Undo:** what the nightly check did can be taken back, a whole run or one memory
+  (the Curator's `check-memories` `undo`), from the `checked` row each change keeps in `memory_history`.
+  Other changes have none: content history is the chain of superseded rows, the rest is
+  `memory_history`. A purge deletes both, and blanks its text where a check or a question about
+  another memory quoted it.
 - **`Settings/Memories.md`** is a projection of every memory, live and historical,
   rewritten once nightly by the Curator (or by `refresh-memory-note`). Edits there flow
   back:
@@ -310,12 +388,43 @@ Wiki-synthesis memories ride on the home call and cost nothing extra.
 | **Topic wiki build** (`topic.ts`) | The same selection, named by the topic's title and linked companies (not its aliases), without the project-set and gap-fill steps (a topic is no project); also reaches topic sub-pages. |
 | **Caller-requested page** (`requested-page.ts`) | The project build's selection, with the notes the request's search found standing in for gap-fill (#313). Shown after the request to the planner, adjudicator and home, and appended to the page's own evidence. On a project wiki, dated, sourced and newest first, with the pairs nothing has settled, as a project build shows them (#631). A recoverable request freezes them, the pairs too, so a resumed attempt shows the same ones. On a topic wiki the heading names the topic, and the lines are dated and sourced as a topic build's are. |
 | **Home or page refresh** (`refresh-wiki-page`, `home-refresh.ts`) | A home refresh selects as the project build does, and its memory proposals are saved like a full build's (#299). A sub-page rebuild takes the requested-page selection, with the notes its own search found standing in for gap-fill, dated, sourced and newest first as a project build shows them. |
-| **Chat context** (`chat-core` `memories-provider.ts`) | `chat`, `curator`, `owner`, `claude`: newest 50 vault-scoped each, plus 20 each scoped to the open note. Then the memories that name the open note as a subject (`subject_of`: up to 30, any source; a person's or a company's, #554) and its project set (`project_of`: up to 30, any source, most specific first; #413, #414). Preferences, corrections and rules first, then those about the note, then the project's, then the rest, newest first within each, cut on whole memories at 6,000 characters. The model can also call `list-memories`. |
-| **MCP reads** (`bearing.ts`, `list-memories`) | Only when asked (#560). `get-node` and `project-evidence` with `include_memories`: memories scoped to the node or drawn from it (the chat's four sources), then those naming it as a subject (any source, #554), then its project set (any source). Preferences, corrections and rules first, then the node's own, then those about it, then the project's, newest first, up to 6,000 characters, with `memory_stats`. Each names its source for the caller to open; neither counts toward `evidence_hash`. `list-memories` finds memories by words or by meaning. |
-| **Memory sweep** | Newest 100 `curator` + 100 `owner` vault memories as "already known"; the note's earlier facts for re-verify. |
+| **Chats** (`chat-core` `question-memories.ts`) | What `list-memories` returns for the message as its `question`, beside that message and for the model only: the memories that always show, the rules that may apply, the memories closest to it, and the closest lines of the user's own notes ([What a question gets](#what-a-question-gets)). An item already shown in the conversation isn't shown again. The model can ask for more with `list-memories`. |
+| **MCP reads** (`bearing.ts`, `list-memories`) | Only when asked (#560). `get-node` and `project-evidence` with `include_memories`: memories scoped to the node or drawn from it (the sources `chat`, `curator`, `owner` and `claude`), then those naming it as a subject (any source, #554), then its project set (any source). Preferences, corrections and rules first, then the node's own, then those about it, then the project's, newest first, up to 6,000 characters, with `memory_stats`. Each names its source for the caller to open; neither counts toward `evidence_hash`. `list-memories` with a `question` returns what a chat gets for it, and otherwise finds memories by words or by meaning. |
+| **Memory check** | Each memory with its sources, the nearest memories and what the owner ruled out near it; and for a new note, the memories about its matters. |
+| **Memory sweep** | None: a repeat is met when it is saved or by the check. |
 | **Conversation sweep** | An FTS search per conversation, plus earlier facts by conversation ref. |
-| **Reconcile** | `list-memory-near-pairs` (pairs among the newest 1,500 live, embedded memories), up to 200 pairs, then `reconcilePairCap`. Each member carries its note's date, title and projects. |
 | **Not readers** | `query-nodes`, semantic note search and the org sweep don't read the memories table; `get-node` and `project-evidence` read it only with `include_memories`. |
+
+## What a question gets
+
+`list-memories` with `question` (`src/memories/for-question.ts`) is what the suite's own chats ask
+at every message, and what other apps are told to ask. No model is called. It returns four parts,
+about 2,500 tokens in all:
+
+| Part | What is in it |
+| --- | --- |
+| `always` | The memories marked `always_show` (`update-memory`, at most 20): what must hold in every chat, such as an allergy. Each may be up to 500 characters. Until one is marked, the rules and preferences that name nobody and belong to no single note fill this part: the user's own word first, then the newest. |
+| `rules` | The rules, preferences and corrections closest to the question *or* to the conversation before it, however weak the match. "Draft this email" resembles no rule, yet the rules for the client it goes to must be there. |
+| `memories` | The memories closest in meaning, with those about someone the question names, or about the open note, ahead. A question that names nobody ("what is their budget?") means who the conversation spoke of last. An unrelated question gets none. |
+| `note_lines` | The closest single lines of the user's own notes, in the notes' words, each with its day and its note. |
+
+**Why note lines.** A memory retells a note, and it can be out of date or say more than the note
+did. The dated line beside it lets whoever answers see that. On 47 questions about memories
+known to be wrong, memories alone gave 12 right answers and repeated the wrong memory 29 times;
+with the lines beside them it was 27 and 14 (judged by a model, 2026-12-22).
+
+**Where the lines come from.** The Engine keeps the user's notes as single lines with a full-text
+index (`note_lines`, `src/search/note-lines.ts`). Transcripts, wiki pages, the journal and the
+settings notes give none, and neither do lines that are mostly links to other notes. A note is read
+again when it has changed: in the background after a start, and before each question. The first start
+after an upgrade reads every note, a few seconds' work for 17,000 notes.
+
+**What is remembered.** `memory_attention` keeps when each memory was last shown for a question,
+and how often.
+
+**When it can't search by meaning** (no embedder, or it failed), it goes by words and warns
+`SEMANTIC_SEARCH_UNAVAILABLE`. When the Engine can't be reached, the chat sends the message without
+memories.
 
 ## One real run, traced
 
@@ -356,12 +465,11 @@ as_of` at the run's start:
 - **#313 (fixed):** caller-requested pages saw no memories.
 - **#346 (fixed):** when the Engine's key ran out mid-backlog, 976 memories were added without
   consolidation and nothing but the Engine's log showed it. Such memories are now flagged, the
-  caller is warned, the memory sweep stops on a spent key, and a replay tool repairs them.
+  caller is warned, the memory sweep stops on a spent key, and the nightly check settles them.
 - **#300 (fixed):** record gaps. `valid_at` is checked (#311); deleting Memories.md no
   longer retires the memories edited there (#316); reactivations and in-place edits keep
   what they replaced; vectors are backfilled; `evidence_conversation` matches both
-  conversation-ref formats (the conversation sweep still re-verifies only its own facts,
-  by exact bare id); OAuth-flow clients can't claim the `curator` or `owner` source.
+  conversation-ref formats; OAuth-flow clients can't claim the `curator` or `owner` source.
 - **#532 (fixed):** a memory keeps its source across updates, so an `owner` or `curator`
   memory rewritten by a chat client still read as its source's own words. Updates, expiries
   and reactivations by an OAuth-flow client are still allowed, and now set `changed_by` on
@@ -370,10 +478,10 @@ as_of` at the run's start:
   The Obsidian chat's model gets the same rules: the plugin marks the calls its model
   makes, and the Engine treats a marked call like a signed-in chat client's.
 - **#352 (closed):** consolidation and reconcile merged memories from different projects or
-  accounts that read alike. Merge decisions and reconcile now see each memory's source note
-  (#412). `list-memories project_of` gives a project's memory set, which the chat reads for
-  the open note, and the chat now reads `claude` memories too (#413). The set lists the
-  most specific notes first (#414).
+  accounts that read alike. Merge decisions now see each memory's source note
+  (#412). `list-memories project_of` gives a project's memory set (#413), the most specific
+  notes first (#414). The chat read it for the open note until it began to ask by the
+  question instead.
 - **#551 (fixed):** project builds took their evidence memories newest first, so summary
   notes filed under many projects filled the limit. They now take them most specific first.
 - **#560 (fixed):** an MCP caller reading a note got none of the memories about it unless it

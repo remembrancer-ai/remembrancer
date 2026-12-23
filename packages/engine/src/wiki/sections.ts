@@ -97,6 +97,11 @@ export function extractManagedSection(body: string, name: string, maxChars: numb
   return block.slice(contentStart, contentEnd).trim().slice(0, maxChars);
 }
 
+/** The text of a page outside its marked sections: what a person, or a chat capture, added to it. */
+export function textOutsideSections(body: string): string {
+  return body.replace(/<!--\s*ve:(managed|live):([^<>\r\n]+?)\s*-->[\s\S]*?<!--\s*\/ve:\1:\2\s*-->/g, '').trim();
+}
+
 function splitSectionName(name: string): ['live' | 'managed', string] {
   const idx = name.indexOf(':');
   return [name.slice(0, idx) as 'live' | 'managed', name.slice(idx + 1)];

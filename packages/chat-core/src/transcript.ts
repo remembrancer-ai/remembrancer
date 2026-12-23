@@ -29,6 +29,8 @@ export interface FlattenedTranscript {
   userChars: number;
   /** Non-text parts discarded. A high count with zero turns signals a shape change. */
   droppedParts: number;
+  /** Tool calls and files among them: what they gave the conversation is in no turn. */
+  toolParts: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -43,6 +45,7 @@ export function flattenTranscript(messages: readonly unknown[]): FlattenedTransc
   const turns: TranscriptTurn[] = [];
   let userChars = 0;
   let droppedParts = 0;
+  let toolParts = 0;
 
   for (const message of messages) {
     if (!isRecord(message)) continue;
@@ -58,6 +61,7 @@ export function flattenTranscript(messages: readonly unknown[]): FlattenedTransc
         continue;
       }
       droppedParts += 1;
+      if (isRecord(part) && typeof part.type === 'string' && /^(?:dynamic-tool|tool-.*|file)$/.test(part.type)) toolParts += 1;
     }
 
     if (chunks.length === 0) continue;
@@ -66,5 +70,5 @@ export function flattenTranscript(messages: readonly unknown[]): FlattenedTransc
     turns.push({ role, text });
   }
 
-  return { turns, userChars, droppedParts };
+  return { turns, userChars, droppedParts, toolParts };
 }

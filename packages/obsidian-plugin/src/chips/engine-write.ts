@@ -1,3 +1,4 @@
+import { refusedValues } from '@vault/client-core';
 import { unwrapEnvelope } from '../engine/client.js';
 import type { CallFn } from '../engine/types.js';
 
@@ -34,15 +35,6 @@ export interface EngineNoteWriter {
 
 /** What the user is told when the note is not as Engine last read it. */
 export const UNREAD_BY_ENGINE = 'the note has a change Engine has not read yet. Try again in a moment.';
-
-/** Engine's reasons for refusing the values of a write, in its words: one sentence a field. Empty
- *  when the refusal names none. */
-function refusedValues(details: unknown): string {
-  const issues = (details as { issues?: unknown } | null | undefined)?.issues;
-  if (!Array.isArray(issues)) return '';
-  return issues.flatMap((issue: { message?: unknown; severity?: unknown } | null) =>
-    issue?.severity !== 'warning' && typeof issue?.message === 'string' ? [issue.message] : []).join('. ');
-}
 
 export function engineNoteWriter(call: CallFn): EngineNoteWriter {
   return {

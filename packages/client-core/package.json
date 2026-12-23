@@ -1,0 +1,67 @@
+{
+  "name": "@vault/client-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "What a full client of the Engine needs besides its own pages, shared by the Obsidian plugin and the web app: the MCP connection, the response envelope, the vault map, the Boards pane, the chat pane, the merge dialog and the Curator's clients.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./boards": {
+      "types": "./dist/boards/index.d.ts",
+      "import": "./dist/boards/index.js"
+    },
+    "./boards.css": "./boards.css",
+    "./merge": {
+      "types": "./dist/merge/index.d.ts",
+      "import": "./dist/merge/index.js"
+    },
+    "./merge.css": "./merge.css",
+    "./chat": {
+      "types": "./dist/chat/index.d.ts",
+      "import": "./dist/chat/index.js"
+    },
+    "./chat.css": "./chat.css",
+    "./models": {
+      "types": "./dist/models/index.d.ts",
+      "import": "./dist/models/index.js"
+    },
+    "./curator": {
+      "types": "./dist/curator/index.d.ts",
+      "import": "./dist/curator/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ai-sdk/react": "^4.0.40",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@vault/board-core": "^0.1.0",
+    "@vault/chat-core": "^0.1.0",
+    "@vault/chat-ui": "^0.1.0",
+    "@vault/conversation-core": "^0.1.0",
+    "@vault/pricing": "^0.1.0",
+    "@vault/query-core": "^0.1.0",
+    "@vault/settings-registry": "^0.1.0",
+    "@vault/viz-ui": "^0.1.0",
+    "ai": "^7.0.37",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^6.0.0",
+    "vitest": "^4.0.0"
+  }
+}

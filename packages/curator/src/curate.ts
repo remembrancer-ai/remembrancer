@@ -38,7 +38,7 @@ type CurateProjectOptions = {
   /** What each sub-page was last built from (#352); absent without a Curator DB, and then every
    *  page is synthesized in full. */
   readonly readPageNoteStates?: (pageIds: readonly string[]) => ReadonlyMap<string, PageNoteBaseline>;
-  /** Pairs of the build's memories the reconciler kept both of (#474 idea 4); absent without a Curator DB. */
+  /** Pairs of the build's memories that disagree with nothing to settle them (#474 idea 4); absent without a Curator DB. */
   readonly readMemoryConflicts?: (memoryIds: readonly number[]) => ReadonlyArray<readonly [number, number]>;
   /** The home's status around a written build (#547). */
   readonly buildStatus?: BuildStatusHooks;

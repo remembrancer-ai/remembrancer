@@ -23,6 +23,7 @@ export const SERVICE_ONLY_TOOL_NAMES: readonly string[] = [
   'refresh-memory-note',
   'list-field-guess-candidates',
   'memory-subject-pass',
+  'memory-check-pass',
   'wiki-reconcile',
   'wiki-status',
   'provenance-prepare',

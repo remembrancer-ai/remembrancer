@@ -207,12 +207,12 @@ export async function projectMemories(
 }
 
 export interface HomeEvidenceInput {
+  /** The pairs of memories, among the given ids, that nothing has settled yet (#474 idea 4). */
+  readConflicts?: (memoryIds: readonly number[]) => ReadonlyArray<readonly [number, number]>;
   homePolicy?: ResolvedWikiStagePolicy;
   engine: Engine; llm: LlmClient; config: Config; project: ProjectRef; evidence: ProjectEvidence & { readonly existing_wiki: ExistingWiki };
   pinnedTitles: ReadonlySet<string>; corrections: readonly string[]; runRef: string;
   trackedCorrections?: readonly CorrectionInput[]; generatedAt?: Date;
-  /** Pairs of memories the reconciler kept both of, among the given ids (#474 idea 4). */
-  readConflicts?: (memoryIds: readonly number[]) => ReadonlyArray<readonly [number, number]>;
 }
 export async function prepareHomeEvidence(input: HomeEvidenceInput): Promise<ReconciliationEvidence> {
   const { engine, config, project, evidence, pinnedTitles, corrections, runRef, trackedCorrections } = input;

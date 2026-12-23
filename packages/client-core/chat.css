@@ -1,0 +1,15 @@
+/* The chat pane, on the host's theme variables. */
+/* Pane = full-height flex column so the header bars + composer stay pinned and only the message
+   list scrolls (the conversation switcher, board-context bar, and chat input never scroll away). */
+.vc-pane { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.vc-pane > .vc-conv, .vc-pane > .ctx-bar-wrap { flex: 0 0 auto; }
+.vc-pane > .vc-root { flex: 1 1 auto; min-height: 0; }
+.vc-root { display: flex; flex-direction: column; min-height: 0; }
+.vc-messages { flex: 1; min-height: 0; overflow-y: auto; padding: var(--size-4-3); display: flex; flex-direction: column; gap: var(--size-4-3); }
+.vc-msg { display: flex; flex-direction: column; gap: var(--size-4-1); }
+.vc-msg-user .vc-text { align-self: flex-end; background: var(--background-modifier-hover); border-radius: var(--radius-m); padding: var(--size-4-1) var(--size-4-2); }
+.vc-text { white-space: pre-wrap; }
+.vc-tool { font-size: var(--font-ui-smaller); color: var(--text-muted); border-left: 2px solid var(--background-modifier-border); padding-left: var(--size-4-2); }
+.vc-tool-io { white-space: pre-wrap; overflow-x: auto; max-height: 12em; background: var(--background-secondary); padding: var(--size-4-1); border-radius: var(--radius-s); }
+.vc-error { color: var(--text-error); padding: var(--size-4-3); }
+.vc-thinking { display: flex; align-items: center; gap: var(--size-4-2); padding: var(--size-4-2) var(--size-4-3); color: var(--text-muted); font-size: var(--font-ui-small); }

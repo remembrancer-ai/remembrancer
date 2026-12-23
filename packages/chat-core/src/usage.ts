@@ -7,6 +7,8 @@ export interface UsageEventArgsInput {
   service: 'chat-web' | 'chat-plugin';
   purpose?: 'conversation' | 'title-generation' | 'viz-interpret' | undefined;
   totalUsage: LanguageModelUsage;
+  /** The largest prompt among the calls `totalUsage` adds up, when there were several. */
+  longestPromptTokens?: number | undefined;
   conversationId?: string | undefined;
   latencyMs?: number | undefined;
   /** The provider's own charge and response id for the call(s), when it reported them. */
@@ -88,6 +90,7 @@ export function usageEventArgs(i: UsageEventArgsInput): Record<string, unknown> 
     output_tokens: u.outputTokens ?? 0,
     cache_read_tokens: cacheRead,
     ...(cacheWrite !== undefined ? { cache_write_tokens: cacheWrite } : {}),
+    ...(i.longestPromptTokens !== undefined ? { longest_prompt_tokens: i.longestPromptTokens } : {}),
     ...(i.conversationId !== undefined ? { conversation_id: i.conversationId } : {}),
     ...(i.latencyMs !== undefined ? { latency_ms: Math.round(i.latencyMs) } : {}),
     ...(i.billing?.providerCostUsd !== undefined ? { provider_cost_usd: i.billing.providerCostUsd } : {}),

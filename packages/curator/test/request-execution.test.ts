@@ -61,11 +61,13 @@ describe('page request execution storage', () => {
     expect(saved.generation).toBe(state.generation);
     expect(() => clearRequestExecution(db, id, saved.generation)).not.toThrow();
   });
-  it('round-trips the conflict pairs, rule lookups, people and second-draft capture a requested page saves (#631)', () => {
+  it('round-trips the memories in doubt, rule lookups, people and second-draft capture a requested page saves (#631)', () => {
     const state = active();
     const memory = { id: 9, source: 'curator', scope: 'vault' as const, node_id: null, content: 'Never name the pilot customer.',
       category: 'fact', created_at: '2026-09-01T12:00:00Z', updated_at: '2026-09-01T12:00:00Z',
-      valid_at: '2026-09-01T12:00:00Z', source_label: '2026-09-01, from a note' };
+      valid_at: '2026-09-01T12:00:00Z', source_label: '2026-09-01, from a note',
+      open_question: { since: '2026-09-02T12:00:00Z', says: 'Name the pilot customer in the case study.' } };
+    // Pairs by id, from before each memory carried its own question: read and ignored.
     Object.assign(state.snapshot, { memories: [memory], conflicts: [[7, 8]], ruleLookups: [{ ids: [9], memories: [memory] }, { ids: [10], memories: null }],
       contacts: { people: [{ id: 'person-1', title: 'Dana Reyes', companies: ['Acme'], direct: true, meeting_count: 2 }],
         companies: [{ id: 'company-1', title: 'Acme' }], unlinked: [{ name: 'Lee Park', direct: false, meeting_count: 1 }] } });
@@ -92,9 +94,6 @@ describe('page request execution storage', () => {
     }],
     ['a third draft', (state: ActivePageRequestExecution) => {
       state.captures = [{ flow: 'project-subpage-v1', target: { plan_key: 'page' }, attemptKey: randomUUID(), draft: 3 as never }];
-    }],
-    ['a conflict pair that is not two memory ids', (state: ActivePageRequestExecution) => {
-      Object.assign(state.snapshot, { conflicts: [[7]] });
     }],
     ['an empty rule lookup', (state: ActivePageRequestExecution) => {
       Object.assign(state.snapshot, { ruleLookups: [{ ids: [], memories: [] }] });

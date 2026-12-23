@@ -1,9 +1,9 @@
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, cp, mkdir, readFile, realpath, stat, statfs } from 'node:fs/promises';
+import { access, cp, mkdir, readdir, readFile, realpath, stat, statfs, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { homedir, userInfo } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export interface CommandResult {
   /** Exit code, or null when the command could not be started (for example, not installed). */
@@ -54,8 +54,11 @@ export interface Host {
   realPath(path: string): Promise<string>;
   /** Create a folder and any missing parents, as `mkdir -p` does. */
   makeDirectory(path: string): Promise<void>;
-  /** Copy a folder to a path that does not exist yet, creating it and its parents; never over anything already there. */
-  copyDirectory(from: string, to: string): Promise<void>;
+  /**
+   * Copy a folder to a path that does not exist yet, creating it and its parents; never over anything already there.
+   * `rewrite` is for a folder of text files: it changes each file's name and its text on the way.
+   */
+  copyDirectory(from: string, to: string, rewrite?: (text: string) => string): Promise<void>;
 }
 
 export interface RunOptions {
@@ -97,8 +100,19 @@ export function createSystemHost(): Host {
     inspectDirectory,
     realPath: path => realpath(path),
     makeDirectory: async path => { await mkdir(path, { recursive: true }); },
-    copyDirectory: async (from, to) => { await cp(from, to, { recursive: true, force: false, errorOnExist: true }); },
+    copyDirectory: async (from, to, rewrite) => rewrite
+      ? copyRewritten(from, to, rewrite)
+      : cp(from, to, { recursive: true, force: false, errorOnExist: true }),
   };
+}
+
+async function copyRewritten(from: string, to: string, rewrite: (text: string) => string): Promise<void> {
+  await mkdir(to, { recursive: true });
+  for (const entry of await readdir(from, { withFileTypes: true })) {
+    const [source, target] = [join(from, entry.name), join(to, rewrite(entry.name))];
+    if (entry.isDirectory()) await copyRewritten(source, target, rewrite);
+    else await writeFile(target, rewrite(await readFile(source, 'utf8')), { flag: 'wx' });
+  }
 }
 
 function runCommand(command: string, args: string[], options: RunOptions = {}): Promise<CommandResult> {

@@ -1,3 +1,4 @@
+import { endedAt } from '../ended-facts.js';
 import type { Memory } from '../types.js';
 import { statedTime } from '../wiki-memories.js';
 
@@ -12,8 +13,10 @@ import { statedTime } from '../wiki-memories.js';
  *  `superseded-by-update`; a duplicate or a deletion is no past fact either. */
 export const PAST_FACT_REASONS = ['contradicted'] as const;
 
-/** A memory another replaced, by its expiry: a past fact. */
+/** A past fact: a memory ended because its fact changed (#903: live, true until `invalid_at`), or,
+ *  before that, one a newer one replaced, by its expiry. */
 export function isPastFact(memory: Memory): boolean {
+  if (endedAt(memory) !== null) return true;
   return typeof memory.expired_at === 'string' && (PAST_FACT_REASONS as readonly string[]).includes(memory.expire_reason ?? '');
 }
 

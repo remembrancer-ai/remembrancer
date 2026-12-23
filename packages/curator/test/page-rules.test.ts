@@ -257,7 +257,7 @@ describe('a page\'s evidence with conflicts and rules (#474 idea 4)', () => {
     const observed = (m: Memory): Memory => ({ ...m, provenance_observation: { authority: 'engine', source: { kind: 'memory', native_id: String(m.id) } } as never });
     const selection: PageSourceSelection = { generatedAt: new Date(), items: [], omissions: [] };
     const text = pageEvidenceWithMemories([], [], null, new Set(), [observed(naming)], selection, 'project', '', [observed(dates)], [],
-      renderConflicts([{ a: memory(1, 'Headcount is 40.'), b: memory(2, 'Headcount is 55.') }]));
+      renderConflicts([{ memory: memory(1, 'Headcount is 40.'), says: 'Headcount is 55.' }]));
     expect(text).toContain('## UNSETTLED CONFLICTS');
     expect(text.indexOf('## UNSETTLED CONFLICTS')).toBeLessThan(text.indexOf('## RULES FOR THIS PAGE'));
     const ruleItem = selection.items.at(-1)!;

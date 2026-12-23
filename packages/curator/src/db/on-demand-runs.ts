@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { checksSpentSince } from './memory-check.js';
 
 /**
  * On-demand runs (#644): one row per run of a job over a chosen set of notes, and the Engine undo
@@ -277,10 +278,11 @@ export function onDemandRunOperations(db: Database.Database, runId: string): { i
  * What the runs started at or after `sinceIso` have spent, every job's together, by their own
  * tallies: the figure the day's ceiling for on-demand runs is checked against. A run's tally is
  * saved after each batch and counts calls the usage ledger never records, so this needs no read
- * of the ledger.
+ * of the ledger. One still going counts with its limit, since a memory check can start beside it.
  */
 export function onDemandSpentSince(db: Database.Database, sinceIso: string): number {
-  return (db.prepare('SELECT COALESCE(SUM(spent_usd), 0) AS spent FROM on_demand_runs WHERE created_at >= ?').get(sinceIso) as { spent: number }).spent;
+  const { spent } = db.prepare("SELECT COALESCE(SUM(CASE WHEN status IN ('queued', 'running') THEN MAX(limit_usd, spent_usd) ELSE spent_usd END), 0) AS spent FROM on_demand_runs WHERE created_at >= ?").get(sinceIso) as { spent: number };
+  return spent + checksSpentSince(db, sinceIso);
 }
 
 export function markOnDemandRunUndone(db: Database.Database, id: string, at: string): void {

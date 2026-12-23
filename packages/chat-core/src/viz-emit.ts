@@ -1,4 +1,5 @@
 import { dynamicTool, jsonSchema, type Tool } from 'ai';
+import { MAX_VIEW_TYPES, anyTypesQuery, viewTypes } from './any-types.js';
 import { parseEnvelope, type EngineCall } from './tools.js';
 import { DEFAULT_VAULT_NAMES, vizExampleNames, type VizVaultNames } from './viz-vocab.js';
 
@@ -13,6 +14,8 @@ export interface VizSpec {
   date_field?: string;
   /** Calendar: a second date field; an item with both dates shows on every day from start to end. */
   end_date_field?: string;
+  /** Table or list: the rows put in order by one of the type's fields (viz-ui's `column_sort`). */
+  column_sort?: { field: string; order: 'asc' | 'desc' };
   /** Table: show the link-count columns (#611); set when the synthesized call selected a count. */
   show_link_counts?: boolean;
 }
@@ -20,16 +23,18 @@ export interface VizSpec {
 const LINK_COUNT_COLUMNS = ['inlink_count', 'outlink_count', 'unresolved_link_count'];
 
 export const VIZ_KINDS = ['table', 'kanban', 'list', 'calendar'] as const;
-const QUERY_KEYS = [
+/** The query-nodes arguments a view can hold when a model writes one (present-viz, the composer). All of
+ *  Engine's but the two that shape a result's columns: a root test compares the two lists (#899). */
+export const QUERY_KEYS = [
   'types', 'query', 'fields', 'path_prefix', 'path_dir', 'sort_by', 'sort_order', 'limit', 'offset',
   'title_contains', 'title_eq', 'join_filters', 'without_joins', 'without_types', 'without_titles',
   'without_fields', 'without_node_ids', 'without_path_prefix', 'references', 'node_ids', 'modified_since',
-  'link_counts',
+  'link_counts', 'where', 'full_text', 'full_text_words', 'created_since', 'without_title_contains', 'search_mode',
 ] as const;
-const MAX_DISPLAY_FIELDS = 8;
+export const MAX_DISPLAY_FIELDS = 8;
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
-const SORT_BY_VALUES = ['title', 'file_mtime', 'indexed_at', 'inlink_count', 'outlink_count', 'unresolved_link_count'] as const;
+export const SORT_BY_VALUES = ['title', 'file_mtime', 'indexed_at', 'created_at', 'inlink_count', 'outlink_count', 'unresolved_link_count'] as const;
 const SORT_ORDER_VALUES = ['asc', 'desc'] as const;
 
 /** Strip unknown query-nodes keys and clamp limit — the query-shaping half of
@@ -76,21 +81,37 @@ export function sanitizeVizInput(input: unknown): { spec: VizSpec; pin: boolean 
   };
 }
 
+/** What present-viz shows: its input made safe, with several types read as notes of any of them. The tool's
+ *  own check and the card go through this one function, so they count and draw the same notes. */
+export function presentedViz(input: unknown): { spec: VizSpec; pin: boolean } | { error: string } {
+  const v = sanitizeVizInput(input);
+  if ('error' in v) return v;
+  if (viewTypes(v.spec.query).length > MAX_VIEW_TYPES) return { error: `a view can show at most ${MAX_VIEW_TYPES} types` };
+  return { ...v, spec: { ...v.spec, query: anyTypesQuery(v.spec.query) } };
+}
+
 export function deriveVizTitle(query: Record<string, unknown>): string {
-  const types = Array.isArray(query.types) ? query.types.filter((t): t is string => typeof t === 'string') : [];
+  const types = viewTypes(query);
   const base = types.length ? types.join(' + ') : 'nodes';
   const q = typeof query.query === 'string' && query.query.trim() ? ` · "${query.query.trim()}"` : '';
   return base + q;
 }
 
-/** Synthesize a normalized `table` VizSpec from a query-nodes call's input args (Inc 6 wiring flip). */
+/** The query-nodes arguments that shape a result's columns, which a card picks for itself. */
+const PRESENTATION_KEYS = new Set(['include_fields', 'select']);
+
+/**
+ * Synthesize a normalized `table` VizSpec from a query-nodes call's input args (Inc 6 wiring flip).
+ * The call has succeeded, so every condition in it is one Engine took (and one it doesn't know it
+ * ignores, for the card as for the call): all are kept, as the MCP App keeps them (`specFromToolInput`).
+ * A list of known ones went stale, and the card then showed notes the call had left out (#899).
+ */
 export function synthesizeVizSpec(input: unknown): VizSpec | null {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return null;
   const i = input as Record<string, unknown>;
   const query: Record<string, unknown> = {};
-  for (const key of QUERY_KEYS) {
-    const v = i[key];
-    if (v !== undefined) query[key] = v;
+  for (const [key, v] of Object.entries(i)) {
+    if (v !== undefined && !PRESENTATION_KEYS.has(key)) query[key] = v;
   }
   if (typeof query.limit === 'number') query.limit = Math.min(Math.max(1, query.limit), MAX_LIMIT);
   const inc = i.include_fields;
@@ -127,9 +148,9 @@ export const PRESENT_VIZ_SCHEMA = {
     query: {
       type: 'object',
       additionalProperties: true,
-      description: 'query-nodes arguments: types, fields (operator filters), query (hybrid search), path_prefix, path_dir, sort_by, sort_order, limit, offset, title_contains, title_eq, and other query-nodes args (join_filters, without_*, references, node_ids, modified_since, link_counts). A table that sorts or filters by a link count shows the Links in / Links out / Unresolved links columns.',
+      description: 'query-nodes arguments: types, fields (operator filters), query (hybrid search), path_prefix, path_dir, sort_by, sort_order, limit, offset, title_contains, title_eq, and other query-nodes args (join_filters, without_*, references, node_ids, modified_since, created_since, full_text, full_text_words, search_mode, link_counts, where). A table that sorts or filters by a link count shows the Links in / Links out / Unresolved links columns.',
       properties: {
-        types: { type: 'array', items: { type: 'string' } },
+        types: { type: 'array', items: { type: 'string' }, description: 'The view shows notes of any of these types.' },
         query: { type: 'string' },
         fields: { type: 'object' },
         path_prefix: { type: 'string' },
@@ -141,15 +162,20 @@ export const PRESENT_VIZ_SCHEMA = {
         title_contains: { type: 'string' },
         title_eq: { type: 'string' },
         join_filters: { type: 'array', items: { type: 'object' } },
-        without_joins: { type: 'array', items: { type: 'string' } },
+        without_joins: { type: 'array', items: { type: 'object' } },
         without_types: { type: 'array', items: { type: 'string' } },
         without_titles: { type: 'array', items: { type: 'string' } },
         without_fields: { type: 'array', items: { type: 'string' } },
         without_node_ids: { type: 'array', items: { type: 'string' } },
         without_path_prefix: { type: 'string' },
-        references: { type: 'array', items: { type: 'string' } },
+        references: { type: 'object', description: 'Notes linked to one note: {target, rel_type?, direction?}.' },
         node_ids: { type: 'array', items: { type: 'string' } },
         modified_since: { type: 'string' },
+        created_since: { type: 'string' },
+        full_text: { type: 'string', description: 'Exact text in the title or body.' },
+        full_text_words: { type: 'string', description: 'Whole words, in order, in the title or body.' },
+        without_title_contains: { type: 'string' },
+        search_mode: { type: 'string', enum: ['fts', 'semantic', 'hybrid'] },
       },
     },
     display_fields: { type: 'array', items: { type: 'string' }, description: 'Fields to show (max 8), e.g. ["status","due","project"].' },
@@ -200,7 +226,7 @@ export function emitVizParts(
   for (const tr of toolResults) {
     if (tr.toolName !== 'present-viz') continue;
     if (!(typeof tr.output === 'object' && tr.output !== null && (tr.output as { ok?: unknown }).ok === true)) continue;
-    const v = sanitizeVizInput(tr.input);
+    const v = presentedViz(tr.input);
     if ('error' in v) continue;
     writer.write({ type: 'data-viz', id: tr.toolCallId, data: { toolCallId: tr.toolCallId, spec: v.spec } });
     pinViz(tr.toolCallId, v.spec);
@@ -236,7 +262,7 @@ export function createPresentVizTool(call: EngineCall, vault?: VizVaultNames): T
     inputSchema: jsonSchema(presentVizSchema(vault) as Parameters<typeof jsonSchema>[0]),
     execute: async (input) => {
       const started = Date.now();
-      const v = sanitizeVizInput(input);
+      const v = presentedViz(input);
       if ('error' in v) {
         return { ok: false, error: { code: 'INVALID_VIZ_SPEC', message: v.error }, warnings: [], _ms: Date.now() - started };
       }

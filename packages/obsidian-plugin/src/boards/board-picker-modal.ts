@@ -1,16 +1,8 @@
 import { App, SuggestModal } from 'obsidian';
 import type { BoardSummary } from '@vault/board-core';
+import type { BoardChoice, ChooseBoard } from '@vault/client-core/boards';
 
-// ---------------------------------------------------------------------------
-// Choice shape — discriminated union for existing board vs. create-new
-// ---------------------------------------------------------------------------
-
-export type BoardChoice =
-  | { kind: 'existing'; id: string; name: string }
-  | { kind: 'new'; name: string };
-
-/** Injectable seam: present the "all boards" picker and resolve the user's choice (or null if dismissed). */
-export type ChooseBoard = (boards: BoardSummary[]) => Promise<BoardChoice | null>;
+export type { BoardChoice, ChooseBoard } from '@vault/client-core/boards';
 
 // ---------------------------------------------------------------------------
 // BoardPickerModal — centered Obsidian SuggestModal for the all-boards / link-a-board flows

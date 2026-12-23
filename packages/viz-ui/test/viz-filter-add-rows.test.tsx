@@ -36,6 +36,8 @@ function Harness({ initial = {}, fragments = [], schema = null, addable = [], on
   const vm = {
     strip,
     lockedType: schema ? schema.name : null,
+    types: schema ? [schema.name] : [],
+    schema,
     chips: [],
     fragments,
     addableFields: addable.map((f) => f.name),
@@ -68,19 +70,19 @@ describe('Filter popover rows (#617)', () => {
     expect(screen.getByRole('button', { name: /\+ filter/i })).toBeDefined();
   });
 
-  it('lists title contains and the three link counts ahead of the type\'s fields', () => {
+  it('lists title contains, folder and the three link counts ahead of the type\'s fields', () => {
     render(<Harness schema={TASK_SCHEMA} addable={[STATUS]} />);
     openFilter();
     openAddMenu();
-    expect(menuNames()).toEqual(['title contains', 'links in', 'links out', 'unresolved links', 'status']);
+    expect(menuNames()).toEqual(['title contains', 'folder', 'links in', 'links out', 'unresolved links', 'status']);
     expect(screen.getByRole('separator')).toBeDefined();
   });
 
-  it('offers the four on a view with no type', () => {
+  it('offers the five on a view with no type', () => {
     render(<Harness schema={null} />);
     openFilter();
     openAddMenu();
-    expect(menuNames()).toEqual(['title contains', 'links in', 'links out', 'unresolved links']);
+    expect(menuNames()).toEqual(['title contains', 'folder', 'links in', 'links out', 'unresolved links']);
     expect(screen.queryByRole('separator')).toBeNull();
   });
 
@@ -120,7 +122,7 @@ describe('Filter popover rows (#617)', () => {
     expect(screen.queryByLabelText('unresolved comparison')).toBeNull();
 
     openAddMenu();
-    expect(menuNames()).toEqual(['title contains', 'links in', 'links out', 'unresolved links']);
+    expect(menuNames()).toEqual(['title contains', 'folder', 'links in', 'links out', 'unresolved links']);
   });
 
   it('removing a row that was never set changes nothing on the view', () => {
@@ -144,7 +146,7 @@ describe('Filter popover rows (#617)', () => {
     expect(document.activeElement).not.toBe(screen.getByLabelText('title-contains'));
     expect(document.activeElement).not.toBe(screen.getByLabelText('unresolved comparison'));
     openAddMenu();
-    expect(menuNames()).toEqual(['links in', 'links out']);
+    expect(menuNames()).toEqual(['folder', 'links in', 'links out']);
   });
 
   it('keeps a set row on screen while its value is cleared by hand', () => {
@@ -173,6 +175,20 @@ describe('Filter popover rows (#617)', () => {
     openFilter();
     expect(screen.getByRole('button', { name: 'remove filter links in ≤ 1, via project' })).toBeDefined();
     openAddMenu();
-    expect(menuNames()).toEqual(['title contains']);
+    expect(menuNames()).toEqual(['title contains', 'folder']);
+  });
+
+  it('the folder a view is limited to is a row that can be changed and removed (#890)', () => {
+    const onStrip = vi.fn();
+    render(<Harness initial={{ path_prefix: 'Projects/' }} onStrip={onStrip} />);
+    expect(filterButton().textContent).toContain('1');
+    openFilter();
+    const input = screen.getByLabelText('folder') as HTMLInputElement;
+    expect(input.value).toBe('Projects/');
+    fireEvent.change(input, { target: { value: 'Projects/Atlas' } });
+    expect(onStrip).toHaveBeenLastCalledWith(expect.objectContaining({ path_prefix: 'Projects/Atlas' }));
+    fireEvent.click(screen.getByRole('button', { name: 'remove folder filter' }));
+    expect('path_prefix' in onStrip.mock.lastCall![0]).toBe(false);
+    expect(screen.queryByLabelText('folder')).toBeNull();
   });
 });

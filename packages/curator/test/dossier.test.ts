@@ -1427,6 +1427,34 @@ describe('past facts in History (#717)', () => {
     expect(JSON.stringify(f.prepares.at(-1))).toContain('dossier-past-replacement:v1');
   });
 
+  it('reads an ended fact (#903: live, with an end) as a past fact, never as a live one', async () => {
+    const ended = memory(7, 'Dana Whitfield works at Northwind.', { valid_at: at('2026-01-10'), invalid_at: at('2026-03-04'), superseded_by: 1 });
+    // An ended rule no longer holds; an ended fact nothing replaced has nothing to be judged by.
+    const endedRule = memory(8, 'Never mention the Northwind pilot.', { category: 'rule', invalid_at: at('2026-02-01'), superseded_by: 1 });
+    const alone = memory(9, 'Dana Whitfield lives in Lisbon.', { invalid_at: at('2026-02-01') });
+    const f = setup({ memories: { ...live, rules: [endedRule], newest: [now, ended, alone, endedRule], total: 4, replacements: [now] },
+      output: { lines: [
+        { section: 'Who', text: 'Works at Contoso.', memory_ids: [1] },
+        { section: 'History', text: 'Worked at Northwind.', memory_ids: [7] },
+        { section: 'Who', text: 'Works at Northwind.', memory_ids: [7] },
+      ] } });
+    const read = await readDossierMemories(f.deps.engine, 'dana');
+    expect(read.facts.map(m => m.id)).toEqual([1]);
+    expect(read.rules).toEqual([]);
+    expect(read.past.map(m => m.id)).toEqual([7]);
+    expect(read.replacedBy.get(7)?.id).toBe(1);
+    const result = await f.call({ node_id: 'dana', dry_run: false });
+    expect(result).toMatchObject({ ok: true, status: 'written', lines: 2, dropped: 1 });
+    const sent = JSON.stringify(f.requests.find(r => !JSON.stringify(r).includes('emit_dossier_rule_check')));
+    // Its end is said once, in the past block's own words.
+    expect(sent).toContain('Dana Whitfield works at Northwind. (true from 2026-01-10 until 2026-03-04)');
+    expect(sent).not.toContain('true until');
+    expect(sent).not.toContain('Never mention the Northwind pilot.');
+    const page = f.stages[0]!.contribution[0]!.content;
+    expect(page).toMatch(/## History\n\n- Worked at Northwind\. · 2026-01-10 to 2026-03-04 · .*<!-- memory:7 -->/);
+    expect(page).not.toContain('Works at Northwind.');
+  });
+
   it('says only the days a memory knows: no start the vault only recorded (owner, #717)', async () => {
     const recorded = { valid_at: '2026-11-04T04:24:29.079Z', created_at: '2026-11-04T04:24:29.079Z' };
     const f = setup({ memories: { ...live,

@@ -213,6 +213,24 @@ it('regenerates pages whose lease would lapse during the run', async () => {
   expect(second.result.detail).not.toContain('page(s)');
 });
 
+it('reuses its stages when another note only links to one it read, and not when that note changed (#873)', async () => {
+  const linked = (...sources: string[]): EngineNode => {
+    const note = evidenceNode();
+    const observation = note.provenance_observation!;
+    return { ...note, id: 'n2', title: 'Dana', provenance_observation: { ...observation, source: { ...observation.source, native_id: 'n2' } },
+      relationships: { outgoing: {}, incoming: { 'wiki-link': sources.map(id =>
+        ({ source_id: id, source_title: `Daily ${id}`, context: `Met [[Dana]] (${id})` })) } } };
+  };
+  const h = harness();
+  await h.run({ failHome: true, extraNodes: [linked('d1')] });
+  const second = await h.run({ failHome: true, extraNodes: [linked('d1', 'd2')] });
+  expect(second.events).toEqual(['home']);
+  expect(second.result.detail).toContain('reused checkpointed planning and 2 page(s)');
+
+  const edited = await h.run({ extraNodes: [{ ...linked('d1', 'd2'), body: 'Dana left.', version: 4 }] });
+  expect(edited.events[0]).toBe('planner');
+});
+
 it('plans again when the inputs changed', async () => {
   const h = harness();
   await h.run({ failHome: true });

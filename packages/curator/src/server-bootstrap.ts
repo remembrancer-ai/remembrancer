@@ -20,6 +20,7 @@ import { removeWikiInput, makeRemoveWikiHandler } from './tools/remove-wiki.js';
 import { createProjectWikiInput, makeCreateProjectWikiHandler } from './tools/create-project-wiki.js';
 import { FILL_FIELDS_DESCRIPTION, FILL_FIELDS_TOOL, fillFieldsInput, makeFillFieldsHandler } from './tools/fill-fields.js';
 import { TYPE_NOTES_DESCRIPTION, TYPE_NOTES_TOOL, typeNotesInput, makeTypeNotesHandler } from './tools/type-notes.js';
+import { CHECK_MEMORIES_DESCRIPTION, CHECK_MEMORIES_TOOL, checkMemoriesInput, makeCheckMemoriesHandler } from './tools/check-memories.js';
 import {
   GUESS_MEMORY_SUBJECTS_DESCRIPTION, GUESS_MEMORY_SUBJECTS_TOOL, guessMemorySubjectsInput, makeGuessMemorySubjectsHandler,
 } from './tools/guess-memory-subjects.js';
@@ -241,6 +242,12 @@ export function curatorServerFactory(depsProvider: () => Promise<CoreDeps>, star
       EXTRACT_MEMORIES_TOOL,
       { description: EXTRACT_MEMORIES_DESCRIPTION, inputSchema: extractMemoriesInput },
       fresh(makeExtractMemoriesHandler),
+    );
+
+    server.registerTool(
+      CHECK_MEMORIES_TOOL,
+      { description: CHECK_MEMORIES_DESCRIPTION, inputSchema: checkMemoriesInput },
+      fresh(makeCheckMemoriesHandler),
     );
 
     server.registerTool(

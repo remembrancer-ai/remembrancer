@@ -5,7 +5,7 @@ The complete durable-memory stock is materialized as an editable `Settings/Memor
 ## Model
 
 - **DB-authoritative, file-edit-input.** Memory rows live in the `memories` table. The markdown file is a projection: edits to editable fields are ingested back into the DB, and the canonical file is refreshed once daily.
-- **Daily-only canonical write-back.** Ordinary create-memory, update-memory and expire-memory operations (including purge) never rewrite the note. The production `vault-curator.service` scheduled sweep refreshes it once after memory, conversation, organization, and reconciliation phases. An explicit `refresh-memory-note` tool call (operator or dry-run) is the only other write path.
+- **Daily-only canonical write-back.** Ordinary create-memory, update-memory and expire-memory operations (including purge) never rewrite the note. The production `vault-curator.service` scheduled sweep refreshes it once after the memory, conversation, organization and memory-check phases. An explicit `refresh-memory-note` tool call (operator or dry-run) is the only other write path.
 - **No local scheduler.** The job is the in-process scheduler owned by the production `vault-curator.service`. The local workstation only edits/receives the vault through existing file-sync.
 
 ## Format
@@ -31,8 +31,10 @@ memory-block body, so the file always has exactly one frontmatter document.
 Canonical grouping/order:
 1. `Live — Rules, corrections and preferences`
 2. `Live — Other memories`
-3. `Historical — Expired and superseded`
-4. Within a section: `source ASC`, `scope ASC`, `updated_at DESC`, `id DESC`.
+3. `Ended — True until their invalid_at, kept as past facts` (#903: live memories whose fact
+   changed; the section is there only when one is)
+4. `Historical — Expired and superseded`
+5. Within a section: `source ASC`, `scope ASC`, `updated_at DESC`, `id DESC`.
 
 Each entry is marker-delimited with one tilde-fenced YAML payload. The fence length is dynamically chosen to exceed any all-tilde line in the serialized content, so arbitrary memory text cannot close it accidentally.
 
@@ -65,6 +67,8 @@ source: chat
 `predecessors` (the memories retired into this one) and `embedded` (whether it has a vector) are shown for review too, but an edit to them is ignored rather than rejected: they change without the memory's `revision` moving (another memory is retired into it, or the startup vector backfill embeds it), so a block rendered before such a change still reads as current. The next refresh renders them again.
 
 A block also carries a read-only `changed_by` line, right after `source`, when a chat AI (claude.ai, Claude Code, or the Obsidian chat) last wrote that memory through the memory tools: it rewrote the content, edited the category or metadata, or retired or reactivated it. The line names the client by the first eight characters of its id and the name it registered under, for example `changed_by: client 3f8a5c2e "Chat App"`. For the Obsidian chat it reads `changed_by: chat "Obsidian chat" (service-<token name>)`. A memory keeps its `source` across updates, so this line is what says an `owner` or `curator` memory is no longer in its source's own words. A block no chat client touched has no such line.
+
+A block you have ruled on carries `your_word`, for example `your_word: 'corrected 2026-12-23 in memory note'`, with your quoted words when they came from a chat. What you add, correct, retire or bring back in this note is your word: it counts at once, and no nightly check, sweep or model changes it afterwards. A text you retire or replace is not saved again in the same words. Changing only the category or subjects of a retired block is tidying, not your word on whether it was right. When a newer note or chat disagrees, both are kept and the block also shows `open_question` with the day and what the newer source says; your next edit, or your answer in a chat, closes it. Both lines are for review: editing them does nothing.
 
 ### New-entry template
 
@@ -104,7 +108,7 @@ The note carries `vault_engine_projection: memories` in its frontmatter. This fi
 
 ## Scheduling
 
-The refresh runs inside `vault-curator.service` (the production systemd service), after the memory sweep, conversation sweep, organization sweep, and reconciliation, and before the journal entry. Only `trigger: 'scheduled'` calls it — CLI and on-demand sweeps do not.
+The refresh runs inside `vault-curator.service` (the production systemd service), after the memory sweep, conversation sweep, organization sweep, and memory check, and before the journal entry. Only `trigger: 'scheduled'` calls it — CLI and on-demand sweeps do not.
 
 `sweepAt`/`tz` in `Settings/Curator/General.md` control the daily timing. DST is handled correctly (fresh wall-clock recomputation, never `+24h` math). Startup catch-up is eligible (it already uses `trigger: 'scheduled'`). The retired `vault-curator.timer` remains disabled.
 

@@ -17,6 +17,13 @@ export interface EmbedRequest {
   context?: EmbeddingDocumentContext;
 }
 
+/** Parent → child: embed many short texts as documents, one vector each. */
+export interface EmbedLinesRequest {
+  type: 'embed-lines';
+  requestId: string;
+  lines: string[];
+}
+
 /** Parent → child: score text pairs with the merge scorer (#775), loaded on first use. */
 export interface ScorePairsRequest {
   type: 'score-pairs';
@@ -29,7 +36,7 @@ export interface ShutdownRequest {
   type: 'shutdown';
 }
 
-export type WorkerRequest = EmbedRequest | ScorePairsRequest | ShutdownRequest;
+export type WorkerRequest = EmbedRequest | EmbedLinesRequest | ScorePairsRequest | ShutdownRequest;
 
 /** Child → parent: model is loaded and ready */
 export interface ReadyMessage {

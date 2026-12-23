@@ -110,7 +110,7 @@ export async function planInstall(context: PlanContext): Promise<PlannedInstall>
   } else {
     const analyzer = createAnalyzerRunner(context.analyzerCommand ?? analyzerCommandForRepo(repoRoot));
     step('folder');
-    vault = await runVaultStage({ host, prompter: defaults, analyzer, cwd: context.cwd, dataDir, repoRoot });
+    vault = await runVaultStage({ host, prompter: defaults, analyzer, cwd: context.cwd, dataDir, repoRoot, now: context.now });
     if (vault.managedByEngine && context.installing) {
       throw new InstallRefusedError('Remembrancer has used this folder before. This installer version installs into new folders only.');
     }

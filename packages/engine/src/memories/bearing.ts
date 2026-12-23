@@ -1,17 +1,16 @@
+import { drawnFromSql } from './sources.js';
 import type { MemoryService } from './service.js';
 import { memoryRecency, memoryRecencySql, toMemory } from './service.js';
 import type { Memory, MemoryRow } from './types.js';
 
 /**
- * Sources whose memories about a node, or drawn from it, come with a read of it (#560): the four
- * the Obsidian chat puts in front of its model (`INJECTED_SOURCES` in
- * `packages/chat-core/src/context/memories-provider.ts`). Keep the two lists the same. A project's
- * memories come from every source, as in the chat (#352).
+ * Sources whose memories about a node, or drawn from it, come with a read of it (#560). A project's
+ * memories come from every source (#352).
  */
 export const READER_MEMORY_SOURCES: readonly string[] = ['chat', 'curator', 'owner', 'claude'];
 
-/** The chat's fetch limits: 20 node memories for each of its four sources, 30 about the node
- *  (its subject set, #554), and 30 of the project's. */
+/** At most 20 node memories for each of the four sources, 30 about the node (its subject set,
+ *  #554), and 30 of the project's. */
 const NODE_LIMIT = 80;
 const SUBJECT_LIMIT = 30;
 const PROJECT_LIMIT = 30;
@@ -22,7 +21,7 @@ const PROJECT_LIMIT = 30;
  */
 const SPARE_LIMIT = NODE_LIMIT + SUBJECT_LIMIT + PROJECT_LIMIT + 1;
 
-/** Characters of memory content returned, the chat's cap (about 1,500 tokens). */
+/** Characters of memory content returned (about 1,500 tokens). */
 export const BEARING_CHAR_CAP = 6000;
 
 /** A memory as a read returns it: what it says, and enough about its source to open that first. */
@@ -34,6 +33,8 @@ export interface BearingMemory {
   created_at: string;
   /** When it became true: its source note's day for a note memory (#706). The order's key. */
   valid_at: string | null;
+  /** Set on an ended fact (#903): it was true until this time and is shown as past, never as current. */
+  invalid_at?: string;
   evidence_kind: string;
   evidence_node_id: string | null;
   evidence_ref: string | null;
@@ -52,6 +53,8 @@ export interface BearingMemories {
 /** Preference, correction and rule (#626) first, as the chat shows them; then the node's own; then
  *  those about it (#554); then its project's. */
 function tierOf(memory: BearingMemory): number {
+  // An ended fact (#903) steers nothing, so it goes after every other, as the chat ranks it.
+  if (memory.invalid_at !== undefined) return 4;
   if (memory.category === 'preference' || memory.category === 'correction' || memory.category === 'rule') return 0;
   return memory.via === 'node' ? 1 : memory.via === 'subject' ? 2 : 3;
 }
@@ -76,6 +79,9 @@ function bearing(memory: Memory, via: BearingMemory['via']): BearingMemory {
     source: memory.source,
     created_at: memory.created_at,
     valid_at: memory.valid_at,
+    ...(memory.invalid_at ? { invalid_at: memory.invalid_at } : {}),
+    ...(memory.owner_word ? { owner_word: memory.owner_word } : {}),
+    ...(memory.open_question ? { open_question: memory.open_question } : {}),
     evidence_kind: memory.evidence_kind,
     evidence_node_id: memory.evidence_node_id,
     evidence_ref: memory.evidence_ref,
@@ -98,10 +104,10 @@ export function memoriesBearingOn(service: MemoryService, nodeId: string): Beari
   const own = service.database.prepare(
     `SELECT * FROM memories
      WHERE expired_at IS NULL AND source IN (${marks})
-       AND ((scope = 'node' AND node_id = ?) OR evidence_node_id = ?)
+       AND ((scope = 'node' AND node_id = ?) OR ${drawnFromSql('memories', '?')})
      ORDER BY ${memoryRecencySql('')} DESC, created_at DESC, id DESC
      LIMIT ?`,
-  ).all(...READER_MEMORY_SOURCES, nodeId, nodeId, SPARE_LIMIT) as MemoryRow[];
+  ).all(...READER_MEMORY_SOURCES, nodeId, nodeId, nodeId, SPARE_LIMIT) as MemoryRow[];
   const subject = service.list({ subject_of: nodeId, limit: SPARE_LIMIT, offset: 0 });
   if (!subject.ok) throw new Error(subject.error.message);
   const project = service.list({ project_of: nodeId, limit: SPARE_LIMIT, offset: 0 });

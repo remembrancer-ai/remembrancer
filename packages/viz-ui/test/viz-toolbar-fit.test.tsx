@@ -87,7 +87,7 @@ const SCHEMA: Schema = { name: 'task', display_name: null, fields: [FIELD] };
 function makeQuery(): VizToolbarQuery {
   const vm = {
     strip: { limit: 50, query: '', title_contains: '', sort_by: undefined, sort_order: undefined },
-    lockedType: null,
+    lockedType: null, types: [], schema: null,
     chips: [],
     fragments: [],
     setStrip: vi.fn(),

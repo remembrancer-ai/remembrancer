@@ -161,8 +161,8 @@ export function buildOpenAiCompatParams(
     // OpenAI's reasoning models take max_completion_tokens; the others max_tokens.
     [PROVIDERS[providerOf(opts)].maxTokensField]: req.maxTokens,
     messages: [
-      { role: 'system', content: req.openAiResponseFormat === 'page-markdown' ? systemWithPageMarkdownOutput(req) : systemWithStructuredOutputSchema(req) },
-      { role: 'user', content: req.user },
+      { role: 'system', content: wellFormed(req.openAiResponseFormat === 'page-markdown' ? systemWithPageMarkdownOutput(req) : systemWithStructuredOutputSchema(req)) },
+      { role: 'user', content: wellFormed(req.user) },
     ],
   };
   if (req.openAiResponseFormat === undefined || req.openAiResponseFormat === 'json_schema') {
@@ -426,3 +426,4 @@ export class OpenAiCompatLlmClient implements LlmClient {
   }
 }
 import { assertProviderRequestBytes } from './request-budget.js';
+import { wellFormed } from './well-formed.js';

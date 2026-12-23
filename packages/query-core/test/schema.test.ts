@@ -4,8 +4,7 @@ import {
   widgetForField,
   filterableFields,
   claimedFields,
-  isReferenceField,
-} from "../src/schema.js";
+  isReferenceField, sharedSchema } from "../src/schema.js";
 import type { SchemaField, Schema } from "../src/types.js";
 
 function field(name: string, partial: Partial<SchemaField> & { type: SchemaField["type"] }): SchemaField {
@@ -85,5 +84,16 @@ describe("claimedFields", () => {
       fields: [field("status", { type: "enum" }), field("due", { type: "date" })],
     };
     expect(claimedFields(schema).map(f => f.name)).toEqual(["status", "due"]);
+  });
+});
+
+describe("sharedSchema (#890)", () => {
+  const f = (name: string, type: SchemaField["type"], extra: Partial<SchemaField> = {}): SchemaField => ({ name, type, required: false, default_value: null, ui: null, ...extra });
+  const named = (name: string, fields: SchemaField[]): Schema => ({ name, display_name: null, fields });
+
+  it("keeps the fields every type has with the same kind of value, and all their values", () => {
+    const task = named("task", [f("status", "enum", { enum_values: ["open", "done"] }), f("due", "date"), f("owner", "reference", { reference_target: "person" }), f("size", "number")]);
+    const meeting = named("meeting", [f("status", "enum", { enum_values: ["held", "done"] }), f("due", "string"), f("owner", "reference", { reference_target: "company" })]);
+    expect(sharedSchema([task, meeting])).toEqual(named("task + meeting", [f("status", "enum", { enum_values: ["open", "done", "held"] }), f("owner", "reference")]));
   });
 });

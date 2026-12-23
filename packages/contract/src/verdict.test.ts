@@ -99,6 +99,15 @@ describe('dryRunVerdict', () => {
   });
 });
 
+describe('list-memories with a question', () => {
+  const answer = (over: object) => okEnv({ always: [], rules: [], memories: [], note_lines: [], how_to_read: '', ...over });
+  it('is WEAK only when every part is empty', () => {
+    expect(verdict('list-memories', answer({}))).toBe('WEAK');
+    for (const part of ['always', 'rules', 'memories', 'note_lines']) expect(verdict('list-memories', answer({ [part]: [{}] }))).toBe('PASS');
+    expect(verdict('list-memories', okEnv({ memories: [], total: 0 }))).toBe('WEAK');
+  });
+});
+
 describe('type-level', () => {
   it('Verdict is exactly the three literals', () => {
     const v: Verdict = 'PASS';

@@ -130,11 +130,22 @@ assemble explicit sections for:
 - Active-document identity, without automatically injecting the whole body.
 - A selected board and bounded live rows from its cards.
 - Pinned nodes with bounded excerpts.
-- Relevant durable memories.
 
 `assembleContext()` applies a token budget and returns both the rendered block and a
 manifest of included sections. `composeSystem()` adds the current local date, working
 context, and transient embedded-surface context to the base prompt.
+
+## What the vault remembers for a message
+
+Memories are not part of the system prompt. `ConversationMemories` asks the Engine what each user
+message needs (`list-memories` with the message as `question`, the conversation before it, and the
+open note) and puts the answer ahead of that message, in a `<vault_memory>` block, for the model
+only: it is neither shown nor stored. A host keeps one `ConversationMemories` per conversation. It
+picks once per message and gives the same block each time that message is sent again, so the
+provider's prompt cache still matches; an item shown earlier in the conversation is left out. When
+the Engine can't answer, or not within 20 seconds, or the user stops the message, it goes out without
+a block. An Engine too old to pick gives its newest memories instead. The text in the block is vault data:
+`renderQuestionMemories` neutralises anything in it that reads as the block's own tag.
 
 ## Interpretation and generated parts
 

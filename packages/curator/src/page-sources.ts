@@ -1,4 +1,5 @@
 import { localDate } from './date-line.js';
+import { endedAt } from './ended-facts.js';
 import type { PlannerMemory, PlannerSource } from './prompts/topology.js';
 import { targetKey } from './stage-checkpoints.js';
 import type { EngineNode, ExistingWiki, Memory, NodeRef, TopologyAction, TopologyPlan } from './types.js';
@@ -24,7 +25,8 @@ export function plannerSources(nodes: readonly EngineNode[], rootId: string, wik
 /** The memories a project planner can mark as a page's rules (#474 idea 4): the build's memories
  *  about the project. The owner's own memories already apply to every page. */
 export function plannerMemories(memories: readonly Memory[]): PlannerMemory[] {
-  return memories.filter(memory => memory.source !== 'owner')
+  // An ended memory (#903) can't be a page's rule, so the planner isn't offered one to mark.
+  return memories.filter(memory => memory.source !== 'owner' && endedAt(memory) === null)
     .map(memory => ({ id: memory.id, category: memory.category, text: memory.content.replace(/\s+/g, ' ').trim() }));
 }
 

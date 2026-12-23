@@ -18,6 +18,7 @@ import { useState, useEffect, useRef } from "react";
 import {
   parseArgs,
   composeArgs,
+  anyTypesOf,
   promoteFragments,
   filterableFields,
   initialFilterState,
@@ -29,7 +30,7 @@ import {
   type SchemaField,
   type QueryArgs,
 } from "@vault/query-core";
-import { useVizSchema } from "./use-viz-schema.js";
+import { useVizSchema, useVizSharedSchema } from "./use-viz-schema.js";
 import { vizWithQuery } from "./viz-query.js";
 import { withoutColumnSort, type ServerSortKey, type VizSpec } from "./viz-spec.js";
 
@@ -79,6 +80,24 @@ export function initVizQueryState(args: QueryArgs): VizQueryState {
   };
 }
 
+/** The fragment that limits a view to notes of any of several types, as the type row writes it. */
+const isAnyTypes = (f: CallerFragment): boolean => f.key === "where" && anyTypesOf(f.payload) !== null;
+
+/** The types the view shows: its one locked type, or any of the several it names. A `types` list of
+ *  several is not one: Engine reads it as notes that have them all, so it stays a caller chip. */
+export function viewTypes(state: VizQueryState): string[] {
+  if (state.lockedType !== null) return [state.lockedType];
+  const several = state.callerFragments.find(isAnyTypes);
+  return several ? anyTypesOf(several.payload)! : [];
+}
+
+/** Where the view's field filters are kept: under its type, or its several types together (#890).
+ *  Null on a view with no type, which has no field filters. */
+function chipKey(state: VizQueryState): string | null {
+  const types = viewTypes(state);
+  return types.length === 0 ? null : types.length === 1 ? types[0]! : JSON.stringify(types);
+}
+
 /**
  * Pure reducer for VizQueryState.
  * All mutations return a new state object (no mutation in place).
@@ -97,8 +116,8 @@ export function reduceVizQuery(state: VizQueryState, action: VizQueryAction): Vi
         // Their field/rel_type names belong to the old type's schema.
         callerFragments = state.callerFragments.filter(f => f.scope !== "schema");
       }
-      // The explicit lock supersedes the caller's types fragment — drop it.
-      callerFragments = callerFragments.filter(f => f.key !== "types");
+      // The explicit lock supersedes the types the view named — drop them, in either form.
+      callerFragments = callerFragments.filter(f => f.key !== "types" && !isAnyTypes(f));
 
       return {
         ...state,
@@ -109,8 +128,8 @@ export function reduceVizQuery(state: VizQueryState, action: VizQueryAction): Vi
     }
 
     case "addChip": {
-      const type = state.lockedType;
-      if (!type) return state;
+      const type = chipKey(state);
+      if (type === null) return state;
       const existing = state.filtersByType[type] ?? [];
       if (existing.some(c => c.field === action.field)) return state;  // idempotent
       return {
@@ -123,8 +142,8 @@ export function reduceVizQuery(state: VizQueryState, action: VizQueryAction): Vi
     }
 
     case "setChip": {
-      const type = state.lockedType;
-      if (!type) return state;
+      const type = chipKey(state);
+      if (type === null) return state;
       const existing = state.filtersByType[type] ?? [];
       return {
         ...state,
@@ -138,8 +157,8 @@ export function reduceVizQuery(state: VizQueryState, action: VizQueryAction): Vi
     }
 
     case "removeChip": {
-      const type = state.lockedType;
-      if (!type) return state;
+      const type = chipKey(state);
+      if (type === null) return state;
       const existing = state.filtersByType[type] ?? [];
       return {
         ...state,
@@ -157,8 +176,8 @@ export function reduceVizQuery(state: VizQueryState, action: VizQueryAction): Vi
       };
 
     case "promoteChips": {
-      const type = state.lockedType;
-      if (!type) return state;
+      const type = chipKey(state);
+      if (type === null) return state;
       const existing = state.filtersByType[type] ?? [];
       return {
         ...state,
@@ -174,20 +193,21 @@ export function reduceVizQuery(state: VizQueryState, action: VizQueryAction): Vi
 
 /**
  * Build a ComposeSource from the current state + an optional schema for
- * the lockedType (needed for buildFieldFilters to emit chip operators).
+ * the view's type or types (needed for buildFieldFilters to emit chip operators).
  * Then call composeArgs to produce the full QueryArgs.
  */
 export function composeFromState(state: VizQueryState, schemaForLockedType: Schema | null): QueryArgs {
   const schemaCache = new Map<string, Schema>();
-  if (state.lockedType && schemaForLockedType) {
-    schemaCache.set(state.lockedType, schemaForLockedType);
+  const key = chipKey(state);
+  if (key !== null && schemaForLockedType) {
+    schemaCache.set(key, schemaForLockedType);
   }
 
   const src: ComposeSource = {
     strip: state.strip,
     typeSelection: state.typeSelection,
     callerFragments: state.callerFragments,
-    lockedType: state.lockedType,
+    lockedType: key, // only says which field filters to send: the types come from the two above
     filtersByType: state.filtersByType,
     schemaCache,
   };
@@ -202,7 +222,12 @@ export function composeFromState(state: VizQueryState, schemaForLockedType: Sche
 export interface VizQueryVM {
   strip: StripState;
   lockedType: string | null;
+  /** The types the view shows; more than one (notes of any of them) leaves `lockedType` null. */
+  types: string[];
+  /** The fields its filters can use: the type's, or those its several types share. Null while loading. */
+  schema: Schema | null;
   chips: FilterChip[];
+  /** The filters no row can show. "Any of these types" is never one: the type row holds it. */
   fragments: CallerFragment[];
   setStrip(next: StripState): void;
   /** Set the view's server sort. It is the view's one sort, so it clears any table column sort. */
@@ -284,8 +309,12 @@ export function useVizQuery(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spec.query]);
 
-  // Fetch schema for the locked type
-  const schema = useVizSchema(queryState.lockedType);
+  // Fetch schema for the locked type, or what several types share
+  const types = viewTypes(queryState);
+  const ownSchema = useVizSchema(queryState.lockedType);
+  const sharedFields = useVizSharedSchema(types);
+  const schema = types.length > 1 ? sharedFields : ownSchema;
+  const filterKey = chipKey(queryState);
 
   // Keep a ref to the latest schema so dispatch always uses the freshest value
   // (avoids stale-closure issues when a state update triggers a re-render before
@@ -298,12 +327,12 @@ export function useVizQuery(
   const promotedForRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!schema || !queryState.lockedType) return;
-    const key = `${queryState.lockedType}@${schema.fields.map(f => f.name).join(",")}`;
+    if (!schema || filterKey === null) return;
+    const key = `${filterKey}@${schema.fields.map(f => f.name).join(",")}`;
     if (promotedForRef.current === key) return;
     promotedForRef.current = key;
 
-    const existing = queryState.filtersByType[queryState.lockedType] ?? [];
+    const existing = queryState.filtersByType[filterKey] ?? [];
     const existingFields = new Set(existing.map(c => c.field));
     const { remaining, added } = promoteFragments(
       queryState.callerFragments,
@@ -315,7 +344,7 @@ export function useVizQuery(
     setQueryState(prev =>
       reduceVizQuery(prev, { type: "promoteChips", added, remaining })
     );
-  }, [schema, queryState.lockedType]);
+  }, [schema, filterKey]);
   // We deliberately omit queryState.callerFragments from deps to make promotion
   // run only when the schema arrives, not on every fragment change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -343,7 +372,7 @@ export function useVizQuery(
     setQueryState(next);
   };
 
-  const chips = queryState.filtersByType[queryState.lockedType ?? ""] ?? [];
+  const chips = queryState.filtersByType[filterKey ?? ""] ?? [];
 
   // addableFields = filterableFields(schema) minus fields that already have chips
   const activeFields = new Set(chips.map(c => c.field));
@@ -361,8 +390,12 @@ export function useVizQuery(
   return {
     strip: queryState.strip,
     lockedType: queryState.lockedType,
+    types,
+    schema,
     chips,
-    fragments: queryState.callerFragments,
+    // The type row holds "any of these types" only when the view has no one type besides: beside one,
+    // it is a second condition, which has to show (Codex, #896).
+    fragments: queryState.callerFragments.filter((f) => queryState.lockedType !== null || !isAnyTypes(f)),
     addableFields,
 
     setStrip(next: StripState): void {

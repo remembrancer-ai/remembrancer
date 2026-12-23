@@ -1,8 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   parseArgs, composeArgs, promoteFragments, summarizeFragment, effectiveTypes,
-  type ParsedArgs, type ComposeSource,
-} from "../src/owned-args.js";
+  type ParsedArgs, type ComposeSource, anyTypeWhere, anyTypesOf } from "../src/owned-args.js";
 import type {
   CallerFragment, FilterChip, QueryArgs, Schema, SchemaField,
 } from "../src/types.js";
@@ -191,11 +190,9 @@ describe("promoteFragments", () => {
     // A date and a day mix in one chip.
     const mixed = promoteFragments(frags({ fields: { due: { gte: "2026-12-01", lte: "$today" } } }), dated, new Set());
     expect(mixed).toEqual({ remaining: [], added: [{ field: "due", state: { gte: "2026-12-01", lte: "$today" } }] });
-    // An operator the range can't hold (`lt`) stays a fixed chip beside it, read as what the day means.
+    // An end left out of the range (`lt`) is held too, marked as such (#890).
     const strict = promoteFragments(frags({ fields: { due: { gte: "$today", lt: "$today+8d" } } }), dated, new Set());
-    expect(strict.added).toEqual([{ field: "due", state: { gte: "$today", lte: "" } }]);
-    expect(strict.remaining.map(f => [f.fieldName, f.payload])).toEqual([["due", { lt: "$today+8d" }]]);
-    expect(summarizeFragment(strict.remaining[0]!).label).toBe("due < today + 8 days");
+    expect(strict).toEqual({ remaining: [], added: [{ field: "due", state: { gte: "$today", lte: "$today+8d", below: true } }] });
     const labels = frags({ fields: { a: { lt: "$today+1d" }, b: { gte: "$today-1d" }, c: { lt: "$today+8d" }, d: { gt: "$today-30d" } } })
       .map(f => summarizeFragment(f).label);
     expect(labels).toEqual(["a < tomorrow", "b ≥ yesterday", "c < today + 8 days", "d > today − 30 days"]);
@@ -203,8 +200,25 @@ describe("promoteFragments", () => {
     const args = { types: ["task"], fields: { due: { gte: "$today", lt: "$today+8d" } } };
     expect(composeArgs(sourceOf(parseArgs(args)))).toMatchObject(args);
   });
+  it("notes of any of several types are a `where` group, told apart from any other (#890)", () => {
+    const where = anyTypeWhere(["task", "meeting"]);
+    expect(where).toEqual({ any: [{ types: ["task"] }, { types: ["meeting"] }] });
+    expect(anyTypesOf(where)).toEqual(["task", "meeting"]);
+    for (const other of [undefined, { any: [{ types: ["task"] }] }, { any: [{ types: ["task", "meeting"] }, { types: ["note"] }] },
+      { any: [{ types: ["task"] }, { types: ["note"], fields: { a: { eq: 1 } } }] }, { all: [{ types: ["task"] }, { types: ["note"] }] }]) {
+      expect(anyTypesOf(other)).toBeNull();
+    }
+    expect(composeArgs(sourceOf(parseArgs({ where })))).toMatchObject({ where });
+  });
+  it("the folder is the view's own filter, not a caller chip (#890)", () => {
+    const p = parseArgs({ types: ["task"], path_prefix: "Projects/" });
+    expect(p.strip.path_prefix).toBe("Projects/");
+    expect(p.fragments).toEqual([]);
+    expect(composeArgs(sourceOf(p)).path_prefix).toBe("Projects/");
+    expect("path_prefix" in composeArgs(sourceOf(parseArgs({ types: ["task"] })))).toBe(false);
+  });
   it("keeps fragments for unknown fields and non-expressible ops", () => {
-    const input = frags({ fields: { nosuch: { eq: "x" }, location: { ne: "y" } } });
+    const input = frags({ fields: { nosuch: { eq: "x" }, location: { includes: "y" } } });
     const { remaining, added } = promoteFragments(input, schema, new Set());
     expect(added).toEqual([]);
     expect(remaining).toEqual(input);
@@ -261,7 +275,7 @@ describe("summarizeFragment — label grammar", () => {
     expect(label("title_eq", "X")).toBe('title = "X"');
     expect(label("without_titles", "Inbox")).toBe('−title: "Inbox"');
     expect(label("modified_since", "2026-05-01")).toBe("since: 2026-05-01");
-    expect(label("types", ["task", "meeting"])).toBe("type: task ∣ meeting");
+    expect(label("types", ["task", "meeting"])).toBe("type: task and meeting");
   });
   it("pinned nodes and offset", () => {
     expect(label("node_ids", ["a"])).toBe("1 pinned node");

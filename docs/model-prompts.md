@@ -24,7 +24,7 @@ which the Curator settings note shows beside each of its keys.
 
 Code appends text to some prompts, so an override still gets it:
 
-- The wiki home, page and planner prompts, the two memory sweeps and the reconciler get a line
+- The wiki home, page and planner prompts, the two memory sweeps get a line
   naming today's date and time zone. So does the Engine's consolidation prompt.
 - Wiki page and home prompts get the evidence rules, `WIKI_WRITING_RULES`
   (`curator/src/prompts/writing-rules.ts`). A bounded rewrite gets `WIKI_REWRITE_RULES` instead.
@@ -55,9 +55,10 @@ Code appends text to some prompts, so an override still gets it:
 
 | Prompt | Job | File | Override key | Output | Eval |
 | --- | --- | --- | --- | --- | --- |
-| `EXTRACT_SYSTEM_PROMPT` | Read one vault note and list the lasting facts worth remembering (usually none). Also re-checks facts drawn from it before. | `curator/src/memory-sweep.ts` | `curatorMemorySweepPrompt` | JSON schema | `eval:extraction` |
+| `EXTRACT_SYSTEM_PROMPT` | Read one vault note and list the lasting facts worth remembering (usually none). | `curator/src/memory-sweep.ts` | `curatorMemorySweepPrompt` | JSON schema | `eval:extraction` |
 | `CONVERSATION_EXTRACT_SYSTEM_PROMPT` | Read one finished chat and list lasting facts the user stated (usually none). | `curator/src/conversation-sweep.ts` | `curatorConversationSweepPrompt` | JSON schema | `eval:conversation` |
-| `RECONCILE_SYSTEM_PROMPT` | Compare two similar memories: duplicate, contradiction or distinct, and which one stays. | `curator/src/reconcile.ts` | none | JSON schema | `eval:reconcile` |
+| `LOOK_AGAIN_SYSTEM_PROMPT` | Read a new note beside what is remembered about its matters, and name the memories it puts in doubt. | `curator/src/prompts/memory-check.ts` | none | JSON schema | none |
+| `memoryCheckPrompt` | Read some memories, each with its source and the newest notes about it: does it still stand, and if not, how should it read now? Runs on `memoryCheckModel`. | `curator/src/prompts/memory-check.ts` | none | JSON schema | `eval:memory-check` |
 | `CAPTURE_PLANNER_SYSTEM_PROMPT` | Pick what in a finished chat's assistant answers is worth saving as a note, and where. | `curator/src/conversation-capture-prompts.ts` | `curatorConversationCapturePlannerPrompt` | JSON schema | `eval:capture` |
 | `CAPTURE_COVERAGE_SYSTEM_PROMPT` | Decide whether the chat's own writes or earlier captures already saved a proposed note. | `curator/src/conversation-capture-prompts.ts` | `curatorConversationCaptureCoveragePrompt` | JSON schema | `eval:capture` |
 | `CAPTURE_COMPOSER_SYSTEM_PROMPT` | Write the notes the planner picked. | `curator/src/conversation-capture-prompts.ts` | `curatorConversationCaptureComposerPrompt` | JSON schema | `eval:capture` |
@@ -74,7 +75,7 @@ Code appends text to some prompts, so an override still gets it:
 
 | Prompt | Job | File | Override key | Output | Eval |
 | --- | --- | --- | --- | --- | --- |
-| `SYSTEM_PROMPT` | Decide what a new memory does to similar stored ones: add, no-op, update or contradict. | `engine/src/mcp/tools/memory-consolidation.ts` | none | Prompt-only JSON | `eval:consolidation` (Engine) |
+| `SYSTEM_PROMPT` | Decide what a new memory does to similar stored ones: add, no-op, update or contradict. Where the nightly memory check runs, only for what the owner says themselves; for every save where it has not run for three days. | `engine/src/mcp/tools/memory-consolidation.ts` | none | Prompt-only JSON | `eval:consolidation` (Engine) |
 | `IMAGE_PROMPT` | Transcribe an image's text, or describe it. | `engine/src/extraction/extractors/model-vision.ts`, `gemini-vision.ts` | none | Text | none |
 | `PDF_PROMPT` | Transcribe a scanned PDF. | `engine/src/extraction/extractors/model-vision.ts`, `gemini-vision.ts` | none | Text | none |
 
@@ -83,6 +84,7 @@ Code appends text to some prompts, so an override still gets it:
 | Prompt | Job | File | Override key | Output | Eval |
 | --- | --- | --- | --- | --- | --- |
 | `SYSTEM_PROMPT` | The chat assistant: how to use the vault, memory and wiki tools. | `chat-core/src/system-prompt.ts` | `chatSystemPrompt` | Chat with tools | none |
+| `HOW_TO_READ` | How to read the memories and note lines put beside a message: later wins, note lines outweigh memories. | `engine/src/memories/for-question.ts` | none | Part of the message's `<vault_memory>` block | none |
 | `TIERING_SYSTEM_NOTE` | Tells the chat model more tools can be loaded. | `chat-core/src/tiering.ts` | `chatTieringNote` | Appended to the chat prompt | none |
 | `TITLE_SYSTEM` | Name a conversation after its first exchange. | `chat-core/src/title.ts` | none | Text | none |
 | `buildInterpretSystem()` | Turn a plain-language request into a board card's query. | `chat-core/src/viz-interpret.ts` | none | generateObject | none |
@@ -101,9 +103,11 @@ The evals grade with their own prompts, never used in production: `JUDGE_SYSTEM`
 
 Rewritten in plain words: the capture prompts (#599), the wiki page, page-rewrite, duplicate-page check, requested-page planner, topic early-refresh and journal-opening prompts (#601), field guessing and the memory merge's add/update rules (#607). The project home prompt gained two rules (#603).
 
-Reviewed and kept as written, because they already say plainly what the input is, what to return and the rules: the memory sweep, conversation sweep, memory reconciler, type classifier, topic inference, the chat prompts and the vision prompts. The topology planner is left to #474.
+Reviewed and kept as written, because they already say plainly what the input is, what to return and the rules: the memory sweep, conversation sweep, type classifier, topic inference, the chat prompts and the vision prompts. The topology planner is left to #474.
 
 Since then, #773 added one sentence to each memory sweep (`EXTRACT_SYSTEM_PROMPT`, `CONVERSATION_EXTRACT_SYSTEM_PROMPT`) asking for the time a fact states in `true_since`. An override of either prompt doesn't carry it until it is edited to.
+
+The memory sweep's prompt was then rewritten (memory plan step 3, December 2026): it quotes the note first and writes one claim from the quote, with who said it, how settled it was, what it covers and, when the note gives one, the last day it holds (`until`). Code drops a fact whose quote is not in the note word for word. `extract-memories` uses the same prompt; the conversation sweep keeps its own. An override of the old prompt still works, because the tool then describes each field itself, the quote included; clear it to get this one.
 
 ## Changing a prompt
 
@@ -118,7 +122,7 @@ Since then, #773 added one sentence to each memory sweep (`EXTRACT_SYSTEM_PROMPT
 
 ## Comparing models for a job
 
-`npm run eval:models` (repository root, #570) runs the consolidation, reconcile, typing,
+`npm run eval:models` (repository root, #570) runs the consolidation, memory-check, typing,
 extraction and conversation evals once per model and prints one table: job × model → score,
 failures, tokens, latency and estimated cost, with the cost per provider below. Every run makes
 paid calls.

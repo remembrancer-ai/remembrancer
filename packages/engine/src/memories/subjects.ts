@@ -359,6 +359,8 @@ export function replaceSubjects(
  */
 export function carrySubjects(db: Database.Database, fromId: number, toId: number, now: string): void {
   if (fromId === toId) return;
+  // A memory that always shows is still wanted under its new wording.
+  db.prepare('UPDATE memories SET always_show = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM memories WHERE id = ? AND always_show = 1)').run(toId, fromId);
   const from = rowsOf(db, fromId);
   if (from.length === 0) return;
   const reads = new Map((subjectsOf(db, [fromId]).get(fromId) ?? []).map(subject => [subject.name, subject]));

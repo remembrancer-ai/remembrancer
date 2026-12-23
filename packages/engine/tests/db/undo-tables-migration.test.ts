@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createTestDb } from '../helpers/db.js';
-import { addGlobalFieldUndoSnapshots, addUndoLinkBindings, addUndoMemorySubjects, addUndoTables } from '../../src/db/migrate.js';
+import { addGlobalFieldUndoSnapshots, addUndoLinkBindings, addUndoMemorySources, addUndoMemorySubjects, addUndoTables } from '../../src/db/migrate.js';
 
 describe('addUndoTables', () => {
   it('creates undo_operations and undo_snapshots with expected columns and indexes', () => {
@@ -107,5 +107,17 @@ describe('addUndoMemorySubjects (#554)', () => {
     db.prepare("INSERT INTO undo_memory_subjects VALUES ('op1', 1, 'Dana W', 'dana w', 'n2', 'tool', '2026-11-20T00:00:00.000Z', 'n1', 0)").run();
     db.prepare("DELETE FROM undo_operations WHERE operation_id = 'op1'").run();
     expect(db.prepare('SELECT COUNT(*) AS n FROM undo_memory_subjects').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('addUndoMemorySources (#923)', () => {
+  it('creates the table idempotently, and its rows go with their operation', () => {
+    const db = createTestDb();
+    addUndoMemorySources(db);
+    expect(() => addUndoMemorySources(db)).not.toThrow();
+    db.prepare("INSERT INTO undo_operations (operation_id, timestamp, source_tool, description) VALUES ('op1', 1, 'merge-nodes', 'merge')").run();
+    db.prepare("INSERT INTO undo_memory_sources VALUES ('op1', 1, 'note:n2', 'n1', '{}')").run();
+    db.prepare("DELETE FROM undo_operations WHERE operation_id = 'op1'").run();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM undo_memory_sources').get()).toEqual({ n: 0 });
   });
 });

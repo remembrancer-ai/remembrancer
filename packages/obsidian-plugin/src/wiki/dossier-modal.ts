@@ -3,29 +3,16 @@ import { keepOpenOnClickOutside } from './keep-open.js';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DossierBuild, type NoteKind } from '@vault/viz-ui';
-import { entityKinds, type VaultSettings } from '@vault/settings-registry';
+import { dossierKindOf as kindOf, offersDossier as offers } from '@vault/client-core/curator';
+import type { VaultSettings } from '@vault/settings-registry';
+import { noteTypes } from '../engine/type-key.js';
 import { makeWikiRebuildClient } from '../provenance/wiki-rebuild-client.js';
-import { hasType } from './project-wikis.js';
 
-/** The notes build-dossier takes, by the same rule (Curator `resolveDossierSubject`): one of the vault map's
- *  entity kinds but its project kind, and never a wiki page or a project (a project's dossier is its
- *  project wiki). Its dry run still decides, and words a refusal (the owner's own note, say). */
-export function offersDossier(types: unknown, vault: VaultSettings): boolean {
-  if (vault.wikiType !== null && hasType(types, vault.wikiType)) return false;
-  if (vault.projectType !== null && hasType(types, vault.projectType)) return false;
-  return entityKinds(vault).filter(kind => kind !== vault.projectType).some(kind => hasType(types, kind));
-}
+/** Whether to offer a dossier for a note with this frontmatter value under the type key. */
+export const offersDossier = (types: unknown, vault: VaultSettings): boolean => offers(noteTypes(types), vault);
 
-/** The note's kind for the wiki panel (#554), when it can have a dossier: a person, a company, or another
- *  of the vault map's entity kinds, named by its type ("Vendor"). Null for a note that can't have one. */
-export function dossierKindOf(types: unknown, vault: VaultSettings): NoteKind | null {
-  if (!offersDossier(types, vault)) return null;
-  if (vault.personType !== null && hasType(types, vault.personType)) return { kind: 'person', label: 'Person' };
-  if (vault.companyType !== null && hasType(types, vault.companyType)) return { kind: 'company', label: 'Company' };
-  const kind = entityKinds(vault).find(k => k !== vault.projectType && hasType(types, k)) ?? 'note';
-  const words = kind.replace(/[-_]+/g, ' ').trim();
-  return { kind: 'other', label: words.charAt(0).toUpperCase() + words.slice(1) };
-}
+/** The note's kind for the wiki panel, from the same value. */
+export const dossierKindOf = (types: unknown, vault: VaultSettings): NoteKind | null => kindOf(noteTypes(types), vault);
 
 export interface DossierModalInput {
   /** The note's file name, shown until Engine names it. */

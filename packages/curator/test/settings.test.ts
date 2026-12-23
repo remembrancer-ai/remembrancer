@@ -46,6 +46,27 @@ it('prices each routed model from its catalog note first, then the static table'
   expect(cfg.modelPricing?.['vendor/unpriced']).toBeNull();
   expect(cfg.modelPricing?.[cfg.model]).toMatchObject({ input: 3, output: 15 });
 });
+it('turns the nightly memory check off as a whole where nobody knows what its model costs, and says why', () => {
+  const catalog: ModelCatalogEntry[] = [...CATALOG, { title: 'Unpriced Router', provider: 'openrouter', model: 'vendor/unpriced', enabled: true }];
+  const ON = { ...DEFAULTS, memoryCheckEnabled: true };
+  const build = (over: Partial<CuratorSettings>) => buildRuntimeConfig(bootstrap(), { ...ON, ...over }, catalog);
+  expect(build({}).memoryCheckEnabled).toBe(true);
+  expect(build({})).not.toHaveProperty('memoryCheckOffWhy');
+  expect(build({ memoryCheckEnabled: false })).toMatchObject({ memoryCheckEnabled: false });
+  expect(build({ memoryCheckEnabled: false })).not.toHaveProperty('memoryCheckOffWhy');
+  // Named itself, or through the setting it falls back to.
+  for (const key of ['memoryCheckModel', 'memorySweepModel'] as const) {
+    expect(build({ [key]: '[[Unpriced Router]]' })).toMatchObject({ memoryCheckEnabled: false, memoryCheckOffWhy: expect.stringContaining('vendor/unpriced has no price') });
+  }
+  // Nor does it run on a provider there is no key for: every question would fail, and nothing else would settle memories.
+  const keyless = bootstrap();
+  expect(buildRuntimeConfig({ ...keyless, llmKeys: { ...keyless.llmKeys, keys: {} } }, ON, catalog)).toMatchObject({ memoryCheckEnabled: false, memoryCheckOffWhy: expect.stringContaining('needs a key for') });
+  // Nor where a night's money doesn't buy one.
+  const dear: ModelCatalogEntry[] = [...catalog, { title: 'Dear Router', provider: 'openrouter', model: 'vendor/dear', enabled: true, pricing: { input: 10, output: 50 } }];
+  const on = (memoryDailyBudgetCents?: number) => buildRuntimeConfig({ ...keyless, llmKeys: { ...keyless.llmKeys, keys: { openrouter: 'k', anthropic: 'k' } } }, { ...ON, memoryCheckModel: '[[Dear Router]]', ...(memoryDailyBudgetCents === undefined ? {} : { memoryDailyBudgetCents }) }, dear);
+  expect(on()).toMatchObject({ memoryCheckEnabled: false, memoryCheckOffWhy: expect.stringMatching(/vendor\/dear could cost \$0\.\d\d, too much for memoryDailyBudgetCents \(30\)/) });
+  expect(on(100).memoryCheckEnabled).toBe(true);
+});
 it('falls a dangling per-stage wiki model back to the shared model without changing provider', () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
@@ -130,7 +151,6 @@ describe('buildRuntimeConfig — model resolution', () => {
     ['topic early refresh assessment override', { topicEarlyRefreshAssessmentModel: '[[Conflicting Route]]' }],
     ['organization override', { orgSweepModel: '[[Conflicting Route]]' }],
     ['journal override', { journalModel: '[[Conflicting Route]]' }],
-    ['reconcile override', { reconcileModel: '[[Conflicting Route]]' }],
     ['wiki planning override', { wikiPlanningModel: '[[Conflicting Route]]' }],
     ['wiki page override', { wikiPageModel: '[[Conflicting Route]]' }],
     ['wiki home override', { wikiHomeModel: '[[Conflicting Route]]' }],
@@ -429,24 +449,6 @@ describe('buildRuntimeConfig — strict field guess settings', () => {
     );
     expect(cfg.fieldGuessModelError).not.toContain(ref);
     expect(cfg.modelProviders).toEqual({ 'accounts/fireworks/models/deepseek-v4-pro': 'fireworks' });
-  });
-});
-
-describe('buildRuntimeConfig — §6 automation knobs (Task 4)', () => {
-  const buildRuntimeConfigUnderTest = (over: Partial<CuratorSettings>) =>
-    buildRuntimeConfig(bootstrap(), { ...DEFAULTS, ...over }, CATALOG);
-
-  it('maps the §4 automation knobs into Config (defaults: armed)', () => {
-    const cfg = buildRuntimeConfigUnderTest({ reverifyEnabled: true, reconcileEnabled: true, reconcilePairCap: 10, reconcileModel: null });
-    expect(cfg.reverifyEnabled).toBe(true);
-    expect(cfg.reconcileEnabled).toBe(true);
-    expect(cfg.reconcilePairCap).toBe(10);
-    expect(cfg.reconcileModel).toBeNull();
-  });
-
-  it('resolves reconcileModel through the catalog like the other sweep model-refs', () => {
-    const cfg = buildRuntimeConfigUnderTest({ reconcileModel: '[[Qwen 3.7 Plus]]' });
-    expect(cfg.reconcileModel).toBe('accounts/fireworks/models/qwen3p7-plus');
   });
 });
 

@@ -11,6 +11,8 @@ export const INSTALLER_TOKEN = { name: 'installer', ttlDays: 1 } as const;
 export const CURATOR_TOKEN = { name: 'vault-curator', ttlDays: 36500 } as const;
 /** Read-only, for `curator-status`; held only in memory. */
 export const INSTALLER_CURATOR_TOKEN = { name: 'installer', ttlDays: 1, scope: 'curate:read' } as const;
+/** The web app's, kept in engine.env: Engine passes the app's Curator calls on with it. */
+export const WEB_APP_CURATOR_TOKEN = { name: 'web-app', ttlDays: 36500, scope: 'curate:read,curate:trigger' } as const;
 
 const BEARER = /Authorization: Bearer ([0-9a-f]{64})\b/;
 const BUSY = /SQLITE_BUSY|database is locked/i;

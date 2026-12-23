@@ -16,6 +16,7 @@ import {
 import { buildNameIndex, findMentions, type Mention } from './link-sweep-match.js';
 import { ledgerHash, upsertLedger } from './db/memory-sweep.js';
 import { orgLedgerHash, upsertOrgLedger } from './db/org-sweep.js';
+import { moveBatchHash } from './db/memory-check.js';
 import { carryPageNoteHash } from './db/page-note-states.js';
 
 /**
@@ -191,6 +192,7 @@ export function keepLedgers(db: Database.Database, nodeId: string, readHash: str
   if (ledgerHash(db, nodeId) === readHash) { upsertLedger(db, nodeId, newHash, now); kept = true; }
   if (orgLedgerHash(db, nodeId) === readHash) { upsertOrgLedger(db, nodeId, newHash, now); kept = true; }
   if (carryPageNoteHash(db, nodeId, readHash, newHash) > 0) kept = true;
+  if (moveBatchHash(db, nodeId, readHash, newHash)) kept = true;
   return kept;
 }
 

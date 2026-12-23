@@ -1,0 +1,111 @@
+import { useState, type FormEvent } from 'react';
+import { useAction, useTool } from '../lib/data.js';
+import { counted } from '../lib/format.js';
+import { engine } from '../lib/server.js';
+import { wrote } from '../lib/toasts.js';
+import { Button, Dialog, Loading, Trouble } from '../ui/parts.js';
+import { useTypes } from './types.js';
+
+export interface NoteRef { id: string; title: string | null; version?: number }
+
+export function RenameNote({ note, onClose }: { note: NoteRef; onClose: () => void }) {
+  const [title, setTitle] = useState(note.title ?? '');
+  const { busy, error, run } = useAction();
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    void run(async () => {
+      const { data } = await engine.run<{ operation_id?: string }>('update-node', { node_id: note.id, set_title: title.trim(), dry_run: false, ...(note.version ? { expected_version: note.version } : {}) });
+      wrote(`Renamed to “${title.trim()}”. Links to it follow.`, data.operation_id);
+      onClose();
+    });
+  };
+  return (
+    <Dialog title="Rename note" onClose={onClose}>
+      <form className="wa-form" onSubmit={submit}>
+        <label><span>Title</span><input className="wa-input" autoFocus required value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+        <p className="wa-dim">The file is renamed too, and every link to the note is rewritten.</p>
+        {error && <Trouble>{error}</Trouble>}
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !title.trim() || title.trim() === note.title}>{busy ? 'Renaming…' : 'Rename'}</Button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+interface DeletePreview { title: string | null; incoming_reference_count: number; referencing_nodes: Array<{ title?: string | null }> }
+
+export function DeleteNote({ note, onClose, onDeleted }: { note: NoteRef; onClose: () => void; onDeleted?: () => void }) {
+  const preview = useTool<DeletePreview>(engine, 'delete-node', { node_id: note.id, dry_run: true });
+  const { busy, error, run } = useAction();
+  const remove = (): void => void run(async () => {
+    const { data } = await engine.run<{ operation_id?: string }>('delete-node', { node_id: note.id, confirm: true, ...(note.version ? { expected_version: note.version } : {}) });
+    wrote(`Deleted “${note.title}”.`, data.operation_id);
+    onClose();
+    onDeleted?.();
+  });
+  return (
+    <Dialog title={`Delete “${note.title}”?`} onClose={onClose}>
+      <div className="wa-form">
+        {preview.loading ? <Loading>Checking what links to it…</Loading> : preview.data && (
+          <p>{preview.data.incoming_reference_count === 0 ? 'Nothing links to it.' : `${counted(preview.data.incoming_reference_count, 'link')} to it will point at nothing${preview.data.referencing_nodes.length > 0 ? `, from ${preview.data.referencing_nodes.slice(0, 3).map((node) => node.title).join(', ')}` : ''}.`} You can undo this.</p>
+        )}
+        {(error ?? preview.error) && <Trouble>{error ?? preview.error}</Trouble>}
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button look="danger" icon="trash" disabled={busy || preview.data === undefined} onClick={remove}>{busy ? 'Deleting…' : 'Delete note'}</Button></div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Moves the note's file; its name and links stay. */
+export function MoveNote({ note, onClose }: { note: NoteRef & { file_path: string }; onClose: () => void }) {
+  const here = note.file_path.split('/').slice(0, -1).join('/');
+  const [folder, setFolder] = useState(here);
+  const folders = useTool<{ folders: Array<{ path: string }> }>(engine, 'vault-stats', { include_folders: true });
+  const { busy, error, run } = useAction();
+  const wanted = folder.trim().replace(/^\/+|\/+$/g, '');
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    void run(async () => {
+      const { data } = await engine.run<{ operation_id?: string }>('update-node', { node_id: note.id, set_directory: wanted, dry_run: false });
+      wrote(`Moved to ${wanted || 'the top of the vault'}.`, data.operation_id);
+      onClose();
+    });
+  };
+  return (
+    <Dialog title={`Move “${note.title}”`} onClose={onClose}>
+      <form className="wa-form" onSubmit={submit}>
+        <label><span>Folder</span><input className="wa-input" list="wa-folders" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="The top of the vault" /></label>
+        <datalist id="wa-folders">{(folders.data?.folders ?? []).map(({ path }) => path && <option key={path} value={path} />)}</datalist>
+        <p className="wa-dim">A folder that doesn’t exist is made. Links to the note keep working.</p>
+        {error && <Trouble>{error}</Trouble>}
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || wanted === here}>{busy ? 'Moving…' : 'Move'}</Button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** A new note: a title and a kind; the rest is written in the editor. */
+export function NewNote({ title: initial = '', type: initialType, onClose, onCreated }: { title?: string; type?: string; onClose: () => void; onCreated: (id: string) => void }) {
+  const [title, setTitle] = useState(initial);
+  const [type, setType] = useState(initialType ?? '');
+  const types = useTypes();
+  const { busy, error, run } = useAction();
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    void run(async () => {
+      const { data } = await engine.run<{ node_id: string; operation_id?: string }>('create-node', { title: title.trim(), types: type ? [type] : [], dry_run: false });
+      wrote(`Created “${title.trim()}”.`, data.operation_id);
+      onClose();
+      onCreated(data.node_id);
+    });
+  };
+  return (
+    <Dialog title="New note" onClose={onClose}>
+      <form className="wa-form" onSubmit={submit}>
+        <label><span>Title</span><input className="wa-input" autoFocus required value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+        <label><span>Kind</span><select className="wa-select" value={type} onChange={(event) => setType(event.target.value)}><option value="">None</option>{types.filter((row) => row.has_schema).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
+        {error && <Trouble>{error}</Trouble>}
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !title.trim()}>{busy ? 'Creating…' : 'Create note'}</Button></div>
+      </form>
+    </Dialog>
+  );
+}

@@ -1,6 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type Database from 'better-sqlite3';
 import { existsSync, statSync } from 'node:fs';
+import { posix } from 'node:path';
+import { z } from 'zod';
 import { ok } from './errors.js';
 import type { ExtractorRegistry } from '../../extraction/registry.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
@@ -8,9 +10,11 @@ import type { EmbeddingIndexer } from '../../search/indexer.js';
 export function registerVaultStats(server: McpServer, db: Database.Database, extractorRegistry?: ExtractorRegistry, embeddingIndexer?: EmbeddingIndexer): void {
   server.tool(
     'vault-stats',
-    'Summary snapshot of vault health and size: node counts, type counts, field count, relationship count, orphan count, schema count, transcript/archive counters, and search index status. Also reports db_bytes/wal_bytes (cheap PRAGMA) and watcher liveness (last_event_at, state) derived from the sync log.',
-    {},
-    async () => {
+    'Summary snapshot of vault health and size: node counts, type counts, field count, relationship count, orphan count, schema count, transcript/archive counters, and search index status. Also reports db_bytes/wal_bytes (cheap PRAGMA) and watcher liveness (last_event_at, state) derived from the sync log. include_folders:true adds folders, every folder that holds a note directly, with how many ({path, notes}; the vault root is ""): the start of a file tree, whose notes query-nodes lists with path_dir.',
+    {
+      include_folders: z.boolean().optional().describe('Add folders: how many notes each folder holds directly'),
+    },
+    async (params) => {
       const nodeCount = (db.prepare('SELECT COUNT(*) as count FROM nodes').get() as { count: number }).count;
 
       const typeCounts = db.prepare(
@@ -108,6 +112,15 @@ export function registerVaultStats(server: McpServer, db: Database.Database, ext
           total_snapshot_bytes: undoBytes,
         },
       };
+
+      if (params.include_folders) {
+        const folders = new Map<string, number>();
+        for (const { file_path } of db.prepare('SELECT file_path FROM nodes').iterate() as Iterable<{ file_path: string }>) {
+          const folder = posix.dirname(file_path).replace(/^\.$/, '');
+          folders.set(folder, (folders.get(folder) ?? 0) + 1);
+        }
+        resultObj.folders = [...folders].map(([path, notes]) => ({ path, notes })).sort((a, b) => (a.path < b.path ? -1 : 1));
+      }
 
       if (extractorRegistry) {
         resultObj.extractors = extractorRegistry.getStatus();

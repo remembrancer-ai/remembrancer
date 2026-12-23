@@ -16,6 +16,8 @@ import { createLlmStreamHandler } from './llm-stream.js';
 import { authFailureReason, clientIp } from './auth-log.js';
 import { isServiceClientId } from '../auth/service-client.js';
 import type { ToolSurface } from '../mcp/tool-surface.js';
+import type { WebAppConfig } from '../web-app/config.js';
+import { createWebAppRouter, WEB_APP_PATH } from '../web-app/router.js';
 
 
 export type ServerFactory = (options?: { surface?: ToolSurface }) => McpServer;
@@ -80,6 +82,9 @@ export function describeMcpRequestBody(body: unknown): string | undefined {
   return getMcpRequestLabel(body);
 }
 
+/** The MCP endpoints, whose requests are logged with the method or tool they name. */
+const MCP_PATHS = new Set(['/mcp', `${WEB_APP_PATH}/api/mcp`, `${WEB_APP_PATH}/api/curator`]);
+
 function requestLogger(req: Request, res: Response, next: NextFunction): void {
   const start = Date.now();
   // Capture the path now, not inside 'finish'. Express rewrites req.url to the
@@ -88,10 +93,10 @@ function requestLogger(req: Request, res: Response, next: NextFunction): void {
   // itself (all of mcpAuthRouter's endpoints, and the /mcp bearer rejection)
   // logged a bare '/'. originalUrl is never rewritten; the split drops the query
   // string, which must stay out of the log because it carries auth codes.
-  const path = req.originalUrl.split('?')[0];
+  const path = req.originalUrl.split('?')[0]!;
   res.on('finish', () => {
     const duration = Date.now() - start;
-    const mcpRequest = path === '/mcp' ? describeMcpRequestBody(req.body) : undefined;
+    const mcpRequest = MCP_PATHS.has(path) ? describeMcpRequestBody(req.body) : undefined;
     const detail = mcpRequest ? ` ${mcpRequest}` : '';
     const failure = authFailureReason(res);
     const attribution = failure ? ` auth-fail=${failure} ip=${clientIp(req)}` : '';
@@ -133,6 +138,66 @@ function corsHeaders(req: Request, res: Response, next: NextFunction): void {
 
 export interface AttachmentConfig { vaultPath: string; dir: string; }
 
+/** Serves an image from the vault by its name or path. The caller has already been signed in. */
+function attachmentHandler(attachments: AttachmentConfig): (req: Request, res: Response) => Promise<void> {
+  const CONTENT_TYPE: Record<string, string> = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+  };
+  const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg)$/i;
+  return async (req: Request, res: Response): Promise<void> => {
+    const ref = req.params['ref'] as string;
+    // Permissive charset (Obsidian uses spaces/parens/unicode). Forbid only NUL
+    // and bare-dot refs, and require an image extension (drives Content-Type).
+    // Slashes ARE allowed (subfolder embeds); safeVaultPath() below contains
+    // every candidate to the vault root.
+    if (ref.includes('\0') || ref === '.' || ref === '..' || !IMAGE_EXT_RE.test(ref)) {
+      res.status(404).end();
+      return;
+    }
+    // Resolution order, first existing file wins; each guarded by safeVaultPath, and the
+    // file found by safeRealVaultPath, so a symlink in the vault cannot lead out of it:
+    //  1. ref with a separator -> vault-root-relative (Attachments/x.png, sub/x.png)
+    //  2. bare filename        -> attachment-dir-relative (common O(1) fast path)
+    //  3. miss                 -> vault-wide basename search (only on miss)
+    let file: string | undefined;
+    try {
+      const primary = (ref.includes('/') || ref.includes('\\'))
+        ? safeVaultPath(attachments.vaultPath, ref)
+        : safeVaultPath(attachments.vaultPath, join(attachments.dir, ref));
+      if (existsSync(primary)) file = safeRealVaultPath(attachments.vaultPath, primary);
+    } catch {
+      res.status(404).end();
+      return;
+    }
+    if (file === undefined) {
+      const found = await findFileInVault(attachments.vaultPath, ref);
+      if (found !== null) {
+        try {
+          const safe = safeVaultPath(attachments.vaultPath, relative(attachments.vaultPath, found));
+          if (existsSync(safe)) file = safeRealVaultPath(attachments.vaultPath, safe);
+        } catch {
+          // fall through to 404
+        }
+      }
+    }
+    if (file === undefined) {
+      res.status(404).end();
+      return;
+    }
+    const ext = extname(file).toLowerCase();
+    res.setHeader('Content-Type', CONTENT_TYPE[ext] ?? 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (ext === '.svg') {
+      // Defense-in-depth for direct navigation (route is already bearer-authed,
+      // and <img>-rendered SVG cannot execute script regardless).
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    }
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    createReadStream(file).on('error', () => { if (!res.headersSent) res.status(500).end(); }).pipe(res);
+  };
+}
+
 /**
  * A client that never sends DELETE would otherwise keep its session's McpServer in memory
  * until restart. A session unused this long is closed; its id then gets 404, as after a restart.
@@ -147,6 +212,10 @@ export interface HttpAppOptions {
   sessionIdleMs?: number;
   maxSessions?: number;
   now?: () => number;
+  /** The web app at /app; null or absent serves none. Needs `authConfig` for its sign-in. */
+  webApp?: WebAppConfig | null;
+  /** Folder of the built web app; tests give their own. */
+  webAppDist?: string;
 }
 
 interface Session {
@@ -224,8 +293,96 @@ export function createHttpApp(
     }
   }
 
+  const mcpPost = async (req: Request, res: Response): Promise<void> => {
+    const sessionId = req.headers['mcp-session-id'] as string | undefined;
+
+    if (sessionId) {
+      const session = sessionFor(sessions, sessionId, req);
+      if (!session) {
+        res.status(404).json({ error: 'Session not found' });
+        return;
+      }
+      await inUse(session, res, () => session.transport.handleRequest(req, res, req.body));
+      return;
+    }
+
+    // No session ID — create new McpServer + transport for this session
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      onsessioninitialized: (id: string) => {
+        makeRoom();
+        sessions.set(id, session);
+      },
+    });
+    // Counted in flight from the initialize request on, so making room never closes it.
+    const session: Session = { transport, clientId: req.auth?.clientId, lastUsed: now(), inFlight: 0 };
+
+    transport.onclose = () => {
+      const id = transport.sessionId;
+      if (id) sessions.delete(id);
+    };
+
+    try {
+      const server = serverFactory({ surface: toolSurfaceFor(req) });
+      await server.connect(transport);
+      await inUse(session, res, () => transport.handleRequest(req, res, req.body));
+    } catch (err) {
+      const id = transport.sessionId;
+      if (id) sessions.delete(id);
+      await transport.close().catch(() => {});
+      process.stderr.write(`[vault-engine] HTTP error: ${err instanceof Error ? err.message : err}\n`);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Internal server error' });
+      }
+    }
+  };
+
+  const mcpGet = async (req: Request, res: Response): Promise<void> => {
+    const sessionId = req.headers['mcp-session-id'] as string | undefined;
+    if (!sessionId) {
+      res.set('MCP-Protocol-Version', LATEST_PROTOCOL_VERSION);
+      res.status(200).end();
+      return;
+    }
+    const session = sessionFor(sessions, sessionId, req);
+    if (!session) {
+      res.status(404).json({ error: 'Session not found' });
+      return;
+    }
+    await inUse(session, res, () => session.transport.handleRequest(req, res));
+  };
+
+  const mcpDelete = async (req: Request, res: Response): Promise<void> => {
+    const sessionId = req.headers['mcp-session-id'] as string | undefined;
+    if (!sessionId) {
+      res.status(400).json({ error: 'mcp-session-id header required' });
+      return;
+    }
+    const session = sessionFor(sessions, sessionId, req);
+    if (!session) {
+      res.status(404).json({ error: 'Session not found' });
+      return;
+    }
+    sessions.delete(sessionId);
+    await inUse(session, res, () => session.transport.handleRequest(req, res));
+    await session.transport.close().catch(() => {});
+  };
+
   const app = express();
   app.set('trust proxy', 1);
+
+  // The web app comes before CORS: its API answers its own page only, so it sends no
+  // Access-Control headers and answers no preflight.
+  if (options.webApp && authConfig) {
+    app.use(WEB_APP_PATH, requestLogger, createWebAppRouter({
+      config: options.webApp,
+      db: authConfig.db,
+      ownerPassword: authConfig.ownerPassword,
+      mcp: { post: mcpPost, get: mcpGet, delete: mcpDelete },
+      ...(attachments ? { attachment: attachmentHandler(attachments) } : {}),
+      ...(options.webAppDist ? { distDir: options.webAppDist } : {}),
+    }));
+  }
 
   // CORS must run before auth so OPTIONS preflight isn't 401'd, and before the
   // body parsers so they don't try to parse an empty preflight body.
@@ -304,144 +461,16 @@ export function createHttpApp(
     });
   });
 
-  app.post('/mcp', async (req: Request, res: Response) => {
-    const sessionId = req.headers['mcp-session-id'] as string | undefined;
-
-    if (sessionId) {
-      const session = sessionFor(sessions, sessionId, req);
-      if (!session) {
-        res.status(404).json({ error: 'Session not found' });
-        return;
-      }
-      await inUse(session, res, () => session.transport.handleRequest(req, res, req.body));
-      return;
-    }
-
-    // No session ID — create new McpServer + transport for this session
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id: string) => {
-        makeRoom();
-        sessions.set(id, session);
-      },
-    });
-    // Counted in flight from the initialize request on, so making room never closes it.
-    const session: Session = { transport, clientId: req.auth?.clientId, lastUsed: now(), inFlight: 0 };
-
-    transport.onclose = () => {
-      const id = transport.sessionId;
-      if (id) sessions.delete(id);
-    };
-
-    try {
-      const server = serverFactory({ surface: toolSurfaceFor(req) });
-      await server.connect(transport);
-      await inUse(session, res, () => transport.handleRequest(req, res, req.body));
-    } catch (err) {
-      const id = transport.sessionId;
-      if (id) sessions.delete(id);
-      await transport.close().catch(() => {});
-      process.stderr.write(`[vault-engine] HTTP error: ${err instanceof Error ? err.message : err}\n`);
-      if (!res.headersSent) {
-        res.status(500).json({ error: 'Internal server error' });
-      }
-    }
-  });
-
-  app.get('/mcp', async (req: Request, res: Response) => {
-    const sessionId = req.headers['mcp-session-id'] as string | undefined;
-    if (!sessionId) {
-      res.set('MCP-Protocol-Version', LATEST_PROTOCOL_VERSION);
-      res.status(200).end();
-      return;
-    }
-    const session = sessionFor(sessions, sessionId, req);
-    if (!session) {
-      res.status(404).json({ error: 'Session not found' });
-      return;
-    }
-    await inUse(session, res, () => session.transport.handleRequest(req, res));
-  });
-
-  app.delete('/mcp', async (req: Request, res: Response) => {
-    const sessionId = req.headers['mcp-session-id'] as string | undefined;
-    if (!sessionId) {
-      res.status(400).json({ error: 'mcp-session-id header required' });
-      return;
-    }
-    const session = sessionFor(sessions, sessionId, req);
-    if (!session) {
-      res.status(404).json({ error: 'Session not found' });
-      return;
-    }
-    sessions.delete(sessionId);
-    await inUse(session, res, () => session.transport.handleRequest(req, res));
-    await session.transport.close().catch(() => {});
-  });
+  app.post('/mcp', mcpPost);
+  app.get('/mcp', mcpGet);
+  app.delete('/mcp', mcpDelete);
 
   // Transparent streaming LLM relay for buffered-transport clients (the Obsidian
   // plugin, whose Electron renderer can't stream `requestUrl`). Bearer-authed like
   // /mcp; forwards only to an allowlisted upstream. See src/transport/llm-stream.ts.
   app.post('/llm/stream', bearerAuth, largeJson, createLlmStreamHandler());
 
-  if (attachments) {
-    const CONTENT_TYPE: Record<string, string> = {
-      '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-      '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
-    };
-    const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg)$/i;
-    app.get('/attachments/:ref', bearerAuth, async (req: Request, res: Response) => {
-      const ref = req.params['ref'] as string;
-      // Permissive charset (Obsidian uses spaces/parens/unicode). Forbid only NUL
-      // and bare-dot refs, and require an image extension (drives Content-Type).
-      // Slashes ARE allowed (subfolder embeds); safeVaultPath() below contains
-      // every candidate to the vault root.
-      if (ref.includes('\0') || ref === '.' || ref === '..' || !IMAGE_EXT_RE.test(ref)) {
-        res.status(404).end();
-        return;
-      }
-      // Resolution order, first existing file wins; each guarded by safeVaultPath, and the
-      // file found by safeRealVaultPath, so a symlink in the vault cannot lead out of it:
-      //  1. ref with a separator -> vault-root-relative (Attachments/x.png, sub/x.png)
-      //  2. bare filename        -> attachment-dir-relative (common O(1) fast path)
-      //  3. miss                 -> vault-wide basename search (only on miss)
-      let file: string | undefined;
-      try {
-        const primary = (ref.includes('/') || ref.includes('\\'))
-          ? safeVaultPath(attachments.vaultPath, ref)
-          : safeVaultPath(attachments.vaultPath, join(attachments.dir, ref));
-        if (existsSync(primary)) file = safeRealVaultPath(attachments.vaultPath, primary);
-      } catch {
-        res.status(404).end();
-        return;
-      }
-      if (file === undefined) {
-        const found = await findFileInVault(attachments.vaultPath, ref);
-        if (found !== null) {
-          try {
-            const safe = safeVaultPath(attachments.vaultPath, relative(attachments.vaultPath, found));
-            if (existsSync(safe)) file = safeRealVaultPath(attachments.vaultPath, safe);
-          } catch {
-            // fall through to 404
-          }
-        }
-      }
-      if (file === undefined) {
-        res.status(404).end();
-        return;
-      }
-      const ext = extname(file).toLowerCase();
-      res.setHeader('Content-Type', CONTENT_TYPE[ext] ?? 'application/octet-stream');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      if (ext === '.svg') {
-        // Defense-in-depth for direct navigation (route is already bearer-authed,
-        // and <img>-rendered SVG cannot execute script regardless).
-        res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
-      }
-      res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-      createReadStream(file).on('error', () => { if (!res.headersSent) res.status(500).end(); }).pipe(res);
-    });
-  }
+  if (attachments) app.get('/attachments/:ref', bearerAuth, attachmentHandler(attachments));
 
   // Express's own last-resort handler answers with a stack trace unless NODE_ENV is
   // production. Answer every unhandled error, body-parser's included, with its status and
@@ -462,13 +491,18 @@ export async function startHttpTransport(
   port: number,
   authConfig?: AuthConfig,
   attachments?: AttachmentConfig,
+  options: HttpAppOptions = {},
 ): Promise<{ app: Express; httpServer: Server }> {
-  const app = createHttpApp(serverFactory, authConfig, attachments);
+  const app = createHttpApp(serverFactory, authConfig, attachments, options);
 
   return new Promise((resolve) => {
     const httpServer = createNodeHttpServer(app);
     httpServer.listen(port, '127.0.0.1', () => {
       process.stderr.write(`[vault-engine] HTTP listening on http://localhost:${port}/mcp\n`);
+      if (options.webApp && authConfig) {
+        const elsewhere = options.webApp.origins.map((origin) => `, ${origin}${WEB_APP_PATH}/`).join('');
+        process.stderr.write(`[vault-engine] web app at http://localhost:${port}${WEB_APP_PATH}/${elsewhere}\n`);
+      }
       resolve({ app, httpServer });
     });
   });

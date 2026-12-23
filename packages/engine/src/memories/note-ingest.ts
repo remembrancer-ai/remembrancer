@@ -15,6 +15,7 @@ import {
   type NewMemoryBlockPayload,
   type MemoryNoteIssue,
 } from './note-format.js';
+import { EXPIRE_REASON_OWNER_EDIT, MEMORY_NOTE_VIA, type OwnerSays } from './owner-word.js';
 import type { MemoryEvidence } from '../mcp/tools/memory-evidence.js';
 import type { SettingsChangeKind } from '../settings/hook.js';
 
@@ -42,7 +43,8 @@ import type { SettingsChangeKind } from '../settings/hook.js';
  * markdown file — that's the projection path's job (Task 6).
  */
 
-const EXPIRE_REASON_OWNER_EDIT = 'owner-edited-memory-note';
+/** An edit of this note is the owner's own (`owner-word.ts`). */
+const OWNER: OwnerSays = { via: MEMORY_NOTE_VIA };
 
 export interface MemoryNoteIngestDeps {
   db: Database.Database;
@@ -217,6 +219,7 @@ export class MemoryNoteIngest {
           ...(op.after.category !== op.before.category ? { category: op.after.category ?? null } : {}),
           ...(evidence ? { evidence } : {}),
           ...(subjectsChanged ? { subjects: op.after.subjects ?? [], subjects_set_by: 'owner' as const } : {}),
+          owner: OWNER,
         });
 
         if (result.ok) {
@@ -243,6 +246,7 @@ export class MemoryNoteIngest {
         const { result } = await this.deps.service.expire({
           id: op.id,
           reason: EXPIRE_REASON_OWNER_EDIT,
+          owner: OWNER,
         });
 
         if (result.ok) {
@@ -269,6 +273,7 @@ export class MemoryNoteIngest {
           id: op.id,
           reason: EXPIRE_REASON_OWNER_EDIT,
           reactivate: true,
+          owner: OWNER,
         });
 
         if (result.ok) {
@@ -334,11 +339,13 @@ export class MemoryNoteIngest {
       ...(draft.category ? { category: draft.category } : {}),
       ...(draft.subjects && draft.subjects.length > 0 ? { subjects: draft.subjects, subjects_set_by: 'owner' as const } : {}),
       evidence,
+      owner: OWNER,
     });
 
     if (result.ok) {
       this.recordReceiptSafe(blockKey, editHash, {
-        outcome: 'created',
+        // 'noop': a live memory already said this in the same words, and now carries the owner's word.
+        outcome: result.data.operation === 'noop' ? 'duplicate' : 'created',
         result_memory_id: result.data.id,
       });
     } else if (result.error.code === 'DUPLICATE_MEMORY') {

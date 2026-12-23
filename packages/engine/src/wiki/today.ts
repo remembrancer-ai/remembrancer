@@ -31,6 +31,12 @@ export function calendarDate(ms: number, timeZone: string): string {
   return `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`;
 }
 
+/** The calendar day of a stored time: one at midnight UTC was kept as a day, any other is read in `timeZone`. */
+export function dayOfTime(at: string, timeZone: string): string {
+  const ms = Date.parse(at);
+  return Number.isNaN(ms) || ms % 86_400_000 === 0 ? at.slice(0, 10) : calendarDate(ms, timeZone);
+}
+
 /** `date` (YYYY-MM-DD) moved by whole calendar days; daylight saving does not shift it. */
 export function addCalendarDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);

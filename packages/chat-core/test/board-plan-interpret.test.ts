@@ -53,7 +53,7 @@ describe('sanitizeBoardPlan', () => {
         },
       }],
     }, CARDS);
-    expect(r).toEqual({ error: 'add_viz: sort_by must be one of title, file_mtime, indexed_at, inlink_count, outlink_count, unresolved_link_count' });
+    expect(r).toEqual({ error: 'add_viz: sort_by must be one of title, file_mtime, indexed_at, created_at, inlink_count, outlink_count, unresolved_link_count' });
   });
   it('rejects a viz whose query uses an unsupported sort order', () => {
     const r = sanitizeBoardPlan({

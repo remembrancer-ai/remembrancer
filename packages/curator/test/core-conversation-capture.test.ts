@@ -10,7 +10,6 @@ vi.mock('../src/field-guess/sweep.js', () => ({
 vi.mock('../src/memory-sweep.js', () => ({ runMemorySweep: vi.fn(async () => ({ ran: false })) }));
 vi.mock('../src/conversation-sweep.js', () => ({ runConversationSweep: vi.fn(async () => ({ ran: false, dryRun: false })) }));
 vi.mock('../src/org-sweep.js', () => ({ runOrgSweep: vi.fn(async () => ({ ran: false })) }));
-vi.mock('../src/reconcile.js', () => ({ runReconcile: vi.fn(async () => ({ ran: false })) }));
 vi.mock('../src/memory-note-refresh.js', () => ({
   runMemoryNoteRefresh: vi.fn(async () => ({ ran: false, file_written: false, live_count: 0, historical_count: 0, total: 0, issues_rendered: 0, error: null })),
 }));
@@ -21,7 +20,6 @@ import { runConversationSweep } from '../src/conversation-sweep.js';
 import { runMemorySweep } from '../src/memory-sweep.js';
 import { runMemoryNoteRefresh } from '../src/memory-note-refresh.js';
 import { runOrgSweep } from '../src/org-sweep.js';
-import { runReconcile } from '../src/reconcile.js';
 import { curateOne, runSweep, triggerCuration, type CoreDeps } from '../src/core.js';
 import { CurationQueue } from '../src/queue.js';
 import type { Config } from '../src/config.js';
@@ -96,7 +94,6 @@ describe('runSweep conversation capture integration (task 10)', () => {
     (runMemorySweep as Mock).mockImplementation(async () => { events.push('memory-sweep'); return { ran: false }; });
     (runConversationSweep as Mock).mockImplementation(async () => { events.push('conversation-sweep'); return { ran: false, dryRun: false }; });
     (runOrgSweep as Mock).mockImplementation(async () => { events.push('org-sweep'); return { ran: false }; });
-    (runReconcile as Mock).mockImplementation(async () => { events.push('reconcile'); return { ran: false }; });
     (runMemoryNoteRefresh as Mock).mockImplementation(async () => {
       events.push('memory-note-refresh');
       return { ran: false, file_written: false, live_count: 0, historical_count: 0, total: 0, issues_rendered: 0, error: null };
@@ -108,7 +105,7 @@ describe('runSweep conversation capture integration (task 10)', () => {
       'capture:list-conversations',
       'field-guess:candidates',
       'wiki:list-active-projects',
-      'memory-sweep', 'conversation-sweep', 'org-sweep', 'reconcile', 'memory-note-refresh',
+      'memory-sweep', 'conversation-sweep', 'org-sweep', 'memory-note-refresh',
     ]);
   });
 

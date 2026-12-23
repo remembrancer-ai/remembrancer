@@ -1,0 +1,37 @@
+import { beforeEach, expect, it } from 'vitest';
+import { askOwner, callInWords, currentPermissions, setPermission } from '../src/lib/chat.js';
+import { conversationText } from '../src/lib/conversation-text.js';
+
+const call = { id: 'c1', tool: 'update-node', args: {}, group: 'changes' as const };
+
+beforeEach(() => localStorage.clear());
+
+it('asks before changes until told otherwise, and remembers', () => {
+  expect(currentPermissions()).toEqual({ changes: 'ask', curator: 'ask', web: 'on' });
+  setPermission('changes', 'off');
+  expect(currentPermissions().changes).toBe('off');
+  expect(JSON.parse(localStorage.getItem('remembrancer.chat-permissions')!)).toMatchObject({ changes: 'off', web: 'on' });
+});
+
+it('takes stopping the turn as a no', async () => {
+  const turn = new AbortController();
+  const answer = askOwner(call, turn.signal);
+  turn.abort();
+  expect(await answer).toBe(false);
+  expect(await askOwner(call, turn.signal)).toBe(false);
+});
+
+it('says what a call would do', () => {
+  expect(callInWords('update-node', { node_id: 'x', set_fields: { status: 'done', due: null }, append_body: 'x' }, 'Plan')).toBe('Change the note “Plan”: set status to done, clear due, add to its text');
+  expect(callInWords('create-node', { title: 'Acme' })).toBe('Create the note “Acme”');
+  expect(callInWords('update-node', { query: { types: ['task'] }, set_fields: { status: 'done' } })).toBe('Change every note that matches a query');
+  expect(callInWords('update-schema', { name: 'task' })).toBe('update-schema “task”');
+});
+
+it('writes a conversation as a note, without its tool calls', () => {
+  expect(conversationText([
+    { id: '1', role: 'user', parts: [{ type: 'text', text: 'Are we ready?\nReally?' }] },
+    { id: '2', role: 'assistant', parts: [{ type: 'reasoning', text: 'hm' }, { type: 'dynamic-tool', toolName: 'get-node' }, { type: 'text', text: '## Not yet\nTwo tasks are open.' }] },
+    { id: '3', role: 'assistant', parts: [{ type: 'dynamic-tool', toolName: 'get-node' }] },
+  ] as never)).toBe('> Are we ready?\n> Really?\n\n## Not yet\nTwo tasks are open.');
+});

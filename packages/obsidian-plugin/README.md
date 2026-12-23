@@ -147,6 +147,7 @@ The plugin registers four ribbon actions and these command-palette entries:
 | Create project wiki | On a project note with no wiki, checks for free, then registers the wiki and runs its first build once you confirm. Also in the note's context menu |
 | Create topic wiki from this note | On any note, checks for free, makes one small paid call to suggest the topic the note is about, then creates a paused topic wiki (or adds the note to a matching one) once you accept or edit it. Also in the note's context menu |
 | Build dossier for this note | On a person or company note, previews for free what a dossier would read and cost, then builds (or rebuilds) it once you confirm and offers to open the page. **Also search the web** (#745) sets `dossier_web: true` on the note with the build, shows the cost with the search, and is greyed out with the reason for a person whose note names no company. Also in the note's context menu as **Build dossier** |
+| Merge this note into… | On any note but a wiki page, asks which note to keep, shows what the merge would do, and merges once you confirm. The dialog can undo it. Also in the note's context menu (see [Merge two notes](#merge-two-notes)) |
 
 ## Chat and model resolution
 
@@ -469,6 +470,37 @@ bounded Engine reads but does not call a model, regenerate content, install capt
 definitions, mutate notes, or trigger automatic refresh. It stores no target,
 cursor, candidate, or retained text in plugin/workspace state.
 
+## Merge two notes
+
+**Merge this note into…** folds the open note into another one and removes it: two notes about one
+person, or two projects that turned into one. It is offered on any Markdown note but a wiki page,
+from the command palette or the note's context menu.
+
+![The merge dialog for two projects, with fictional content](docs/images/merge-note.png)
+
+1. **Pick the note to keep.** Notes of the same type are listed first. Wiki pages are left out.
+2. **Read what will happen.** The dialog shows Engine's own preview: how many notes link to the one
+   that goes away, what the kept note gets from it, and any wiki pages that are deleted, with a mark
+   on those that are pinned or hold text outside the generated sections.
+3. **Choose between values that differ.** The kept note's value is selected. A link you choose from
+   the other note stays a link.
+4. **Merge notes.** Until then nothing changes.
+
+**Undo** in the same dialog puts back the removed note, its wiki pages and every link. Memories,
+boards, chats and transcripts that moved stay with the kept note. A note that changed since the
+merge can't be put back without losing that change, so the dialog names it and asks before undoing
+the rest: Engine undoes a merge only once.
+
+The dialog works over Engine, with the tools an AI caller has (`get-node`, `merge-nodes`,
+`undo-operations`), and the plugin writes no file. It refuses while either note holds text Engine
+has not read yet, which would be lost, and shows a fresh preview when one changed after the last.
+While a merge or an undo is on its way the dialog stays open. If Engine gives no answer, the dialog
+says it doesn't know whether the merge happened instead of sending it again. It needs an Engine
+that settles wikis in a merge (#884) and refuses an older one.
+
+Obsidian's own **Merge entire file with…** also works, but it adds no alias, has no undo for the
+whole merge, and leaves the second wiki's pages for the clean-up report.
+
 ## Task chips
 
 A link to a task (a note whose types hold the vault map's task kind) is drawn as a chip: a
@@ -730,6 +762,14 @@ named Tasks that is there already is left alone. Any list can be put in order by
 properties from its Sort menu (#846); priority sorts by what the values mean (urgent before
 low) when they are the usual words.
 
+A view's Filter menu has a row for every filter on a field, whether you made it, saved it or asked
+the composer for it (#890). Each row's menu says how it compares, such as "is not", "is between" or
+"is empty". The type row takes several types at once, with rows for the fields they share, and a
+view can be limited to a folder. A filter with no row, such as one on a linked note's own fields,
+is a dashed chip that can only be removed.
+
+![The Filter menu of a view of tasks and meetings, with fictional content](docs/images/filter-rows.png)
+
 The day filters follow today. A view's saved filter can hold `$today`, `$today+7d` or
 `$today-1d` wherever a field is compared with a day (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`), and
 Engine reads it as the real day, in your configured time zone, each time the view asks: "Today"
@@ -737,8 +777,8 @@ is about today whenever you open it, and a view left open shows the new day with
 minute of midnight. Any view can use them. Ask the Boards composer for "tasks due this week"
 and it writes them, or make one in the filter bar: each end of a date filter is a date, today,
 or a number of days from or before today, so "due in the next 7 days" is from today to 7 days
-from today (#846). A bound the date editor can't hold (a strict "before", `lt`) shows as a
-fixed chip beside it ("due < tomorrow"). They are `query-nodes`' own, so a chat model or any other caller over
+from today (#846). Each end is inside the range or left out of it ("before"), and a date can also
+be one day, or not that day (#890). They are `query-nodes`' own, so a chat model or any other caller over
 MCP can use them too, and means the same day. They need an Engine with #843: an older one
 compares them as text and finds nothing.
 
@@ -799,6 +839,7 @@ callback/source-range behavior and theme compatibility still need a host check.
 | `src/boards/` | Board view, composition, interpretation, persistence, note-following, and operations; the starter Tasks board (`tasks-board.ts`) |
 | `src/provenance/` | Current-note resolution and Obsidian sidebar integration for retained provenance |
 | `src/wiki/` | Render-only presentation of existing wiki section markers and retained actions, and the Create project wiki, Create topic wiki from this note and Build dossier commands |
+| `src/merge/` | Merge this note into…: the note picker, the dialog, and its calls to `merge-nodes` and `undo-operations` |
 | `src/search/` | Search modes, Engine adapter, and Obsidian modal |
 | `src/chips/` | Chips: the source (Obsidian's frontmatter, edits through the task writer or through Engine), the right-click menus (`field-menu.ts` builds the one for a type's fields), the Edit fields dialog, and drawing chips in notes (Reading view post-processor, Live Preview editor extension) |
 | `src/tasks/` | Task tools: the one module that writes notes (`task-writer.ts`), reading a line as a task, what a new task note holds, the task dialog (its form worked out from the schema, the note picker), the day menu, and the commands |

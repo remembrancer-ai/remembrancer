@@ -93,6 +93,9 @@ log in), gives your notes their types, applies the
 settings, verifies the result, and writes a guide to reaching the services from the
 internet. It exposes nothing itself.
 
+To look around before using your own notes, type a new folder when it asks and start it with
+the tidy sample: about 120 made-up notes of a small studio, dated up to the day you install.
+
 - `./install.sh plan` shows what installing would do, changing nothing in your notes or
   on the system.
 - `./install.sh --answers answers.json --yes` installs headlessly.
@@ -192,7 +195,7 @@ Remembrancer is designed to run on a single computer and does not currently prov
 
 ## Packages
 
-This is one npm-workspaces product with three deployable surfaces, ten reusable
+This is one npm-workspaces product with four deployable surfaces, eleven reusable
 libraries, a standalone benchmark, and a terminal installer.
 
 ### Deployable surfaces
@@ -202,6 +205,7 @@ libraries, a standalone benchmark, and a terminal installer.
 | [Engine](packages/engine/README.md) | `vault-engine` | Database-authoritative MCP server, mutation pipeline, structured reads, provenance, search, extraction, memory, settings, usage, and diagnostics |
 | [Curator](packages/curator/README.md) | `vault-curator` | Autonomous LLM service for project/topic wikis, optional provenance-tracked synthesis, memory sweeps, and governed organization |
 | [Obsidian plugin](packages/obsidian-plugin/README.md) | `vault-obsidian` | Desktop client for Engine-backed search, chat, boards, live cards, provenance inspection, settings, and model management |
+| [Web app](packages/web-app/README.md) | `@vault/web-app` | The same system in a browser, served by Engine at `/app`; on this computer only until you name another address |
 
 ### Shared libraries
 
@@ -213,6 +217,7 @@ libraries, a standalone benchmark, and a terminal installer.
 | [`@vault/llm`](packages/llm/README.md) | Provider SDK clients, usage normalization, and a provider-neutral single-turn call for Engine and Curator |
 | [`@vault/query-core`](packages/query-core/README.md) | Host-agnostic query client, schema mirrors, caller-filter ownership, read adapters, and safe edit/create/bulk flow logic |
 | [`@vault/viz-ui`](packages/viz-ui/README.md) | React visualization cards, provenance surfaces, query hooks, editing, filtering, and live refresh |
+| [`@vault/client-core`](packages/client-core/README.md) | What the full clients share besides screens: the MCP connection, response envelope and vault map |
 | [`@vault/board-core`](packages/board-core/README.md) | Board MCP client, board/card types, pure card operations, presets, and follow behavior |
 | [`@vault/conversation-core`](packages/conversation-core/README.md) | Conversation MCP client, persistence types, document associations, and follow behavior |
 | [`@vault/chat-core`](packages/chat-core/README.md) | Host-agnostic model loop, providers, tool tiering, context assembly, visualization interpretation, titles, and usage mapping |

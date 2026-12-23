@@ -767,3 +767,89 @@ describe("FieldChips — link chip", () => {
     expect(onSetChip).toHaveBeenCalledWith("project", { exists: null, target: null });
   });
 });
+
+describe("how a row compares (#890)", () => {
+  const NOTE_FIELD: SchemaField = { name: "place", type: "string", required: false, default_value: null, ui: null };
+  const PROJECT_FIELD: SchemaField = { name: "project", type: "reference", reference_target: "project", required: false, default_value: null, ui: null };
+  const FULL: Schema = { ...TASK_SCHEMA, fields: [...TASK_SCHEMA.fields, NOTE_FIELD, PROJECT_FIELD] };
+  function row(field: string, state: Record<string, unknown>) {
+    const onSetChip = vi.fn();
+    render(
+      <FieldChips schema={FULL} chips={[{ field, state }]} addableFields={[]} fragments={[]} onAddChip={vi.fn()}
+        onSetChip={onSetChip} onRemoveChip={vi.fn()} onRemoveFragment={vi.fn()} />,
+      { wrapper: withClient(_linkMockClient as never) },
+    );
+    return onSetChip;
+  }
+  const choices = (name: string) => [...(screen.getByLabelText(name) as HTMLSelectElement).options].map((o) => o.text);
+
+  it("offers the comparisons the field can hold", () => {
+    row("status", { one_of: [] });
+    expect(choices("status comparison")).toEqual(["is any of", "is not", "is set", "is empty"]);
+    cleanup();
+    row("due", { gte: "", lte: "" });
+    expect(choices("due comparison")).toEqual(["is between", "is", "is not", "is set", "is empty"]);
+    cleanup();
+    row("place", { contains: "" });
+    expect(choices("place comparison")).toEqual(["contains", "is", "is any of", "is not", "is set", "is empty"]);
+  });
+
+  it("'status is not done' can be moved to another value or another comparison", () => {
+    const onSet = row("status", { ne: "done" });
+    expect((screen.getByLabelText("status comparison") as HTMLSelectElement).value).toBe("is_not");
+    expect(screen.getByRole("button", { name: "done" }).getAttribute("data-on")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "open" }));
+    expect(onSet).toHaveBeenLastCalledWith("status", { ne: "open" });
+    fireEvent.change(screen.getByLabelText("status comparison"), { target: { value: "any_of" } });
+    expect(onSet).toHaveBeenLastCalledWith("status", { one_of: ["done"] });
+  });
+
+  it("shows a chosen value the field doesn't list, so it can be switched off", () => {
+    const onSet = row("status", { one_of: ["todo"] });
+    fireEvent.click(screen.getByRole("button", { name: "todo" }));
+    expect(onSet).toHaveBeenLastCalledWith("status", { one_of: [] });
+  });
+
+  it("'due before today' keeps its edge when its day changes, and drops it when asked", () => {
+    const onSet = row("due", { gte: "", lte: "$today", below: true });
+    expect((screen.getByLabelText("to: edge") as HTMLSelectElement).selectedOptions[0]!.text).toBe("before");
+    fireEvent.change(screen.getByLabelText("to: kind of day"), { target: { value: "ahead" } });
+    expect(onSet).toHaveBeenLastCalledWith("due", { gte: "", lte: "$today+1d", below: true });
+    fireEvent.change(screen.getByLabelText("to: edge"), { target: { value: "inside" } });
+    expect(onSet).toHaveBeenLastCalledWith("due", { gte: "", lte: "$today" });
+  });
+
+  it("'due today' is one day, not a range", () => {
+    const onSet = row("due", { eq: "$today" });
+    expect((screen.getByLabelText("day: kind of day") as HTMLSelectElement).value).toBe("today");
+    fireEvent.change(screen.getByLabelText("due comparison"), { target: { value: "is_not" } });
+    expect(onSet).toHaveBeenLastCalledWith("due", { ne: "$today" });
+  });
+
+  it("a number's range can leave out its ends", () => {
+    const onSet = row("score", { min: "2", max: "" });
+    fireEvent.change(screen.getByLabelText("min: edge"), { target: { value: "outside" } });
+    expect(onSet).toHaveBeenLastCalledWith("score", { min: "2", max: "", above: true });
+  });
+
+  it("a number can be any of a few", () => {
+    const onSet = row("score", { any: "1, 3" });
+    expect((screen.getByLabelText("score comparison") as HTMLSelectElement).value).toBe("any_of");
+    fireEvent.change(screen.getByLabelText("score value"), { target: { value: "1, 3, 5" } });
+    expect(onSet).toHaveBeenLastCalledWith("score", { any: "1, 3, 5" });
+  });
+
+  it("set and empty need no value", () => {
+    row("place", { exists: false });
+    expect((screen.getByLabelText("place comparison") as HTMLSelectElement).value).toBe("empty");
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("a link's name filter can be edited and cleared", () => {
+    const onSet = row("project", { exists: null, target: null, contains: "Atlas" });
+    fireEvent.change(screen.getByLabelText("project name contains"), { target: { value: "Beacon" } });
+    expect(onSet).toHaveBeenLastCalledWith("project", { exists: null, target: null, contains: "Beacon" });
+    fireEvent.click(screen.getByRole("button", { name: "clear name" }));
+    expect(onSet).toHaveBeenLastCalledWith("project", { exists: null, target: null });
+  });
+});

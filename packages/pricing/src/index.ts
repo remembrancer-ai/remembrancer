@@ -20,12 +20,18 @@ export interface ModelPricing {
   output: number;
   cacheWrite: number;
   cacheRead: number;
+  /** A call whose prompt (cached parts included) is longer than `over` tokens costs `times` as
+   *  much, output included. `callCostUsdWith` applies it; `estimateCostUsdWith` does not. */
+  longPrompt?: { over: number; times: number };
 }
 
 const PRICING: Record<string, ModelPricing> = {
   'claude-sonnet-4-6': { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 },
   'claude-opus-4-8': { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
   'claude-haiku-4-5': { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 },
+  // Verified on Anthropic's pricing page 2026-12-22: a tenth of Claude Haiku 4.5 up to 100,000
+  // prompt tokens, five times that for a longer prompt.
+  'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01, longPrompt: { over: 100_000, times: 5 } },
   // Fireworks serverless (OpenAI-compat provider), July 2026 list prices.
   // cacheWrite mirrors the input rate as a guard — the curator adapter always
   // reports cacheWrite 0 (no write surcharge exists on that API).
@@ -88,9 +94,17 @@ export function pricingForExact(model: string): ModelPricing | null {
   return Object.hasOwn(PRICING, model) ? { ...PRICING[model]! } : null;
 }
 
+/** An id with a date after an exact row's id ("claude-haiku-5-5-20261001") is that row's model. */
+function datedRow(model: string): ModelPricing | null {
+  const base = model.replace(/-\d{8}$/, '');
+  return base !== model && Object.hasOwn(PRICING, base) ? PRICING[base]! : null;
+}
+
 /** Resolve pricing by exact id, else by model family in the id, else null. */
 export function pricingFor(model: string): ModelPricing | null {
   if (PRICING[model]) return PRICING[model];
+  const dated = datedRow(model);
+  if (dated) return dated;
   if (model.includes('opus')) return PRICING['claude-opus-4-8'] ?? null;
   if (model.includes('haiku')) return PRICING['claude-haiku-4-5'] ?? null;
   if (model.includes('sonnet')) return PRICING['claude-sonnet-4-6'] ?? null;
@@ -106,17 +120,37 @@ export function resolvePricing(
   entryPricing?: { input: number; output: number; cacheRead?: number; cacheWrite?: number },
 ): ModelPricing | null {
   if (entryPricing) {
+    // A catalog note holds the ordinary rates; what a long prompt costs comes from the table.
+    const longPrompt = (pricingForExact(model) ?? datedRow(model))?.longPrompt;
     return {
       input: entryPricing.input,
       output: entryPricing.output,
       cacheWrite: entryPricing.cacheWrite ?? entryPricing.input,
       cacheRead: entryPricing.cacheRead ?? entryPricing.input,
+      ...(longPrompt ? { longPrompt } : {}),
     };
   }
   return pricingFor(model);
 }
 
-/** Estimated USD for one call given an already-resolved ModelPricing. */
+/** Estimated USD for ONE call: `estimateCostUsdWith`, with the higher rates of a model that charges
+ *  more for a long prompt. A sum over several calls has no prompt length of its own: give the
+ *  largest prompt among them as `longestPrompt`, and it is priced as if they were all that size. */
+export function callCostUsdWith(pricing: ModelPricing, usage: TokenUsage, longestPrompt = usage.input + usage.cacheWrite + usage.cacheRead): number {
+  const long = pricing.longPrompt;
+  const times = long && longestPrompt > long.over ? long.times : 1;
+  return estimateCostUsdWith(pricing, usage) * times;
+}
+
+/** What a model costs for requests sent as a batch, on the providers whose batches this suite uses
+ *  (Anthropic: half of every rate, cached parts included; verified on its pricing page 2026-12-22). */
+export function batchPricing(pricing: ModelPricing): ModelPricing {
+  return {
+    ...pricing, input: pricing.input / 2, output: pricing.output / 2, cacheWrite: pricing.cacheWrite / 2, cacheRead: pricing.cacheRead / 2,
+  };
+}
+
+/** Estimated USD at the ordinary rates, for one call or a sum of them. */
 export function estimateCostUsdWith(pricing: ModelPricing, usage: TokenUsage): number {
   return (
     (usage.input * pricing.input +

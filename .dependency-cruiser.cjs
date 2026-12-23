@@ -78,6 +78,20 @@ module.exports = {
       to: { path: '^packages/(engine|curator|obsidian-plugin)/' },
     },
     {
+      name: 'web-app-is-client',
+      comment: '@vault/web-app is a browser client the Engine serves as built files; it talks to the Engine and the Curator over MCP and never imports a deployable surface.',
+      severity: 'error',
+      from: { path: '^packages/web-app/' },
+      to: { path: '^packages/(engine|curator|obsidian-plugin|mcp-app|installer)/' },
+    },
+    {
+      name: 'client-core-is-shared',
+      comment: '@vault/client-core is what the full clients (the Obsidian plugin and the web app) share besides screens. Host-agnostic: no deployable surface.',
+      severity: 'error',
+      from: { path: '^packages/client-core/' },
+      to: { path: '^packages/(engine|curator|obsidian-plugin|web-app|mcp-app|installer)/' },
+    },
+    {
       name: 'chat-core-is-shared-leaf',
       comment: '@vault/chat-core is a shared, host-agnostic package. It must not depend on any other workspace package (engine, curator, or the plugin).',
       severity: 'error',

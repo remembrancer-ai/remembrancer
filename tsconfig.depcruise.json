@@ -16,6 +16,24 @@
       "@vault/chat-ui": [
         "packages/chat-ui/src/index.ts"
       ],
+      "@vault/client-core": [
+        "packages/client-core/src/index.ts"
+      ],
+      "@vault/client-core/boards": [
+        "packages/client-core/src/boards/index.ts"
+      ],
+      "@vault/client-core/chat": [
+        "packages/client-core/src/chat/index.ts"
+      ],
+      "@vault/client-core/models": [
+        "packages/client-core/src/models/index.ts"
+      ],
+      "@vault/client-core/curator": [
+        "packages/client-core/src/curator/index.ts"
+      ],
+      "@vault/client-core/merge": [
+        "packages/client-core/src/merge/index.ts"
+      ],
       "@vault/contract": [
         "packages/contract/src/index.ts"
       ],
@@ -64,6 +82,10 @@
     "packages/bench/test-e2e",
     "packages/board-core/src",
     "packages/chat-ui/src",
+    "packages/client-core/src",
+    "packages/client-core/test",
+    "packages/web-app/src",
+    "packages/web-app/test",
     "packages/installer/src",
     "packages/installer/test"
   ]

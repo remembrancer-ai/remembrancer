@@ -80,13 +80,22 @@ export function finishDossierBuild(db: Database.Database, runRef: string): void 
   db.prepare('DELETE FROM dossier_builds WHERE run_ref = ?').run(runRef);
 }
 
+interface ProcessIdentity { readonly host: string; readonly pid: number; readonly ref: string }
+const thisProcess = (): ProcessIdentity => ({ host: hostname(), pid: process.pid, ref: PROCESS_REF });
+
+/** Whether the process that wrote a row is gone, by the rule above. Wiki builds use it too (#873). */
+export function ownerGone(row: { readonly hostName: string; readonly pid: number; readonly processRef: string },
+  alive: (pid: number) => boolean, self: ProcessIdentity = thisProcess()): boolean {
+  return row.hostName === self.host && row.processRef !== self.ref && (row.pid === self.pid || !alive(row.pid));
+}
+
 /** The builds a gone process left, oldest first. `alive` tells whether a pid on this host still runs. */
 export function leftDossierBuilds(db: Database.Database, alive: (pid: number) => boolean,
-  self: { host: string; pid: number; ref: string } = { host: hostname(), pid: process.pid, ref: PROCESS_REF }): DossierBuildRow[] {
+  self: ProcessIdentity = thisProcess()): DossierBuildRow[] {
   const rows = (db.prepare('SELECT * FROM dossier_builds ORDER BY queued_at, run_ref').all() as Array<{
     run_ref: string; node_id: string; page_title: string; state: DossierBuildState; scheduled: number; queued_at: string; updated_at: string;
     host: string; pid: number; process_ref: string;
   }>).map(row => ({ runRef: row.run_ref, nodeId: row.node_id, pageTitle: row.page_title, state: row.state, scheduled: row.scheduled === 1, queuedAt: row.queued_at,
     updatedAt: row.updated_at, hostName: row.host, pid: row.pid, processRef: row.process_ref }));
-  return rows.filter(row => row.hostName === self.host && row.processRef !== self.ref && (row.pid === self.pid || !alive(row.pid)));
+  return rows.filter(row => ownerGone(row, alive, self));
 }

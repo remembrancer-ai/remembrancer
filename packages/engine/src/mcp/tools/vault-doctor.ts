@@ -6,8 +6,7 @@ import { ok } from './errors.js';
 import { readLastBackup, resolveBackupDir, listBackups } from '../../db/maintenance.js';
 import { findNearMissTargets } from '../../resolver/near-miss.js';
 import { findFilenameUnresolvableLinks } from '../../resolver/file-link.js';
-import { computeNearPairs } from './memory-pairs.js';
-import { MEMORY_NEAR_DUP, MEMORY_RECONCILE_REPORT_FAR } from './memories.js';
+import { checkQueue } from '../../memories/attention.js';
 import { typeKey } from '../../parser/type-key.js';
 
 interface InvariantReport {
@@ -51,6 +50,7 @@ export function registerVaultDoctor(server: McpServer, db: Database.Database): v
            AND name NOT LIKE 'embedding_vec_%'
            AND name NOT LIKE 'memory_embedding_vec_%'
            AND name NOT LIKE 'memories_fts_%'
+           AND name NOT LIKE 'note_lines_fts_%'
          ORDER BY name`
       ).all() as { name: string }[]).map(r => r.name);
       const tableRows: Record<string, number> = {};
@@ -143,12 +143,12 @@ export function registerVaultDoctor(server: McpServer, db: Database.Database): v
         detail: 'live node-scoped memories with NULL node_id — the ON DELETE SET NULL backstop fired without the app-level expiry',
       });
 
-      const nearBand = computeNearPairs(db, { near: MEMORY_NEAR_DUP, far: MEMORY_RECONCILE_REPORT_FAR, limit: 0 });
+      const line = checkQueue(db, { limit: 0 });
       invariants.push({
-        name: 'memories_near_pair_band',
+        name: 'memories_to_check',
         ok: true,
-        count: nearBand.total_in_band,
-        detail: `live memory pairs close enough to be reconciliation candidates (${MEMORY_NEAR_DUP}-${MEMORY_RECONCILE_REPORT_FAR}) across sources${nearBand.truncated ? ' (pairwise cap hit; undercount)' : ''}`,
+        count: line.due + line.unchecked,
+        detail: `memories waiting for the nightly check: ${line.due} that a new note, an edited note or a chat put in line, ${line.unchecked} never checked`,
       });
 
       const stock = db.prepare(

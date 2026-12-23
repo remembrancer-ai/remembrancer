@@ -131,7 +131,7 @@ describe('Filter: link-count rows', () => {
   function makeQuery(strip: Record<string, unknown> = {}, fragments: CallerFragment[] = []): VizToolbarQuery {
     const vm = {
       strip: { limit: 50, query: '', title_contains: '', sort_by: 'title', sort_order: 'asc', ...strip },
-      lockedType: null,
+      lockedType: null, types: [], schema: null,
       chips: [],
       fragments,
       setStrip: vi.fn(),

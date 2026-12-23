@@ -18,7 +18,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
-import type { Schema, Envelope, TypeSummary } from "@vault/query-core";
+import { useState } from "react";
+import { anyTypeWhere, type Schema, type Envelope, type TypeSummary } from "@vault/query-core";
 import type { VizSpec } from "../src/viz-spec.js";
 
 // --- Mock useVizData so the card doesn't attempt real query-nodes calls ---
@@ -268,5 +269,68 @@ describe("viz-filter-integration — editable card (with onSpecChange)", () => {
     // Collapsed card: toolbar + body suppressed by !collapsed guard
     expect(screen.queryByRole("toolbar")).toBeNull();
     expect(screen.queryByRole("button", { name: /^filter/i })).toBeNull();
+  });
+});
+
+describe("viz-filter-integration — a view of several types (#890)", () => {
+  const MEETING_SCHEMA: Schema = {
+    name: "meeting", display_name: "Meeting",
+    fields: [{ ...STATUS_FIELD, enum_values: ["held", "done"] }, { name: "place", type: "string", required: false, default_value: null, ui: null }],
+  };
+  const SEVERAL: VizSpec = { ...EDITABLE_SPEC, query: { sort_by: "title", sort_order: "asc", limit: 50, where: anyTypeWhere(["task", "meeting"]), fields: { status: { ne: "done" }, place: { contains: "Lisbon" } } } };
+  function Live({ onSpec }: { onSpec: (next: VizSpec) => void }) {
+    const [spec, setSpec] = useState(SEVERAL);
+    return <VizCardView {...makeBaseProps((next) => { onSpec(next); setSpec(next); })} spec={spec} />;
+  }
+
+  it("its shared fields filter from rows, its types from the type row", async () => {
+    mockClient.describeSchema.mockImplementation((type) => Promise.resolve(okEnvelope(type === "meeting" ? MEETING_SCHEMA : TASK_SCHEMA)));
+    const onSpec = vi.fn();
+    render(<Live onSpec={onSpec} />, { wrapper: withClient(mockClient) });
+    fireEvent.click(screen.getByRole("button", { name: /^filter/i }));
+    const comparison = await screen.findByLabelText("status comparison");
+    expect((comparison as HTMLSelectElement).value).toBe("is_not");
+    // Both types' values, and the field only one of them has stays a filter that can only be removed.
+    expect(screen.getByRole("button", { name: "held" })).toBeDefined();
+    expect(screen.getByRole("button", { name: /remove filter place/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: /type lock/i }).textContent).toContain("task, meeting");
+
+    fireEvent.click(screen.getByRole("button", { name: "held" }));
+    expect(onSpec.mock.lastCall![0].query).toMatchObject({ where: { any: [{ types: ["task"] }, { types: ["meeting"] }] }, fields: { status: { ne: "held" }, place: { contains: "Lisbon" } } });
+
+    // Leaving one type out keeps the filters, which that type's own fields then hold.
+    fireEvent.click(screen.getByRole("button", { name: /type lock/i }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "include task" }));
+    expect(onSpec.mock.lastCall![0].query).toMatchObject({ types: ["meeting"], fields: { status: { ne: "held" }, place: { contains: "Lisbon" } } });
+    expect("where" in onSpec.mock.lastCall![0].query).toBe(false);
+    expect(((await screen.findByLabelText("place value")) as HTMLInputElement).value).toBe("Lisbon");
+  });
+
+  it("beside one type, the group is a second condition, so it shows as a chip (Codex, #896)", () => {
+    const narrowed: VizSpec = { ...EDITABLE_SPEC, query: { ...EDITABLE_SPEC.query, where: anyTypeWhere(["meeting", "project"]) } };
+    render(<VizCardView {...makeBaseProps(vi.fn())} spec={narrowed} />, { wrapper: withClient(mockClient) });
+    fireEvent.click(screen.getByRole("button", { name: /^filter/i }));
+    expect(screen.getByRole("button", { name: /type lock/i }).textContent).toContain("task");
+    expect(screen.getByRole("button", { name: /remove filter where/ })).toBeDefined();
+  });
+
+  it("picking one type by name shows that type alone, with nothing left of the several (Codex, #896)", async () => {
+    const onSpec = vi.fn();
+    mockClient.listTypes.mockResolvedValue(okEnvelope(["task", "meeting", "project"].map((type) => ({ type, count: 5, has_schema: true, claim_count: null }))));
+    render(<Live onSpec={onSpec} />, { wrapper: withClient(mockClient) });
+    fireEvent.click(screen.getByRole("button", { name: /^filter/i }));
+    fireEvent.click(screen.getByRole("button", { name: /type lock/i }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^project/ }));
+    expect(onSpec.mock.lastCall![0].query.types).toEqual(["project"]);
+    expect("where" in onSpec.mock.lastCall![0].query).toBe(false);
+  });
+
+  it("a `types` list of several, which Engine reads as notes that have them all, is not shown as any of them", () => {
+    const onSpec = vi.fn();
+    const both: VizSpec = { ...EDITABLE_SPEC, query: { ...EDITABLE_SPEC.query, types: ["task", "meeting"] } };
+    render(<VizCardView {...makeBaseProps(onSpec)} spec={both} />, { wrapper: withClient(mockClient) });
+    fireEvent.click(screen.getByRole("button", { name: /^filter/i }));
+    expect(screen.getByRole("button", { name: "remove filter type: task and meeting" })).toBeDefined();
+    expect(screen.getByRole("button", { name: /type lock/i }).textContent).toContain("Mixed results");
   });
 });

@@ -46,7 +46,6 @@ vi.mock('../src/curate.js', async (importOriginal) => ({
 vi.mock('../src/memory-sweep.js', () => ({ runMemorySweep: vi.fn(async () => ({ ran: false })) }));
 vi.mock('../src/conversation-sweep.js', () => ({ runConversationSweep: vi.fn(async () => ({ ran: false })) }));
 vi.mock('../src/org-sweep.js', () => ({ runOrgSweep: vi.fn(async () => ({ ran: false })) }));
-vi.mock('../src/reconcile.js', () => ({ runReconcile: vi.fn(async () => ({ ran: false })) }));
 vi.mock('../src/memory-note-refresh.js', () => ({
   runMemoryNoteRefresh: vi.fn(async () => ({
     ran: false,
@@ -142,10 +141,6 @@ const BASE_CONFIG = {
   conversationCaptureCoverageModel: null,
   conversationCaptureCoverageMaxTokens: 2000,
   conversationCaptureComposerMaxTokens: 6000,
-  reverifyEnabled: true,
-  reconcileEnabled: false,
-  reconcilePairCap: 10,
-  reconcileModel: null,
   orgSweepEnabled: false,
   orgTypePaths: [],
   orgTypeExcludePaths: ['Settings'],

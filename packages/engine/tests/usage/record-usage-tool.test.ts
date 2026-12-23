@@ -35,6 +35,46 @@ describe('record-usage tool', () => {
     db.close();
   });
 
+  it('prices a sum over several calls by the largest prompt among them, for a model that charges more for a long one', async () => {
+    const db = new Database(':memory:');
+    addUsageEvents(db);
+    const server = new McpServer({ name: 'test', version: '0.0.0' });
+    registerRecordUsage(server, new UsageRecorder(db));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const tool = (server as any)._registeredTools['record-usage'];
+    const cost = async (extra: Record<string, number>) => {
+      await tool.handler({ provider: 'anthropic', service: 'chat-web', purpose: 'conversation', model: 'claude-haiku-5-5',
+        input_tokens: 200_000, output_tokens: 1_000, ...extra }, {});
+      return (db.prepare('SELECT cost_usd FROM usage_events ORDER BY id DESC LIMIT 1').get() as { cost_usd: number }).cost_usd;
+    };
+    expect(await cost({ longest_prompt_tokens: 60_000 })).toBeCloseTo(0.0205, 6);
+    expect(await cost({ longest_prompt_tokens: 120_000 })).toBeCloseTo(0.1025, 6);
+    expect(await cost({})).toBeCloseTo(0.1025, 6);
+    db.close();
+  });
+
+  it('prices a call sent in a batch at half the rates, and says so in what it keeps', async () => {
+    const db = new Database(':memory:');
+    addUsageEvents(db);
+    const server = new McpServer({ name: 'test', version: '0.0.0' });
+    registerRecordUsage(server, new UsageRecorder(db));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const tool = (server as any)._registeredTools['record-usage'];
+    const row = async (extra: Record<string, unknown>) => {
+      await tool.handler({ provider: 'anthropic', service: 'curator', purpose: 'memory-sweep', model: 'claude-haiku-5-5',
+        input_tokens: 50_000, output_tokens: 4_000, cache_read_tokens: 10_000, ...extra }, {});
+      return db.prepare('SELECT cost_usd, pricing_json FROM usage_events ORDER BY id DESC LIMIT 1').get() as { cost_usd: number; pricing_json: string };
+    };
+    const [batch, single] = [await row({ batch: true }), await row({})];
+    expect(batch.cost_usd).toBeCloseTo(single.cost_usd / 2, 10);
+    expect(JSON.parse(batch.pricing_json)).toMatchObject({ input: 0.05, output: 0.25, batch: true });
+    expect(JSON.parse(single.pricing_json)).not.toHaveProperty('batch');
+    // A prompt past the model's long-prompt mark costs its multiple in a batch too.
+    const long = { input_tokens: 150_000 };
+    expect((await row({ ...long, batch: true })).cost_usd).toBeCloseTo((await row(long)).cost_usd / 2, 10);
+    db.close();
+  });
+
   it('rejects a ts that is not an ISO 8601 datetime', () => {
     // ts lands in the ledger's primary time column and every report buckets on
     // it — an unvalidated string silently produces rows no date range matches.

@@ -1,6 +1,7 @@
 import { createProviderClients } from '@vault/llm';
 import { describe, it, expect, vi } from 'vitest';
 import { decideTier, MEMORY_NEAR_DUP, MEMORY_UNRELATED } from '../../src/mcp/tools/memories.js';
+import { dueOf, NOT_COMPARED } from '../../src/memories/attention.js';
 import { makeMemoriesServer, callTool } from './memories.test.js';
 import type { Embedder } from '../../src/search/embedder.js';
 import {
@@ -116,7 +117,7 @@ describe('create-memory usage attribution (#298)', () => {
     db.close();
   });
 
-  it('reports a billed but unusable consolidation answer as its cost, falling back to add', async () => {
+  it('reports a billed but unusable consolidation answer as its cost, falls back to add, and puts the memory in line for the check', async () => {
     const consolidator: MemoryConsolidator = {
       async consolidate() { throw new ConsolidationError('no JSON object in consolidation response', 0.002); },
     };
@@ -124,6 +125,7 @@ describe('create-memory usage attribution (#298)', () => {
     await callTool(server, 'create-memory', { evidence: EV, source: 'curator', content: 'base' });
     const res = await callTool(server, 'create-memory', { evidence: EV, source: 'curator', content: 'similar' });
     expect(res.data).toMatchObject({ operation: 'add', consolidation_cost_usd: 0.002 });
+    expect(dueOf(db, res.data.id).reasons.map(({ why }) => why)).toEqual([NOT_COMPARED]);
     db.close();
   });
 
@@ -212,7 +214,7 @@ describe('create-memory: update + contradict', () => {
     db.close();
   });
 
-  it('contradict -> inserts new as current, invalidates the loser (not deleted)', async () => {
+  it('contradict -> inserts new as current, ends the loser and keeps it live (#903)', async () => {
     const consolidator = fakeConsolidator({
       operation: 'contradict',
       target_id: 1,
@@ -224,6 +226,7 @@ describe('create-memory: update + contradict', () => {
       consolidator,
     });
     await callTool(server, 'create-memory', { evidence: EV, source: 'chat', content: 'stakeholder is Alex' });
+    db.prepare('UPDATE memories SET valid_at = ? WHERE id = 1').run('2026-01-01T00:00:00.000Z');
     const res = await callTool(server, 'create-memory', { evidence: EV, source: 'chat', content: 'stakeholder is Sam' });
     expect(res.data.operation).toBe('contradict');
     expect(res.data.superseded).toEqual([{ id: 1, content: 'stakeholder is Alex', reason: 'changed' }]);
@@ -232,10 +235,28 @@ describe('create-memory: update + contradict', () => {
       invalid_at: string | null;
       superseded_by: number | null;
     };
-    expect(loser.expired_at).not.toBeNull();
+    expect(loser.expired_at).toBeNull();
     expect(loser.invalid_at).toBe('2026-03-01T00:00:00.000Z');
     expect(loser.superseded_by).toBe(2);
     expect((db.prepare('SELECT COUNT(*) c FROM memories').get() as { c: number }).c).toBe(2);
+    const history = await callTool(server, 'get-memory', { id: 1, include_history: true });
+    expect(history.data.history).toMatchObject([{ change: 'ended', reason: 'changed', previous: { invalid_at: null, superseded_by: null } }]);
+    db.close();
+  });
+
+  it('contradict dated before the loser began ends it at its own start, never earlier (#903)', async () => {
+    // The new memory comes from an older note than the one it contradicts: its date is no end.
+    const consolidator = fakeConsolidator({ operation: 'contradict', target_id: 1, valid_at: '2025-06-01T00:00:00.000Z', reason: 'changed' });
+    const { server, db } = makeMemoriesServer({
+      embedder: fakeEmbedder({ 'stakeholder is Alex': vec(1), 'stakeholder is Sam': vec(0.8) }),
+      consolidator,
+    });
+    await callTool(server, 'create-memory', { evidence: EV, source: 'chat', content: 'stakeholder is Alex' });
+    db.prepare('UPDATE memories SET valid_at = ? WHERE id = 1').run('2026-02-01T00:00:00.000Z');
+    const res = await callTool(server, 'create-memory', { evidence: EV, source: 'chat', content: 'stakeholder is Sam' });
+    expect(res.data.operation).toBe('contradict');
+    expect(db.prepare('SELECT expired_at, invalid_at, superseded_by FROM memories WHERE id=1').get())
+      .toEqual({ expired_at: null, invalid_at: '2026-02-01T00:00:00.000Z', superseded_by: 2 });
     db.close();
   });
 
@@ -274,8 +295,20 @@ describe('bi-temporal reads', () => {
     return ctx;
   }
 
-  it('list-memories default excludes superseded memories', async () => {
+  it('list-memories default keeps an ended fact, with the day it ended (#903)', async () => {
     const { server, db } = await withSupersession();
+    const res = await callTool(server, 'list-memories', { source: 'chat' });
+    const listed = res.data.memories as Array<{ content: string; invalid_at: string | null }>;
+    expect(listed.map((m) => m.content).sort()).toEqual(['stakeholder is Alex', 'stakeholder is Sam']);
+    expect(listed.find((m) => m.content === 'stakeholder is Alex')!.invalid_at).not.toBeNull();
+    expect(listed.find((m) => m.content === 'stakeholder is Sam')!.invalid_at).toBeNull();
+    db.close();
+  });
+
+  it('list-memories default excludes a retired memory', async () => {
+    const { server, db } = await withSupersession();
+    await callTool(server, 'expire-memory', { id: 1, reason: 'never right' });
+    // Memory 1 is ended, not retired: retiring it still hides it from the default list.
     const res = await callTool(server, 'list-memories', { source: 'chat' });
     expect(res.data.memories.map((m: { content: string }) => m.content)).toEqual(['stakeholder is Sam']);
     db.close();

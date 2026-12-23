@@ -45,6 +45,28 @@ function scopeFor(key: string): CallerFragment["scope"] {
   return SCHEMA_SCOPED_KEYS.has(key) ? "schema" : "global";
 }
 
+// ---- a view of several types --------------------------------------------------
+
+/** The most types a view can show together: Engine takes up to eight choices in a `where` group. */
+export const MAX_VIEW_TYPES = 8;
+
+/** Notes of any of these types. Engine reads a `types` list as "has every one of them", which a note
+ *  seldom does, so "any of them" is a `where` group (#890). */
+export function anyTypeWhere(types: readonly string[]): Record<string, unknown> {
+  return { any: types.map(t => ({ types: [t] })) };
+}
+
+/** The types such a group names; null for any other `where`. */
+export function anyTypesOf(where: unknown): string[] | null {
+  const w = (where && typeof where === "object" ? where : {}) as Record<string, unknown>;
+  if (Object.keys(w).length !== 1 || !Array.isArray(w.any)) return null;
+  const types = w.any.map((leaf): unknown => {
+    const l = (leaf && typeof leaf === "object" ? leaf : {}) as Record<string, unknown>;
+    return Object.keys(l).length === 1 && Array.isArray(l.types) && l.types.length === 1 ? l.types[0] : undefined;
+  });
+  return types.length > 1 && types.every((t): t is string => typeof t === "string" && t !== "") ? types : null;
+}
+
 // ---- parse (stage 1: mount/reset, schema-free) ------------------------------
 
 export function parseArgs(args: QueryArgs): ParsedArgs {
@@ -54,6 +76,7 @@ export function parseArgs(args: QueryArgs): ParsedArgs {
   if (isServerSortBy(args.sort_by)) strip.sort_by = args.sort_by;
   if (args.sort_order === "asc" || args.sort_order === "desc") strip.sort_order = args.sort_order;
   if (typeof args.limit === "number" && Number.isFinite(args.limit)) strip.limit = args.limit;
+  if (typeof args.path_prefix === "string" && args.path_prefix !== "") strip.path_prefix = args.path_prefix;
 
   let typeSelection: string | null = null;
   const fragments: CallerFragment[] = [];
@@ -71,7 +94,7 @@ export function parseArgs(args: QueryArgs): ParsedArgs {
   for (const [key, value] of Object.entries(args)) {
     if (value == null) continue;
     switch (key) {
-      case "title_contains": case "query": case "sort_by": case "sort_order": case "limit":
+      case "title_contains": case "path_prefix": case "query": case "sort_by": case "sort_order": case "limit":
       case "include_fields": // refresh force-overrides it — carrying it would lie
         break;
       case "offset":
@@ -127,6 +150,7 @@ export function composeArgs(src: ComposeSource): QueryArgs {
     limit: src.strip.limit,
   };
   if (src.strip.title_contains) args.title_contains = src.strip.title_contains;
+  if (src.strip.path_prefix) args.path_prefix = src.strip.path_prefix;
   if (src.strip.query) args.query = src.strip.query;
   const linkCounts = linkCountsArg(src.strip.link_counts);
   if (linkCounts) args.link_counts = linkCounts;
@@ -308,7 +332,7 @@ export function summarizeFragment(f: CallerFragment): { label: string; tooltip: 
       label = `−${n} node${n === 1 ? "" : "s"}`;
       break;
     }
-    case "types": label = `type: ${(f.payload as string[]).join(" ∣ ")}`; break;
+    case "types": label = `type: ${(f.payload as string[]).join(" and ")}`; break;
     case "offset": label = `offset: ${String(f.payload)}`; break;
     case "references": {
       const r = (f.payload && typeof f.payload === "object" ? f.payload : {}) as Record<string, unknown>;

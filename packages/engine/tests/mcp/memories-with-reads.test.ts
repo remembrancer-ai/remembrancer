@@ -232,6 +232,14 @@ describe('get-node include_memories, the memories about a person (#554)', () => 
     ]);
     expect(res.data.memory_stats).toEqual({ returned: 3, considered: 3, truncated: false });
 
+    // What the user said about one, and a question left open on it, come with it.
+    expect(res.data.memories[1]).not.toHaveProperty('owner_word');
+    db.prepare('UPDATE memories SET owner_word_json = ?, open_question_json = ? WHERE id = ?').run(
+      JSON.stringify({ at: '2026-11-11T00:00:00.000Z', act: 'confirmed', via: 'a chat', words: 'yes' }), JSON.stringify({ since: '2026-11-12T00:00:00.000Z', says: 'Dana left' }), chat);
+    expect((await call({ node_id: 'dana', include_embeds: false, include_memories: true })).data.memories[1]).toMatchObject({
+      id: chat, owner_word: { act: 'confirmed', words: 'yes' }, open_question: { says: 'Dana left' },
+    });
+
     // The meeting's own read is unchanged: Dana is a subject of its memory, not the meeting.
     const sync = await call({ node_id: 'n', include_embeds: false, include_memories: true });
     expect(sync.data.memories.find((m: { id: number }) => m.id === meeting)?.via).toBe('node');

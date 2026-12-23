@@ -7,7 +7,7 @@
  * In-flight maps dedupe concurrent fetches for the same key.
  */
 import { useState, useEffect } from "react";
-import type { Schema } from "@vault/query-core";
+import { sharedSchema, type Client, type Schema } from "@vault/query-core";
 import { useVizClient } from "./viz-client-context.js";
 
 // ---------- module-level cache ----------
@@ -28,7 +28,54 @@ export function _resetCachesForTest(): void {
   typeCountsCache = null;
 }
 
+/** A type's schema: cached, or fetched once however many views ask. Null when it can't be read. */
+function loadSchema(client: Client, type: string): Promise<Schema | null> {
+  const cached = schemaCache.get(type);
+  if (cached !== undefined) return Promise.resolve(cached);
+  let inFlight = schemaInFlight.get(type);
+  if (!inFlight) {
+    inFlight = client
+      .describeSchema(type)
+      .then((env) => {
+        if (env.ok && Array.isArray(env.data.fields)) {
+          schemaCache.set(type, env.data);
+          return env.data;
+        }
+        return null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        schemaInFlight.delete(type);
+      });
+    schemaInFlight.set(type, inFlight);
+  }
+  return inFlight;
+}
+
 // ---------- hooks ----------
+
+/**
+ * The fields the given types share (`sharedSchema`), for a view of several types. Null for fewer than
+ * two, while loading, and when any of them can't be read. Never throws.
+ */
+export function useVizSharedSchema(types: readonly string[]): Schema | null {
+  const client = useVizClient();
+  const key = JSON.stringify(types);
+  const [loaded, setLoaded] = useState<{ key: string; schema: Schema | null } | null>(null);
+
+  useEffect(() => {
+    if (types.length < 2) return;
+    let cancelled = false;
+    Promise.all(types.map((t) => loadSchema(client, t))).then((all) => {
+      const known = all.filter((s): s is Schema => s !== null);
+      if (!cancelled) setLoaded({ key, schema: known.length === types.length ? sharedSchema(known) : null });
+    });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  return loaded?.key === key ? loaded.schema : null;
+}
 
 /**
  * Fetch and cache a schema for the given type name.
@@ -51,27 +98,8 @@ export function useVizSchema(type: string | null): Schema | null {
       return;
     }
 
-    // Dedupe concurrent in-flight requests
-    let inFlight = schemaInFlight.get(type);
-    if (!inFlight) {
-      inFlight = client
-        .describeSchema(type)
-        .then((env) => {
-          if (env.ok && Array.isArray(env.data.fields)) {
-            schemaCache.set(type, env.data);
-            return env.data;
-          }
-          return null;
-        })
-        .catch(() => null)
-        .finally(() => {
-          schemaInFlight.delete(type);
-        });
-      schemaInFlight.set(type, inFlight);
-    }
-
     let cancelled = false;
-    inFlight.then((result) => {
+    loadSchema(client, type).then((result) => {
       if (!cancelled) setSchema(result);
     });
 
@@ -112,28 +140,7 @@ export function useVizSchemas(): Map<string, Schema> {
 
     let cancelled = false;
 
-    const fetchMiss = (type: string): Promise<Schema | null> => {
-      let inFlight = schemaInFlight.get(type);
-      if (!inFlight) {
-        inFlight = client
-          .describeSchema(type)
-          .then((env) => {
-            if (env.ok && Array.isArray(env.data.fields)) {
-              schemaCache.set(type, env.data);
-              return env.data;
-            }
-            return null;
-          })
-          .catch(() => null)
-          .finally(() => {
-            schemaInFlight.delete(type);
-          });
-        schemaInFlight.set(type, inFlight);
-      }
-      return inFlight;
-    };
-
-    Promise.all(misses.map(fetchMiss)).then(() => {
+    Promise.all(misses.map((type) => loadSchema(client, type))).then(() => {
       if (cancelled) return;
       const result = new Map<string, Schema>();
       for (const type of types) {

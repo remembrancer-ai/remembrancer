@@ -3,8 +3,7 @@ import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestDb } from '../helpers/db.js';
 import { registerMemoriesTools } from '../../src/mcp/tools/memories.js';
-import { MemoryService, insertMemoryRow, insertMemoryVector, markConsolidationPending, memoryRecencySql } from '../../src/memories/service.js';
-import { ConsolidationReplay } from '../../src/memories/consolidation-replay.js';
+import { MemoryService, insertMemoryRow, insertMemoryVector, memoryRecencySql } from '../../src/memories/service.js';
 import type { Embedder } from '../../src/search/embedder.js';
 import type { ConsolidationInput, ConsolidationVerdict, MemoryConsolidator } from '../../src/mcp/tools/memory-consolidation.js';
 
@@ -133,33 +132,6 @@ describe('memories bearing on a note keep the noted-day order (Codex, #801)', ()
     const { memoriesBearingOn } = await import('../../src/memories/bearing.js');
     const bearing = memoriesBearingOn(t.service, 'n2026');
     expect(bearing.memories.map(m => m.id)).toEqual([stated.data.id, older.data.id]);
-  });
-});
-
-describe('the consolidation replay keeps a stated date written while its model call ran (Codex, #801)', () => {
-  it('reads the stated time in the transaction that would apply the verdict\'s date', async () => {
-    let replayed = 0;
-    const t = setup({
-      embeddings: {},
-      // The text backfill lands while the call is out; the verdict then brings a date of its own.
-      verdict: () => {
-        db!.prepare("UPDATE memories SET valid_at = '2018-01-01T00:00:00.000Z', metadata_json = ? WHERE id = ?")
-          .run(JSON.stringify({ true_since: 'early 2018', noted_on: '2026-08-18' }), replayed);
-        return { operation: 'add', reason: 'distinct', valid_at: '2026-05-05T00:00:00.000Z' };
-      },
-    });
-    const now = '2026-09-01T00:00:00.000Z';
-    const base = { source: 'curator', scope: 'vault', node_id: null, category: null, metadata_json: null, created_at: now, updated_at: now, valid_at: now };
-    const older = insertMemoryRow(db!, { ...base, content: 'older', evidence_kind: 'conversation', evidence_node_id: null, evidence_hash: null, evidence_ref: 'c#1' });
-    insertMemoryVector(db!, older, vec(0));
-    replayed = insertMemoryRow(db!, { ...base, content: 'Avery worked at Northwind until early 2018.', evidence_kind: 'conversation', evidence_node_id: null, evidence_hash: null, evidence_ref: 'c#2' });
-    insertMemoryVector(db!, replayed, vec(0.2));
-    markConsolidationPending(db!, replayed, 'test', now);
-    const replay = ConsolidationReplay.for(t.service);
-    await callTool(t.server, 'replay-memory-consolidation', { action: 'start', dry_run: false });
-    await replay.settled();
-    expect(t.row(replayed).valid_at).toBe('2018-01-01T00:00:00.000Z');
-    expect(t.metadata(replayed)).toMatchObject({ true_since: 'early 2018' });
   });
 });
 

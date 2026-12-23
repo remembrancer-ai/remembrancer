@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { dueOf, markDue } from '../../src/memories/attention.js';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -15,6 +16,7 @@ import { executeMutation } from '../../src/pipeline/execute.js';
 import { createSchemaDefinition } from '../../src/schema/crud.js';
 import { processFileChange } from '../../src/sync/watcher.js';
 import { WriteLockManager } from '../../src/sync/write-lock.js';
+import { addSource } from '../../src/memories/sources.js';
 
 let db: Database.Database;
 let vaultPath: string;
@@ -114,6 +116,29 @@ describe('merge-nodes', () => {
     expect(['People/Dana Whitfield.md', 'People/Dana W.md', 'Meetings/Kickoff.md'].map(file)).toEqual(files);
   });
 
+  it('gives a differing value as its note writes it where it holds a link, so choosing it keeps the link (Codex, #885)', async () => {
+    const kept = note('Projects/Alpha.md', { fields: { lead: 'Ann', next: 'Ann', who: 'Ann', stage: 'one' }, raw: { lead: '[[Ann]]', next: '[[Ann]]', who: '[[Ann]]' } });
+    const other = note('Projects/Beta.md', {
+      fields: { lead: 'Bob', next: 'Ask Beta', who: ['Beta', 'Lee'], stage: 'two' },
+      raw: { lead: '[[Bob]]', next: 'Ask [[Beta]]', who: JSON.stringify(['[[Beta]]', 'Lee']) },
+    });
+    const preview = await merge({ keep: kept, merge: [other] });
+    const differs = Object.fromEntries(preview.data.fields.conflicts.map((conflict: { field: string; others: unknown[] }) => [conflict.field, conflict.others[0]]));
+    expect(differs).toEqual({
+      lead: { note: other, value: 'Bob', written: '[[Bob]]' },
+      // A link to the merged note names the kept one by now.
+      next: { note: other, value: 'Ask Alpha', written: 'Ask [[Alpha]]' },
+      who: { note: other, value: ['Alpha', 'Lee'], written: ['[[Alpha]]', 'Lee'] },
+      stage: { note: other, value: 'two' },
+    });
+    const done = await merge({ keep: kept, merge: [other], dry_run: false, set_fields: { lead: differs.lead.written, next: differs.next.written, who: differs.who.written } });
+    expect(done.ok).toBe(true);
+    const text = file('Projects/Alpha.md')!;
+    expect(text).toContain('lead: "[[Bob]]"');
+    expect(text).toContain('next: Ask [[Alpha]]');
+    expect(text).toMatch(/who:\n {2}- "\[\[Alpha\]\]"\n {2}- Lee\n/);
+  });
+
   it('folds a note into another: fields, text, alias, and every link', async () => {
     const kept = note('People/Dana Whitfield.md', { fields: { email: 'dana@acme.example', role: 'Buyer', tags: ['client'] }, body: 'Met at the trade fair.' });
     const other = note('People/Dana W.md', { fields: { phone: '555-0100', role: 'Head of buying', tags: ['client', 'vip'] }, body: '## Role\n\nPrefers email.' });
@@ -210,6 +235,86 @@ describe('merge-nodes', () => {
     expect(subjects(both)).toEqual([{ name: 'Dana W', node_id: other }, { name: 'Dana Whitfield', node_id: kept }]);
     // The restore moved both memories' revisions, as any subject change does.
     expect((db.prepare('SELECT updated_at FROM memories WHERE id = ?').get(both) as { updated_at: string }).updated_at > '2026-11-01T00:00:00.000Z').toBe(true);
+  });
+
+  it('folds memory sources into the kept note, and its undo puts each back (#923)', async () => {
+    const kept = note('Kickoff.md');
+    const others = [note('Kickoff copy.md'), note('Kickoff draft.md')];
+    const memory = (content: string): number => Number(db.prepare(
+      `INSERT INTO memories (source, scope, content, created_at, updated_at, valid_at, evidence_kind, evidence_ref)
+       VALUES ('chat', 'vault', ?, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', 'conversation', 'c#1')`,
+    ).run(content).lastInsertRowid);
+    const said = (id: number, node: string, quote: string | null, by: string | null): void => {
+      db.prepare("INSERT INTO memory_sources (memory_id, source_key, kind, node_id, quote, said_by, added_at) VALUES (?, ?, 'note', ?, ?, ?, '2026-11-01T00:00:00.000Z')")
+        .run(id, `note:${node}`, node, quote, by);
+    };
+    const all = memory('In all three');
+    said(all, kept, 'Dana runs the pilot', null);
+    said(all, others[0]!, 'Dana runs it', 'Lee Park');
+    said(all, others[1]!, 'the pilot is hers', null);
+    const copies = memory('In the copies only');
+    said(copies, others[0]!, 'two seats', 'Lee Park');
+    said(copies, others[1]!, 'two', null);
+    const readSince = memory('Read again since');
+    said(readSince, others[0]!, 'on Friday', null);
+    // Read again in both cases, to say the very same (Codex, #923).
+    const alike = [memory('Said alike since, first by the copy'), memory('Said alike since, by both')];
+    for (const id of alike) said(id, others[0]!, 'at noon', 'Lee Park');
+    said(alike[1]!, kept, null, null);
+    const purged = memory('Purged since');
+    said(purged, others[0]!, 'gone', null);
+    const rows = (): unknown[] => db.prepare('SELECT * FROM memory_sources WHERE memory_id <> ? ORDER BY memory_id, source_key').all(purged);
+    const before = rows();
+
+    const done = await merge({ keep: kept, merge: others, dry_run: false });
+    expect(done.ok).toBe(true);
+    expect(db.prepare('SELECT memory_id, node_id, quote, said_by FROM memory_sources ORDER BY memory_id').all()).toEqual([
+      { memory_id: all, node_id: kept, quote: 'Dana runs the pilot', said_by: 'Lee Park' },
+      { memory_id: copies, node_id: kept, quote: 'two seats', said_by: 'Lee Park' },
+      { memory_id: readSince, node_id: kept, quote: 'on Friday', said_by: null },
+      ...alike.map((id) => ({ memory_id: id, node_id: kept, quote: 'at noon', said_by: 'Lee Park' })),
+      { memory_id: purged, node_id: kept, quote: 'gone', said_by: null },
+    ]);
+    db.prepare("UPDATE memory_sources SET quote = 'by Friday', said_by = 'Sam Ortiz' WHERE memory_id = ?").run(readSince);
+    for (const id of alike) addSource(db, id, { kind: 'note', node_id: kept, hash: 'as merged', quote: 'at noon', said_by: 'Lee Park' }, '2026-11-02T00:00:00.000Z');
+    db.prepare('DELETE FROM memory_sources WHERE memory_id = ?').run(purged);
+    db.prepare('DELETE FROM memories WHERE id = ?').run(purged);
+
+    const undone = await call('undo-operations', { operation_ids: [done.data.operation_id], dry_run: false });
+    expect(undone.ok).toBe(true);
+    // What the kept note was read to say since stays, beside the copy's own words.
+    const since = db.prepare("SELECT * FROM memory_sources WHERE memory_id = ? AND node_id = ?").get(readSince, kept);
+    expect(since).toMatchObject({ quote: 'by Friday', said_by: 'Sam Ortiz' });
+    for (const id of alike) expect(db.prepare('SELECT quote, said_by, hash FROM memory_sources WHERE memory_id = ? AND node_id = ?').get(id, kept)).toEqual({ quote: 'at noon', said_by: 'Lee Park', hash: 'as merged' });
+    const untouched = (row: unknown): boolean => (row as { quote: string }).quote !== 'by Friday' && !(alike.includes((row as { memory_id: number }).memory_id) && (row as { node_id: string }).node_id === kept);
+    expect(rows().filter(untouched)).toEqual(before.filter(untouched));
+    expect(db.prepare('SELECT count(*) FROM memory_sources WHERE memory_id = ?').pluck().get(purged)).toBe(0);
+  });
+
+  it('keeps what a merged note raised about a memory, now in the kept note, and its undo gives it back (Codex, #924)', async () => {
+    const kept = note('Kickoff.md');
+    const other = note('Kickoff copy.md');
+    const id = Number(db.prepare(
+      `INSERT INTO memories (source, scope, content, created_at, updated_at, valid_at, evidence_kind, evidence_ref, open_question_json)
+       VALUES ('chat', 'vault', 'Lee runs the pilot', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', 'conversation', 'c#1', ?)`,
+    ).run(JSON.stringify({ since: '2026-11-02T00:00:00.000Z', says: 'Dana runs the pilot', node_id: other })).lastInsertRowid);
+    markDue(db, [{ memory_id: id, why: 'said twice', note_id: kept }, { memory_id: id, why: 'said twice', note_id: other }, { memory_id: id, why: 'Dana runs the pilot', note_id: other }, { memory_id: id, why: 'its note was edited' }]);
+    const before = dueOf(db, id).reasons;
+    const asked = db.prepare('SELECT open_question_json FROM memories WHERE id = ?').pluck();
+    const question = asked.get(id);
+
+    const done = await merge({ keep: kept, merge: [other], dry_run: false });
+    expect(done.ok).toBe(true);
+    expect(dueOf(db, id).reasons).toEqual([{ why: 'its note was edited' }, { why: 'Dana runs the pilot', note_id: kept }, { why: 'said twice', note_id: kept }, { why: 'said twice', note_id: kept }]);
+    expect(JSON.parse(db.prepare('SELECT open_question_json FROM memories WHERE id = ?').pluck().get(id) as string)).toEqual({ since: '2026-11-02T00:00:00.000Z', says: 'Dana runs the pilot', node_id: kept });
+
+    // Raised by the kept note since: that stays its own.
+    markDue(db, [{ memory_id: id, why: 'new since', note_id: kept }]);
+    expect((await call('undo-operations', { operation_ids: [done.data.operation_id], dry_run: false })).ok).toBe(true);
+    expect(JSON.parse(asked.get(id) as string)).toEqual(JSON.parse(question as string));
+    const after = dueOf(db, id).reasons;
+    expect(after[0]).toEqual({ why: 'new since', note_id: kept });
+    expect(after.slice(1).map((one) => JSON.stringify(one)).sort()).toEqual(before.map((one) => JSON.stringify(one)).sort());
   });
 
   it('moves a subject that reached a merged note only by name, aliases or not (#554)', async () => {

@@ -134,6 +134,12 @@ ${curator ? `curator.example.com {
 - **Claude.ai:** add a custom connector at https://engine.example.com/mcp${curator ? ` (and
   https://curator.example.com/mcp for Curator)` : ''}, and sign in with the owner password,
   \`OAUTH_OWNER_PASSWORD\` in \`${engineEnv}\`${curator ? ` (Curator's is in \`${curatorEnv}\`)` : ''}.
+- **The web app:** it stays on this computer until you say otherwise, and answers 404 on
+  every other address. To open it elsewhere, set \`WEB_APP_ORIGINS=https://engine.example.com\`
+  in \`${engineEnv}\`, restart Engine, and go to https://engine.example.com/app/. The owner
+  password then guards everything it can do, from anywhere: reading and changing every
+  note${curator ? ', and starting paid work' : ''}. On a private network such as Tailscale only your own devices can try
+  it. The proxy has to pass the original \`Host\` header on, as the ones above do.
 - **The Obsidian plugin:** give it a service token, minted with Engine's own script (it is
   shown once):
 

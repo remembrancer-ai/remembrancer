@@ -286,6 +286,6 @@ async function dropSeedOnlyVariables(deps: EngineStageDeps, state: InstallState,
 }
 
 /** Keep configure's record current, so later drift checks compare against this content. */
-function recordFile(state: InstallState, file: string, hash: string): void {
+export function recordFile(state: InstallState, file: string, hash: string): void {
   if (state.stages.configure) state.stages.configure.files[file] = hash;
 }

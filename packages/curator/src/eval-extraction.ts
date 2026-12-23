@@ -1,12 +1,12 @@
 import { loadRuntimeConfig } from './settings.js';
 import { createDispatchingLlmClient } from './llm/index.js';
 import { providerForModel } from './llm/provider-for-model.js';
-import { sweepSystem, EXTRACT_TOOL, parseExtractedFacts, buildExtractionUser } from './memory-sweep.js';
+import { extractNoteFacts } from './memory-sweep.js';
 import { EVAL_OWNER, judgeExtraction, subjectCheck } from './eval/extraction.js';
 import { EXTRACTION_FIXTURES } from './eval/extraction-fixtures.js';
 import { evalModel, evalPricing } from './eval/model-ref.js';
 import { CallMeter, flagValue, judgedScore, resultLine, wantsResultLine } from './eval/result.js';
-import type { MemoryProposal } from './types.js';
+import type { NoteFact } from './memory-extract.js';
 import { jobModel } from './job-model.js';
 
 /**
@@ -34,18 +34,14 @@ async function main(): Promise<void> {
 
     for (const fixture of EXTRACTION_FIXTURES) {
       console.log(`\n## ${fixture.title}`);
-      let facts: MemoryProposal[];
+      let facts: NoteFact[];
       try {
-        const { output } = await job.structuredCall({
-          model: target.model,
-          maxTokens: config.memorySweepMaxTokens,
-          system: sweepSystem(),
-          user: buildExtractionUser(fixture, [], config.memorySweepNoteCap, config.bodyCharCap, [], new Date(), undefined, EVAL_OWNER),
-          toolName: EXTRACT_TOOL.name,
-          toolDescription: EXTRACT_TOOL.description,
-          schema: EXTRACT_TOOL.schema,
+        const read = await extractNoteFacts(job, config, {
+          model: target.model, noteCap: config.memorySweepNoteCap, owner: EVAL_OWNER,
+          note: { ...fixture, date: fixture.date ?? null },
         });
-        facts = parseExtractedFacts(output, config.memorySweepNoteCap);
+        facts = read.facts;
+        if (read.unquoted > 0) console.log(`left out, the note does not say it in those words: ${read.unquoted}`);
       } catch (err) {
         // No answer is a total miss.
         failures += 1;
@@ -54,7 +50,7 @@ async function main(): Promise<void> {
         continue;
       }
       const extracted = facts.map(f => f.content);
-      console.log(`extracted (${extracted.length}): ${facts.map(f => `\n  - [${f.category}] ${f.content}${f.subjects?.length ? ` {${f.subjects.join('; ')}}` : ''}${f.true_since ? ` <${f.true_since}>` : ''}`).join('') || ' (nothing)'}`);
+      console.log(`extracted (${extracted.length}): ${facts.map(f => `\n  - [${f.category}] ${f.content}${f.subjects?.length ? ` {${f.subjects.join('; ')}}` : ''}${f.true_since ? ` <${f.true_since}>` : ''}${f.until ? ` <until ${f.until}>` : ''} (${f.standing}, ${f.said_by}, ${f.reach}: "${f.quote}")`).join('') || ' (nothing)'}`);
       // The times the facts state (#773). Not part of the judged score.
       const statedTimes = facts.flatMap(f => f.true_since ? [f.true_since.toLowerCase()] : []);
       const wantedTimes = fixture.statedTimes ?? [];

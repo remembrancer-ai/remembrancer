@@ -23,6 +23,7 @@ describe('upgradeToMemories', () => {
       'metadata_json', 'vec_id', 'created_at', 'updated_at',
       'expired_at', 'valid_at', 'invalid_at', 'superseded_by',
       'evidence_kind', 'evidence_node_id', 'evidence_hash', 'evidence_ref', 'expire_reason',
+      'owner_word_json', 'open_question_json', 'always_show',
     ]);
     db.close();
   });

@@ -9,13 +9,13 @@ vi.mock('../src/conversation-sweep.js', () => ({
   runConversationSweep: vi.fn(async () => ({ ran: false, dryRun: false })),
 }));
 
-vi.mock('../src/reconcile.js', () => ({
-  runReconcile: vi.fn(async () => ({ ran: false })),
+vi.mock('../src/org-sweep.js', () => ({
+  runOrgSweep: vi.fn(async () => ({ ran: false })),
 }));
 
 import { runMemorySweep } from '../src/memory-sweep.js';
 import { runConversationSweep } from '../src/conversation-sweep.js';
-import { runReconcile } from '../src/reconcile.js';
+import { runOrgSweep } from '../src/org-sweep.js';
 import { runSweep, type CoreDeps } from '../src/core.js';
 import { CurationQueue } from '../src/queue.js';
 import type { Engine } from '../src/engine.js';
@@ -40,18 +40,18 @@ describe('runSweep → conversation sweep wiring (task 8)', () => {
   beforeEach(() => {
     vi.mocked(runMemorySweep).mockClear();
     vi.mocked(runConversationSweep).mockClear();
-    vi.mocked(runReconcile).mockClear();
+    vi.mocked(runOrgSweep).mockClear();
     // Restore each mock to its default (non-order-tracking, non-rejecting) implementation
     // so tests don't leak mockImplementationOnce/mockRejectedValueOnce state into each other.
     // Cast to the untyped `Mock` (not `vi.mocked`, which infers the real sweep-result
     // shape): these stub results only stand in for "the phase ran" and deliberately
-    // don't model every field of MemorySweepResult/ConversationSweepResult/ReconcileResult.
+    // don't model every field of MemorySweepResult/ConversationSweepResult/OrgSweepResult.
     (runMemorySweep as Mock).mockImplementation(async () => ({ ran: false }));
     (runConversationSweep as Mock).mockImplementation(async () => ({ ran: false, dryRun: false }));
-    (runReconcile as Mock).mockImplementation(async () => ({ ran: false }));
+    (runOrgSweep as Mock).mockImplementation(async () => ({ ran: false }));
   });
 
-  it('runs after the memory sweep and before reconciliation', async () => {
+  it('runs after the memory sweep and before the organization sweep', async () => {
     const order: string[] = [];
     (runMemorySweep as Mock).mockImplementation(async () => {
       order.push('memory');
@@ -61,14 +61,14 @@ describe('runSweep → conversation sweep wiring (task 8)', () => {
       order.push('conversation');
       return { ran: false, dryRun: false };
     });
-    (runReconcile as Mock).mockImplementation(async () => {
-      order.push('reconcile');
+    (runOrgSweep as Mock).mockImplementation(async () => {
+      order.push('org');
       return { ran: false };
     });
 
     await runSweep(makeDeps(), { dryRun: false, force: false, trigger: 'scheduled' });
 
-    expect(order).toEqual(['memory', 'conversation', 'reconcile']);
+    expect(order).toEqual(['memory', 'conversation', 'org']);
   });
 
   it('forwards dryRun through to the conversation sweep under preview, and is skipped by a plain dry run', async () => {
@@ -88,11 +88,11 @@ describe('runSweep → conversation sweep wiring (task 8)', () => {
     expect(runConversationSweep).toHaveBeenCalledWith(deps, { dryRun: false, trigger: 'cli' });
   });
 
-  it('a throwing conversation sweep never fails the nightly run, and reconciliation still runs after it', async () => {
+  it('a throwing conversation sweep never fails the nightly run, and the organization sweep still runs after it', async () => {
     vi.mocked(runConversationSweep).mockRejectedValueOnce(new Error('boom'));
     const order: string[] = [];
-    (runReconcile as Mock).mockImplementation(async () => {
-      order.push('reconcile');
+    (runOrgSweep as Mock).mockImplementation(async () => {
+      order.push('org');
       return { ran: false };
     });
 
@@ -102,7 +102,7 @@ describe('runSweep → conversation sweep wiring (task 8)', () => {
     // Proves the phase after the rejection actually executed — not merely that
     // runSweep resolved (which would also be true if the catch swallowed the
     // error AND skipped everything downstream).
-    expect(order).toEqual(['reconcile']);
-    expect(runReconcile).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['org']);
+    expect(runOrgSweep).toHaveBeenCalledTimes(1);
   });
 });

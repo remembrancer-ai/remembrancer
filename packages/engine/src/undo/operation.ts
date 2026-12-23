@@ -64,6 +64,8 @@ export interface ListParams {
   since?: string;           // ISO 8601
   until?: string;           // ISO 8601
   source_tool?: string;
+  /** Only operations that changed this note. */
+  node_id?: string;
   status?: 'active' | 'undone' | 'expired' | 'all';
   limit?: number;           // default 20, max 100
 }
@@ -86,6 +88,10 @@ export function listOperations(db: Database.Database, params: ListParams = {}): 
   if (params.source_tool) {
     clauses.push('source_tool = ?');
     values.push(params.source_tool);
+  }
+  if (params.node_id) {
+    clauses.push('operation_id IN (SELECT operation_id FROM undo_snapshots WHERE node_id = ?)');
+    values.push(params.node_id);
   }
   if (params.since) {
     clauses.push('timestamp >= ?');

@@ -22,7 +22,7 @@ import {
 } from './synthesize.js';
 import { buildWebEvidence } from './topic.js';
 import { labelProjectMemories, projectMemories } from './home-evidence.js';
-import { memoryConflicts, memoryDay, withSourceLabels, type MemoryConflict } from './wiki-memories.js';
+import { memoryConflicts, memoryDay, withSourceLabels } from './wiki-memories.js';
 import type { ExistingWiki, GapFillCandidate, ProjectEvidence, ProjectRef, TokenUsage } from './types.js';
 import { chartedUpcoming, openTimeline } from './page-charts.js';
 import { localDate } from './date-line.js';
@@ -75,7 +75,7 @@ export async function curateRequestedPage(
   dryRun: boolean,
   source: 'vault' | 'vault+web' = 'vault',
   options: { store?: RequestExecutionStore; kind?: 'project' | 'topic'; runRef?: string;
-    /** Pairs of memories the reconciler kept both of, among the given ids (#631). A project's page
+    /** The pairs of memories, among the given ids, that nothing has settled yet (#631). A project's page
      *  shows them as a full build does; a durable request freezes them. */
     readConflicts?: (memoryIds: readonly number[]) => ReadonlyArray<readonly [number, number]>; } = {},
 ): Promise<RequestedPageOutcome> {
@@ -116,7 +116,7 @@ export async function curateRequestedPage(
       evidence = await completeHomeEvidenceObservations(engine, evidence, evidence.project.id, 10, undefined, requestedPageEvidenceNodeIds);
       const collector = new EvidenceCollector(evidence.provenance_observations?.nodes ?? {});
       const gathered = await gatherCapturedRequestedEvidence(engine, config, evidence, request);
-      // Dated and sourced, newest first, with the pairs nothing has settled, as a full build shows them (#631).
+      // Dated and sourced, newest first, with those in doubt, as a full build shows them (#631).
       const memories = labelProjectMemories(await requestMemories(engine, project, evidence, gathered.related, true, collector),
         evidence, [], gathered.related, config.curatorTz);
       const conflicts = memoryConflicts(memories, options.readConflicts);
@@ -165,7 +165,7 @@ export async function curateRequestedPage(
           ...(memories.length > 0 ? { memories: memories.map(snapshotMemory) } : {}),
           // The pairs by memory id, and an empty lookup list that marks this request as one that looks
           // rules up (#631): a resumed request rebuilds the same evidence from them.
-          ...(conflicts.length > 0 ? { conflicts: conflicts.map(pair => [pair.a.id, pair.b.id] as [number, number]) } : {}),
+          ...(conflicts.some(({ other }) => other) ? { conflicts: conflicts.flatMap(({ memory, other }) => (other ? [[memory.id, other.id] as [number, number]] : [])) } : {}),
           ...(contacts && peopleBlocks(contacts).length > 0 ? { contacts } : {}),
           ...(upcoming.length > 0 ? { upcoming } : {}),
           ruleLookups: [] }, calls: [], captures: [],
@@ -301,7 +301,7 @@ async function runFrozenRequest(engine: Engine, llm: LlmClient, config: Config,
     project: state.snapshot.rootTitle, rootTitle: state.snapshot.rootTitle, wikiRootId: state.projectId,
     requestId: String(request.id ?? state.generation), evidenceHash: state.snapshot.evidenceHash,
     evidenceText: state.snapshot.evidenceText, evidenceNodes: state.snapshot.evidenceNodes, existingWiki: state.snapshot.existingWiki,
-    memories, conflicts: frozenConflicts(memories, state.snapshot.conflicts ?? []),
+    memories, conflicts: memoryConflicts(memories, () => state.snapshot.conflicts ?? []),
     // An older checkpoint saved no people: its page had no people blocks, so its saved calls still match.
     ...(state.snapshot.contacts ? { contacts: state.snapshot.contacts } : {}),
     // An older checkpoint saved none: its home is written without a chart.
@@ -311,15 +311,6 @@ async function runFrozenRequest(engine: Engine, llm: LlmClient, config: Config,
     resolvedTo: { nodeId: result.nodeId, title: result.title, action: result.action }, mergedSourceNodeIds: result.sourceNodeIds,
     detail: result.detail, usage: result.usage, costUsd: result.costUsd,
     invocationUsage: result.invocationUsage, invocationCostUsd: result.invocationCostUsd };
-}
-/** The frozen conflict pairs as the page shows them, from the frozen memories (#631). */
-function frozenConflicts(memories: readonly Memory[], pairs: ReadonlyArray<readonly [number, number]>): MemoryConflict[] {
-  const byId = new Map(memories.map(memory => [memory.id, memory]));
-  return pairs.flatMap(([a, b]) => {
-    const first = byId.get(a);
-    const second = byId.get(b);
-    return first && second ? [{ a: first, b: second }] : [];
-  });
 }
 function recoveredOutcome(base: Pick<RequestedPageOutcome, 'project' | 'requestedTitle' | 'qualifiedTitle' | 'dryRun'>,
   state: ActivePageRequestExecution): RequestedPageOutcome {

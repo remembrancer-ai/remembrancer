@@ -19,7 +19,7 @@ import type { VizExpandAPI } from './use-viz-expand.js';
 import { nodeRowToVizRow, childDisplayFields, childRefFields } from './use-viz-expand.js';
 import { useDismissOnOutside } from './use-dismiss-on-outside.js';
 import { clampColumnWidth, startColumnResize } from './column-resize.js';
-import { useStatusScale } from './viz-client-context.js';
+import { useStatusScale, useVizTitleClick } from './viz-client-context.js';
 
 const HEADER_ICON: Record<string, IconName> = {
   text: 'b-text', textarea: 'b-text', enum: 'b-enum', number: 'b-hash', date: 'b-calendar',
@@ -182,6 +182,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
   onSort?: (key: string) => void;
 }) {
   const variant = variantProp ?? 'main';
+  const titleClick = useVizTitleClick();
 
   // Presents the open draft (if any) through the SAME VizCellEditAPI as real rows,
   // so the row loop below never needs to know which kind of row it is drawing.
@@ -585,7 +586,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
     const openNote = onOpenPreview && row.id !== DRAFT_ROW_ID ? () => onOpenPreview({ nodeId: row.id }) : null;
     const handleClick = (e: React.MouseEvent) => {
       if (isEditingTitle || isPendingTitle) return;
-      if (openNote && (e.metaKey || e.ctrlKey)) {
+      if (openNote && (titleClick === 'open' || e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         openNote();
         return;
@@ -599,7 +600,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
         onClick={handleClick}
         onAuxClick={openNote ? (e) => { if (e.button === 1) { e.preventDefault(); openNote(); } } : undefined}
         style={{ cursor: 'pointer' }}
-        title={openNote ? 'Click to rename · ⌘/Ctrl-click (or middle-click) to open' : undefined}
+        title={openNote ? titleClick === 'open' ? 'Open' : 'Click to rename · ⌘/Ctrl-click (or middle-click) to open' : undefined}
       >
         {content}
       </div>

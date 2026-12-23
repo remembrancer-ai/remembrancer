@@ -12,6 +12,7 @@ import {
   parseCaptureBlocks,
   renderCaptureBlock,
   stripCaptureBlocksForMemory,
+  withoutWikilinks,
 } from '../src/conversation-capture-markers.js';
 
 const fixture = {
@@ -147,5 +148,12 @@ describe('conversation capture markers', () => {
     expect(captureBlockDate(renderCaptureBlock(fixture))).toBe('2026-08-25');
     expect(captureBlockDate(renderCaptureBlock({ ...fixture, sourceUrls: [], includeHeading: false }))).toBe('2026-08-25');
     expect(captureBlockDate('<!-- start -->\nNo attribution here.\n<!-- end -->')).toBeNull();
+  });
+});
+
+describe('withoutWikilinks', () => {
+  it('turns each link back into the words it shows, and leaves embeds and other brackets alone', () => {
+    expect(withoutWikilinks('[[Acme]] met [[Dana R. Whitfield|Dana]] on [[Plan#Scope]].')).toBe('Acme met Dana on Plan#Scope.');
+    expect(withoutWikilinks('![[photo.png]] [a](b) [ ] [[open')).toBe('![[photo.png]] [a](b) [ ] [[open');
   });
 });

@@ -33,6 +33,7 @@ import type { EmbeddingIndexer } from '../search/indexer.js';
 import { getWikiConfig, type WikiConfig } from './config.js';
 import { projectEvidenceHash, projectEvidenceHashesBefore, projectEvidenceParts, type EvidenceParts } from './evidence.js';
 import { hasEvidenceSnapshot, keepEvidenceSnapshot } from './evidence-snapshots.js';
+import { WIKI_HOME_ORDER_SQL } from './home-order.js';
 import { calendarDate, wikiTimeZone } from './today.js';
 import { isWikiStatus, type WikiStatus } from './status-values.js';
 import { recordStatusOnlyWrite } from './status-versions.js';
@@ -78,7 +79,7 @@ export interface WikiHome {
 
 /**
  * The home of the wiki whose root is `rootId`: the page of the wiki kind for that root with no
- * parent, newest first when there are several, the same pick `fetchExistingWiki` makes.
+ * parent. When there are several, `WIKI_HOME_ORDER_SQL` picks, as it does for `fetchExistingWiki`.
  */
 export function findWikiHome(db: Database.Database, rootId: string, wikiType: string): WikiHome | null {
   const row = db.prepare(`
@@ -91,7 +92,7 @@ export function findWikiHome(db: Database.Database, rootId: string, wikiType: st
     WHERE NOT EXISTS (
       SELECT 1 FROM relationships rp WHERE rp.source_id = n.id AND rp.rel_type = 'wiki_parent'
     )
-    ORDER BY n.file_mtime IS NULL, n.file_mtime DESC, n.title ASC
+    ORDER BY ${WIKI_HOME_ORDER_SQL}
   `).get(wikiType, rootId) as
     | { id: string; version: number; wiki_status: string | null; wiki_evidence_hash: string | null }
     | undefined;

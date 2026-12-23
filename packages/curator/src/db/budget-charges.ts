@@ -15,13 +15,19 @@ export function createBudgetChargesTable(db: Database.Database): void {
   `);
 }
 
-export function budgetChargeStore(db: Database.Database): BudgetChargeStore {
+/** Migration 46: a charge the memory work's own limit counts is marked, beside the day's row for the same call. */
+export function addBudgetChargePurpose(db: Database.Database): void {
+  db.exec('ALTER TABLE budget_charges ADD COLUMN purpose TEXT');
+}
+
+/** The day's charges, or with a purpose the ones a limit of its own counts: each reads and writes only its rows. */
+export function budgetChargeStore(db: Database.Database, purpose: 'memory' | null = null): BudgetChargeStore {
   return {
-    totalSince: sinceIso => (db.prepare('SELECT COALESCE(SUM(amount_usd), 0) AS total FROM budget_charges WHERE charged_at >= ?')
-      .get(sinceIso) as { total: number }).total,
+    totalSince: sinceIso => (db.prepare('SELECT COALESCE(SUM(amount_usd), 0) AS total FROM budget_charges WHERE charged_at >= ? AND purpose IS ?')
+      .get(sinceIso, purpose) as { total: number }).total,
     record: (atIso, usd) => {
       db.transaction(() => {
-        db.prepare('INSERT INTO budget_charges (charged_at, amount_usd) VALUES (?, ?)').run(atIso, usd);
+        db.prepare('INSERT INTO budget_charges (charged_at, amount_usd, purpose) VALUES (?, ?, ?)').run(atIso, usd, purpose);
         db.prepare('DELETE FROM budget_charges WHERE charged_at < ?')
           .run(new Date(Date.parse(atIso) - RETAIN_MS).toISOString());
       })();

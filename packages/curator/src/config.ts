@@ -254,15 +254,15 @@ export interface Config extends BootstrapConfig {
   conversationCaptureCoverageModel: string | null;
   conversationCaptureCoverageMaxTokens: number;
   conversationCaptureComposerMaxTokens: number;
-  // --- memories v3 automation (§4a re-verify + §4c reconciliation) ---
-  /** §4a: expire sweep-extracted facts the model reports unsupported on a changed note. */
-  reverifyEnabled: boolean;
-  /** §4c master kill switch (live-apply via Settings/Curator/Memories.md). */
-  reconcileEnabled: boolean;
-  /** Max near-pairs adjudicated per nightly run. */
-  reconcilePairCap: number;
-  /** Verdict model override; null = use `model`. */
-  reconcileModel: string | null;
+  // --- the nightly memory check ---
+  /** Off with an Engine that has no check. */
+  memoryCheckEnabled?: boolean;
+  /** Why it is off although the setting is on. */
+  memoryCheckOffWhy?: string;
+  /** Model override for the check; null = use `memorySweepModel`, then `model`. */
+  memoryCheckModel?: string | null;
+  /** Most the memory work may cost in a day while the check is on, in cents. */
+  memoryDailyBudgetCents?: number;
   // --- organization sweep (misfiled + untyped nodes) ---
   /** Master switch — OPT-IN (default false; enable after a dry-run inspection). */
   orgSweepEnabled: boolean;

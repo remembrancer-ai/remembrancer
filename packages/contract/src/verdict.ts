@@ -33,7 +33,9 @@ export function verdict(toolName: string, envelope: Envelope<unknown>): Verdict 
   const key = EMPTY_COLLECTION_KEYS[toolName];
   if (key !== undefined) {
     const data = envelope.data as Record<string, unknown> | null | undefined;
-    const collection = data !== null && data !== undefined ? data[key] : undefined;
+    // list-memories with a question answers in four parts; any of them may hold what was asked for.
+    const parts = toolName === 'list-memories' && Array.isArray(data?.['note_lines']) ? ['always', 'rules', 'memories', 'note_lines'] : [key];
+    const collection = data !== null && data !== undefined ? parts.map((part) => data[part]).find((part) => Array.isArray(part) && part.length > 0) ?? data[key] : undefined;
     if (Array.isArray(collection) && collection.length === 0) return 'WEAK';
   }
   return 'PASS';

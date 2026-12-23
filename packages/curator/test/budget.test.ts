@@ -8,6 +8,7 @@ import {
   RUN_BUDGET_PURPOSES,
   type DailyBudgetPolicy,
 } from '../src/budget.js';
+import { createDispatchingLlmClient } from '../src/llm/index.js';
 import { startOfLocalDay } from '../src/scheduler.js';
 import { StructuredCallFailure, type LlmClient, type StructuredCallRequest } from '../src/llm/types.js';
 import { OpenAiCompatLlmClient } from '../src/llm/openai-compat.js';
@@ -277,6 +278,17 @@ describe('withDailyBudget', () => {
     expect(budget.reservedUsd).toBe(0);
   });
 
+  it('counts nothing for a call whose provider has no key, fail-closed or not', async () => {
+    const llm = createDispatchingLlmClient({ keys: {}, baseURLs: {} }, () => 'openrouter');
+    for (const plain of [true, false]) {
+      const budget = new DailyBudget(async () => 0);
+      const asked = request(plain ? {} : { malformedOutputPolicy: 'fail-closed-redacted' });
+      await expect(withDailyBudget(llm, budget, policy(1)).structuredCall(asked)).rejects.toThrow();
+      expect((await budget.spent('UTC')).spentUsd).toBe(0);
+      expect(budget.reservedUsd).toBe(0);
+    }
+  });
+
   it('bounds input by UTF-8 bytes of every request field, so dense text cannot slip under the cap', async () => {
     const dense = request({ system: '', user: '漢'.repeat(1_000), toolName: 'tool', toolDescription: 'describe' });
     const bound = estimateCostUsdWith(PRICE, { input: 512 + 3_000 + 4 + 8 + 2, output: 10_000, cacheRead: 0, cacheWrite: 0 });
@@ -373,7 +385,7 @@ describe('dailyBudgetPolicy and ledgerSpend', () => {
     // run's charge landing between the reads would be subtracted from spend it was never part of.
     expect(usageReport).toHaveBeenCalledTimes(1);
     expect(usageReport).toHaveBeenCalledWith({ service: 'curator', since: '2026-10-25T04:00:00.000Z', group_by: ['purpose'], limit: 1000 });
-    expect(RUN_BUDGET_PURPOSES).toEqual(['field-fill-run', 'type-notes-run', 'memory-subjects-run', 'memory-extraction-run', 'memory-consolidation-run']);
+    expect(RUN_BUDGET_PURPOSES).toEqual(['field-fill-run', 'type-notes-run', 'memory-subjects-run', 'memory-extraction-run', 'memory-consolidation-run', 'memory-check-run']);
     expect(await ledgerSpend({ usageReport: async () => ({ data: { groups: [], totals: { cost_usd: 0 } }, warnings: [] }) })('x')).toBe(0);
   });
 

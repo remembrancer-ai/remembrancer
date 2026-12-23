@@ -43,7 +43,7 @@ const CURATOR_GROUPS: readonly SettingsGroup[] = [
       'conversationSweepModel', 'conversationSweepMaxTokens',
       'conversationCaptureModel', 'conversationCapturePlannerMaxTokens', 'conversationCaptureComposerMaxTokens',
       'conversationCaptureCoverageModel', 'conversationCaptureCoverageMaxTokens',
-      'reconcileModel',
+      'memoryCheckModel',
       'orgSweepModel', 'orgSweepMaxTokens',
       'fieldGuessModel', 'fieldGuessMaxTokens',
       'journalModel',
@@ -66,14 +66,14 @@ const CURATOR_GROUPS: readonly SettingsGroup[] = [
   },
   {
     name: 'Memories',
-    summary: 'Collecting memories from notes and chats, checking them again, and merging duplicates.',
+    summary: 'Collecting memories from notes and chats, and checking them again.',
     keys: [
       'memoryWriteEnabled', 'memoryWriteCap',
       'memorySweepEnabled', 'memorySweepTypes', 'memorySweepPaths',
       'memorySweepCap', 'memorySweepExtractionCap', 'memorySweepNoteCap',
       'conversationSweepEnabled', 'conversationSweepSettleHours', 'conversationSweepMinUserChars',
       'conversationSweepCap', 'conversationSweepPerConversationCap',
-      'reverifyEnabled', 'reconcileEnabled', 'reconcilePairCap',
+      'memoryCheckEnabled', 'memoryDailyBudgetCents',
     ],
   },
   {
@@ -139,6 +139,21 @@ const ENGINE_GROUPS: readonly SettingsGroup[] = [
 ];
 
 /** The domains whose settings are shown in a folder of notes, one per group. */
+/**
+ * Settings that are gone, and what does their work now. A line of one in a settings note is
+ * dropped when the note is next written, like any key the note no longer shows, instead of
+ * being kept and reported as unknown.
+ */
+export const RETIRED_SETTINGS: Partial<Record<SettingsDomain, Readonly<Record<string, string>>>> = {
+  curator: {
+    reverifyEnabled: 'the nightly memory check (memoryCheckEnabled) rereads a memory when its source changes',
+    reconcileEnabled: 'the nightly memory check (memoryCheckEnabled) settles repeats and contradictions',
+    reconcilePairCap: 'memoryDailyBudgetCents limits the nightly memory check',
+    reconcileModel: 'memoryCheckModel is the nightly memory check\'s model',
+    reconcileCheckModel: 'memoryCheckModel is the nightly memory check\'s model',
+  },
+};
+
 export const SETTINGS_GROUPS: Readonly<Partial<Record<SettingsDomain, readonly SettingsGroup[]>>> = {
   curator: CURATOR_GROUPS,
   engine: ENGINE_GROUPS,

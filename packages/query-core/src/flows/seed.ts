@@ -17,7 +17,8 @@
  * Spec: docs/superpowers/specs/2026-06-17-query-nodes-seed-draft-from-filters-design.md
  */
 import type { CallerFragment, FilterChip, Schema } from "../types.js";
-import { widgetForField } from "../schema.js";
+import { isRelativeDay } from "../relative-days.js";
+import { filterWidgetForField, widgetForField } from "../schema.js";
 
 export function seedFieldsFromFilters(
   schema: Schema,
@@ -31,7 +32,7 @@ export function seedFieldsFromFilters(
     const field = schema.fields.find(f => f.name === chip.field);
     if (!field) continue;
     const st = chip.state;
-    const w = widgetForField(field);
+    const w = filterWidgetForField(field);
 
     if (w === "link") {
       // exists:true/false is a presence filter (no single target to seed); only
@@ -50,9 +51,12 @@ export function seedFieldsFromFilters(
     } else if (w === "tags") {
       // tags chip state is { value: T } ("has T"); seed a one-tag list.
       if (typeof st.value === "string" && st.value !== "") seed[chip.field] = [st.value];
+    } else if (typeof st.eq === "string" && st.eq !== "" && !isRelativeDay(st.eq)) {
+      // "is X" on a text, number or date field (#890): X is the value a new row needs.
+      seed[chip.field] = w === "number" ? Number(st.eq) : st.eq;
     }
-    // number ({min,max}) / date ({gte,lte}) / text ({contains}) widgets: no single
-    // positive value (range/substring) → skip; the optimistic-keep covers visibility.
+    // A range, a "contains", an "is not" or a list of values names no single value → skip; the
+    // optimistic-keep covers visibility. So does "is today": the row's day would stop following it.
   }
 
   // `references` caller fragments: seed only an outgoing ref whose rel_type names

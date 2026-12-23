@@ -1,15 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-
-/** The single tool-call seam every surface injects (mirrors query-core's CallFn). */
-export type CallFn = (tc: { name: string; arguments: Record<string, unknown> }) => Promise<CallToolResult>;
-
-/** The engine's MCP response envelope (subset the skeleton reads). */
-export interface Envelope<T> {
-  ok: boolean;
-  data?: T;
-  error?: { code: string; message: string; details?: unknown };
-  warnings?: unknown[];
-}
+export type { CallFn, Envelope } from '@vault/client-core';
 
 /** Subset of vault-stats data the skeleton renders. */
 export interface VaultStats {

@@ -194,7 +194,7 @@ describe('vault-doctor', () => {
     expect(payload.data.backup.last_backup_ok).toBeNull();
   });
 
-  it('memories v3: reports dangling superseded_by, orphaned node-scope, band count, and stock', async () => {
+  it('memories v3: reports dangling superseded_by, orphaned node-scope, the line to be checked, and stock', async () => {
     // Arrange directly in SQL — these states are only reachable via purge / FK backstop.
     const NOW = '2026-01-01T00:00:00.000Z';
     db.prepare(
@@ -210,8 +210,7 @@ describe('vault-doctor', () => {
     expect(invariant(payload, 'memories_dangling_supersede').count).toBe(1);
     expect(invariant(payload, 'memories_orphan_node_scope').ok).toBe(false);
     expect(invariant(payload, 'memories_orphan_node_scope').count).toBe(1);
-    expect(invariant(payload, 'memories_near_pair_band').ok).toBe(true);
-    expect(invariant(payload, 'memories_near_pair_band').count).toBe(0);
+    expect(invariant(payload, 'memories_to_check')).toMatchObject({ ok: true, count: 2, detail: expect.stringContaining('2 never checked') });
     const stock = payload.data.invariants.find((i: { name: string }) => i.name === 'memories_stock');
     expect(stock.ok).toBe(true);
     expect(stock.detail).toContain('chat: 2 live');

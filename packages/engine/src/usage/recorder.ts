@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { USAGE_PURPOSES, type UsagePurpose } from '@vault/contract';
-import { audioPricingFor, estimateCostUsdWith, isProviderPricedModel, resolvePricing, type TokenUsage } from '@vault/pricing';
+import { audioPricingFor, batchPricing, callCostUsdWith, isProviderPricedModel, resolvePricing, type TokenUsage } from '@vault/pricing';
 import { MODEL_PROVIDERS, type ModelEntryPricing } from '@vault/settings-registry';
 import { chargedRate, estimatePricingJson, totalTokens, type ChargedRate } from './provider-priced-estimate.js';
 
@@ -28,6 +28,10 @@ export interface UsageEventInput {
   outputTokens?: number | undefined;
   cacheReadTokens?: number | undefined;
   cacheWriteTokens?: number | undefined;
+  /** The largest prompt of the calls the tokens are a sum of; omitted for one call. */
+  longestPromptTokens?: number | undefined;
+  /** Sent as one of a batch, which costs half. */
+  batch?: boolean | undefined;
   audioSeconds?: number | undefined;
   /** Actual account charge from the provider response, never a caller estimate. */
   providerCostUsd?: number | undefined;
@@ -118,9 +122,10 @@ export function priceEvent(
     cacheRead: e.cacheReadTokens ?? 0,
   };
   const entryPricing = e.model !== undefined ? (catalogPricing?.(e.model) ?? undefined) : undefined;
-  const pricing = e.model !== undefined ? resolvePricing(e.model, entryPricing) : null;
-  if (pricing !== null && e.model !== undefined) {
-    return { costUsd: estimateCostUsdWith(pricing, usage), costBasis: 'computed', pricingJson: JSON.stringify(pricing) };
+  const listed = e.model !== undefined ? resolvePricing(e.model, entryPricing) : null;
+  if (listed !== null && e.model !== undefined) {
+    const pricing = e.batch === true ? { ...batchPricing(listed), batch: true } : listed;
+    return { costUsd: callCostUsdWith(pricing, usage, e.longestPromptTokens), costBasis: 'computed', pricingJson: JSON.stringify(pricing) };
   }
   const tokens = totalTokens(e);
   if (rate && e.model !== undefined && isProviderPricedModel(e.model) && tokens > 0) {

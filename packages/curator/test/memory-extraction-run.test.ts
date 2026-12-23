@@ -6,6 +6,7 @@ import type { Config } from '../src/config.js';
 import type { CoreDeps } from '../src/core.js';
 import { ledgerHash, upsertLedger } from '../src/db/memory-sweep.js';
 import { runMigrations } from '../src/db/migrate.js';
+import { recordOnDemandRunOperation } from '../src/db/on-demand-runs.js';
 import { EngineError, type Engine, type MemoryState } from '../src/engine.js';
 import { ActionRecorder } from '../src/journal/recorder.js';
 import type { LlmClient, StructuredCallRequest, StructuredCallResult } from '../src/llm/types.js';
@@ -39,7 +40,6 @@ const CONFIG = {
   memorySweepNoteCap: 3,
   memorySweepTypes: ['meeting'],
   memorySweepPaths: ['Journal'],
-  reverifyEnabled: true,
   bodyCharCap: null,
   modelProviders: { [MODEL]: 'fireworks' },
   modelPricing: { [MODEL]: PRICE },
@@ -71,10 +71,11 @@ const fiveNotes = (): FakeNote[] => [
  */
 function engineOf(notes: FakeNote[], options: {
   memories?: FakeMemory[];
-  verdicts?: Record<string, { op: 'noop'; target?: number } | { op: 'update'; target: number } | { op: 'duplicate' }>;
+  verdicts?: Record<string, { op: 'noop'; target?: number } | { op: 'update'; target: number } | { op: 'contradict'; target: number } | { op: 'duplicate' }>;
   checkFailure?: Record<string, string>;
   /** What the Engine's checks cost on average lately, as its usage report says. */
   checkAverageUsd?: number;
+  /** Memories another source says too: the Engine takes their source away instead of retiring them. */
 } = {}) {
   const byId = new Map(notes.map(each => [each.id, each]));
   let clock = 0;
@@ -119,6 +120,12 @@ function engineOf(notes: FakeNote[], options: {
         evidence_node_id: args.evidence?.node_id ?? null, evidence_hash: args.evidence?.hash ?? null,
       });
       const failure = options.checkFailure?.[args.content];
+      if (verdict?.op === 'contradict') {
+        // A contradiction ends the older fact and keeps it live (#903).
+        const old = memories.get(verdict.target)!;
+        Object.assign(old, { invalid_at: '2026-11-20T00:00:00.000Z', superseded_by: id, updated_at: tick() });
+        return { id, operation: 'contradict' as const, superseded: [verdict.target], updatedAt };
+      }
       if (verdict?.op === 'update') {
         const old = memories.get(verdict.target)!;
         Object.assign(old, { expired_at: '2026-11-20T12:00:00Z', expire_reason: 'superseded-by-update', superseded_by: id, updated_at: tick() });
@@ -130,6 +137,7 @@ function engineOf(notes: FakeNote[], options: {
       const found = memories.get(id);
       return found === undefined ? null : { ...found };
     }),
+    noteReadAgain: vi.fn(async (_id: string) => 0),
     retireMemory: vi.fn(async (id: number, reason: string) => {
       const found = memories.get(id)!;
       Object.assign(found, { expired_at: '2026-11-20T13:00:00Z', expire_reason: reason, updated_at: tick() });
@@ -137,7 +145,7 @@ function engineOf(notes: FakeNote[], options: {
     }),
     reactivateMemory: vi.fn(async (id: number) => {
       const found = memories.get(id)!;
-      Object.assign(found, { expired_at: null, expire_reason: null, superseded_by: null, updated_at: tick() });
+      Object.assign(found, { expired_at: null, expire_reason: null, superseded_by: null, invalid_at: null, updated_at: tick() });
       return { ...found };
     }),
     /** Someone else's change to a memory: it moves `updated_at`, as every Engine change does. */
@@ -150,8 +158,8 @@ function engineOf(notes: FakeNote[], options: {
 }
 
 /**
- * Keeps each "FACT: " line of a note as a fact, up to the stated cap, and says a re-checked fact
- * is no longer supported when the note has a "DROPPED: <id>" line.
+ * Keeps each "FACT: " line of a note as a fact, up to the stated cap, and gives a "MISQUOTED: " one
+ * words the note does not hold.
  */
 function extractingModel() {
   const requests: StructuredCallRequest[] = [];
@@ -159,9 +167,9 @@ function extractingModel() {
     structuredCall: vi.fn(async (request: StructuredCallRequest): Promise<StructuredCallResult> => {
       requests.push(request);
       const cap = Number(/PER-NOTE CAP: at most (\d+) facts/.exec(request.user)?.[1] ?? 0);
-      const facts = [...request.user.matchAll(/^FACT: (.+)$/gm)].map(match => ({ content: match[1]!, category: 'fact', subjects: [] })).slice(0, cap);
-      const dropped = [...request.user.matchAll(/^DROPPED: (\d+)$/gm)].map(match => Number(match[1]));
-      return { output: { facts, unsupported_ids: dropped }, usage: USAGE };
+      const facts = [...request.user.matchAll(/^FACT: (.+)$/gm)].map(match => ({ content: match[1]!, quote: match[1]!, category: 'fact', subjects: [] as string[] })).slice(0, cap);
+      for (const match of request.user.matchAll(/^MISQUOTED: (.+)$/gm)) facts.push({ content: match[1]!, quote: 'Words of its own', category: 'fact', subjects: [] });
+      return { output: { facts }, usage: USAGE };
     }),
   };
   return { llm, requests };
@@ -221,10 +229,10 @@ describe('previewExtraction', () => {
       model: MODEL, provider: 'fireworks', sample_asked: 2,
     });
     expect(preview.sample).toEqual([
-      { id: 'm1', title: 'Kickoff', path: 'Meetings/Kickoff.md', no_longer_supported: 0,
-        facts: [{ content: 'Dana Whitfield leads the Acme renewal.', category: 'fact' }, { content: 'Acme wants a two-year term.', category: 'fact' }] },
-      { id: 'm3', title: 'Pricing call', path: 'Meetings/Pricing call.md', no_longer_supported: 0,
-        facts: [{ content: 'Acme pays annually.', category: 'fact' }] },
+      { id: 'm1', title: 'Kickoff', path: 'Meetings/Kickoff.md',
+        facts: [{ content: 'Dana Whitfield leads the Acme renewal.', quote: 'Dana Whitfield leads the Acme renewal.', category: 'fact' }, { content: 'Acme wants a two-year term.', quote: 'Acme wants a two-year term.', category: 'fact' }] },
+      { id: 'm3', title: 'Pricing call', path: 'Meetings/Pricing call.md',
+        facts: [{ content: 'Acme pays annually.', quote: 'Acme pays annually.', category: 'fact' }] },
     ]);
     expect(preview.scope_note).toContain('1 more note(s) match but are outside what the memory sweep reads (kinds meeting; folders Journal');
     // The journal sits under an allowlisted folder and is still never read.
@@ -310,7 +318,7 @@ describe('a run', () => {
     expect(started).toBe(true);
     expect(run).toMatchObject({
       job: 'extract-memories', status: 'completed', notes: 3, detail: null,
-      counts: { asked: 3, with_facts: 2, facts: 3, created: 2, replaced: 0, already_known: 1, duplicates: 0, errors: 0, retired: 0 },
+      counts: { asked: 3, with_facts: 2, facts: 3, created: 2, replaced: 0, already_known: 1, duplicates: 0, errors: 0 },
     });
     expect(run.counts.engine_usd).toBeCloseTo(3 * CHECK_USD, 10);
     // The run's spend is its three calls and the Engine's three checks.
@@ -343,19 +351,23 @@ describe('a run', () => {
     expect((await previewExtraction(deps, { sample: 0 })).preview).toMatchObject({ notes: 1, already_read: 2 });
   });
 
-  it('retires the earlier facts a changed note no longer supports, brings back what it replaced on undo, and leaves memories changed since', async () => {
-    const notes = [note('m1', 'Kickoff', 'FACT: Acme renews in March.\nDROPPED: 7'), note('m3', 'Pricing call', 'FACT: Acme pays quarterly.')];
+  it('puts the earlier facts of a note it reads in line for the check, brings back what it replaced on undo, and leaves memories changed since', async () => {
+    const notes = [note('m1', 'Kickoff', 'FACT: Acme renews in March.'), note('m3', 'Pricing call', 'FACT: Acme pays quarterly.')];
     const prior: FakeMemory[] = [
       { id: 7, content: 'Acme renews in January.', expired_at: null, expire_reason: null, superseded_by: null, evidence_node_id: 'm1', evidence_hash: 'old-m1' },
       { id: 8, content: 'Acme pays annually.', expired_at: null, expire_reason: null, superseded_by: null, evidence_node_id: 'm9', evidence_hash: 'h9' },
     ];
-    const { deps, memories, requests } = setup(notes, { memories: prior, verdicts: { 'Acme pays quarterly.': { op: 'update', target: 8 } } });
+    const { deps, db, engine, memories, requests } = setup(notes, { memories: prior, verdicts: { 'Acme pays quarterly.': { op: 'update', target: 8 } } });
     const { run } = await startExtraction(deps, { limitUsd: 1, trigger: 'on-demand' });
-    expect(run.counts).toMatchObject({ asked: 2, facts: 2, created: 1, replaced: 1, retired: 1 });
-    // The changed note's earlier fact was shown to the model for re-checking.
-    expect(requests[0]!.user).toContain('PREVIOUSLY EXTRACTED FROM THIS NOTE (verify)');
-    expect(requests[0]!.user).toContain('[id 7] Acme renews in January.');
-    expect(liveContents(memories)).toEqual(['Acme pays quarterly.', 'Acme renews in March.']);
+    expect(run.counts).toMatchObject({ asked: 2, facts: 2, created: 1, replaced: 1 });
+    expect(run.counts.retired).toBeUndefined();
+    expect(engine.noteReadAgain.mock.calls).toEqual([['m1'], ['m3']]);
+    expect(requests[0]!.user).not.toContain('January');
+    expect(liveContents(memories)).toEqual(['Acme pays quarterly.', 'Acme renews in January.', 'Acme renews in March.']);
+
+    // As a run from before the memory check left it: that one it retired itself.
+    const retired = await engine.retireMemory(7, 'evidence-changed');
+    recordOnDemandRunOperation(db, run.id, `retired:7@${retired.updated_at}`, 'm1', '2026-11-20T12:30:00Z');
 
     // Someone retired the run's new March memory since: it, and nothing else of it, is left alone.
     const march = [...memories.values()].find(each => each.content === 'Acme renews in March.')!;
@@ -363,8 +375,51 @@ describe('a run', () => {
     const undone = await undoExtraction(deps, run.id, false);
     expect(undone).toMatchObject({ restored: 2, conflict_count: 1 });
     expect(undone.conflicts[0]).toMatchObject({ node_id: `memory:${march.id}`, reason: expect.stringContaining('changed since the run wrote it') });
-    // The memory the update replaced, and the fact the re-check retired, are back.
+    // The memory the update replaced, and the fact such a run retired, are back.
     expect(liveContents(memories)).toEqual(['Acme pays annually.', 'Acme renews in January.']);
+  });
+
+  it('leaves out and counts what the note does not say in the words quoted', async () => {
+    const { deps, memories, engine } = setup([note('m1', 'Kickoff', 'FACT: Acme pays annually.\nMISQUOTED: Acme will renew.')]);
+    const { preview } = await previewExtraction(deps, { sample: 1 });
+    expect(preview.sample).toMatchObject([{ facts: [{ content: 'Acme pays annually.' }], left_out: 1 }]);
+    const { run } = await startExtraction(deps, { limitUsd: 1, trigger: 'on-demand' });
+    expect(run.counts).toMatchObject({ facts: 1, unquoted: 1, created: 1, errors: 0 });
+    expect(liveContents(memories)).toEqual(['Acme pays annually.']);
+    expect(engine.createMemory.mock.calls[0]![0].evidence).toMatchObject({ kind: 'note', node_id: 'm1', quote: 'Acme pays annually.' });
+  });
+
+  it('keeps no money or time for comparisons the nightly check makes, and only while it makes them', async () => {
+    const at = (comparedWhenSaved: boolean) => {
+      // A check so dear that none would fit the limit.
+      const made = setup(fiveNotes(), { checkAverageUsd: 5, config: { memoryCheckEnabled: true } });
+      Object.assign(made.engine, { noteReadAgain: async () => 0, checkQueue: async () => ({ next: [], due: 0, unchecked: 0, comparedWhenSaved }) });
+      return made;
+    };
+    const night = at(false);
+    const { preview } = await previewExtraction(night.deps, { sample: 5 });
+    expect(preview.engine).toMatchObject({ estimated_usd: 0, per_check_usd: 0, note: expect.stringContaining('nightly memory check') });
+    expect(preview.estimated_minutes).toBe(1);
+    expect((await startExtraction(night.deps, { limitUsd: 1, trigger: 'on-demand' })).run).toMatchObject({ status: 'completed', counts: { asked: 3 } });
+
+    const saving = at(true);
+    expect((await previewExtraction(saving.deps, { sample: 5 })).preview.engine).toMatchObject({ per_check_usd: 5 });
+    expect((await startExtraction(saving.deps, { limitUsd: 1, trigger: 'on-demand' })).run).toMatchObject({ status: 'stopped', detail: expect.stringContaining('is left of the run\'s limit') });
+  });
+
+  it('brings back on undo a fact the run ended rather than retired (#903)', async () => {
+    const prior: FakeMemory[] = [
+      { id: 8, content: 'Acme pays annually.', expired_at: null, expire_reason: null, superseded_by: null, evidence_node_id: 'm9', evidence_hash: 'h9' },
+    ];
+    const { deps, memories } = setup([note('m3', 'Pricing call', 'FACT: Acme pays quarterly.')],
+      { memories: prior, verdicts: { 'Acme pays quarterly.': { op: 'contradict', target: 8 } } });
+    const { run } = await startExtraction(deps, { limitUsd: 1, trigger: 'on-demand' });
+    expect(run.counts).toMatchObject({ created: 0, replaced: 1 });
+    expect(memories.get(8)).toMatchObject({ expired_at: null, invalid_at: '2026-11-20T00:00:00.000Z' });
+    const undone = await undoExtraction(deps, run.id, false);
+    // One write undone: the run's memory retired, and the fact it ended brought back with it.
+    expect(undone).toMatchObject({ restored: 1, conflict_count: 0 });
+    expect(memories.get(8)).toMatchObject({ expired_at: null, invalid_at: null, superseded_by: null });
   });
 
   it('stops when the Engine\'s key is spent, since the rest would be added unchecked', async () => {

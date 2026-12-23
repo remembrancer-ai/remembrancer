@@ -407,7 +407,7 @@ import { makeCuratorStatusHandler } from '../src/tools/curator-status.js';
 import { UsageReporter } from '../src/usage-reporter.js';
 import { getPageRequest, pinnedPageNodeIds, markRequestFulfilled } from '../src/db/requests.js';
 import { enrolProjects } from './project-wiki-fixtures.js';
-import { upsertVerdict } from '../src/db/reconcile.js';
+import { recordVerdict } from './helpers/reconcile-ledger.js';
 import { peopleBlockContacts, peopleBlocks } from '../src/evidence.js';
 
 function coreFixture(crash?: string, merge = false) {
@@ -1395,12 +1395,16 @@ describe('requested pages get unsettled conflicts, dated memories and the rule c
     authority: 'engine', observed_at: new Date().toISOString(), native_version: null, content_hash: `memory-${id}`,
     hash_semantics: 'engine_content_hash', observation_projection: 'memory-content-v1',
     observation_digest: `sha256:json-v1:${String(id).repeat(64).slice(0, 64)}`, label: null, path: null });
+  const label = (m: { valid_at: string }) => `noted ${localDate(Date.parse(m.valid_at))}, from a note`;
   const memory = (id: number, content: string, at: string) => ({ id, source: 'curator', scope: 'vault', node_id: null, content,
     category: 'fact', created_at: at, updated_at: at, valid_at: at, evidence_kind: 'note', expired_at: null, provenance_observation: observation(id) });
-  const older = memory(7, 'Headcount is 40.', '2026-10-01T12:00:00Z');
+  const older = { ...memory(7, 'Headcount is 40.', '2026-10-01T12:00:00Z'),
+    open_question: { since: '2026-10-21T00:00:00Z', says: 'Headcount is 55, says the board deck.', node_id: 'deck' } };
+  const inDoubt = `- "Headcount is 40." (${label(older)}) vs "Headcount is 55, says the board deck."`;
   const newer = memory(8, 'Headcount is 55.', '2026-10-20T12:00:00Z');
+  const third = memory(6, 'Headcount is 61.', '2026-10-05T12:00:00Z');
+  const pair = `- "Headcount is 61." (${label(third)}) vs "Headcount is 55." (${label(newer)})`;
   const rule = memory(9, 'Never name the pilot customer.', '2026-09-01T12:00:00Z');
-  const label = (m: { valid_at: string }) => `noted ${localDate(Date.parse(m.valid_at))}, from a note`;
   // The merged page already carries memory 9 as a rule on what to say.
   const ruleLine = '- Never name the pilot customer. <!-- memory:9 -->';
   const ruledBody = `## Legacy\n\nLegacy facts.\n\n## Rules on what to say\n\n${ruleLine}`;
@@ -1455,8 +1459,8 @@ describe('requested pages get unsettled conflicts, dated memories and the rule c
     return { ...f, lookups, state };
   }
 
-  it('shows the pairs nothing has settled to the page, planner and home, and the same pairs after recovery', async () => {
-    const f = ruledFixture({ selected: [older, newer] });
+  it('shows a memory in doubt to the page, planner and home, and the same after recovery', async () => {
+    const f = ruledFixture({ selected: [older, newer, third] });
     // The page's capture is refused once before dispatch, so the request resumes and its page call is made then.
     const prepare = f.engine.prepareProvenance.bind(f.engine);
     let refuse = true;
@@ -1464,25 +1468,28 @@ describe('requested pages get unsettled conflicts, dated memories and the rule c
       if (refuse && request.flow === 'project-subpage-v1') { refuse = false; throw new Error('setup unavailable'); }
       return prepare(request);
     };
-    let pairs: Array<[number, number]> = [[7, 8]];
-    const readConflicts = (ids: readonly number[]) => pairs.filter(([a, b]) => ids.includes(a) && ids.includes(b));
+    let pairs: Array<[number, number]> = [[6, 8]];
+    const readConflicts = () => pairs;
     expect((await f.request({}, { readConflicts })).outcome).toBe('error');
     const frozen = store.read() as ActivePageRequestExecution;
-    expect(frozen.snapshot.conflicts).toEqual([[7, 8]]);
-    const block = `- "Headcount is 40." (${label(older)}) vs "Headcount is 55." (${label(newer)})`;
+    expect(frozen.snapshot.conflicts).toEqual([[6, 8]]);
+    expect(frozen.snapshot.evidenceText).toContain(pair);
+    expect(frozen.snapshot.memories!.find(m => m.id === 7)!.open_question).toEqual({ since: '2026-10-21T00:00:00Z', says: 'Headcount is 55, says the board deck.' });
     expect(frozen.snapshot.evidenceText).toContain('## UNSETTLED CONFLICTS');
-    expect(frozen.snapshot.evidenceText).toContain(block);
+    expect(frozen.snapshot.evidenceText).toContain(inDoubt);
 
-    // The ledger has moved on; the resumed page still shows the frozen pairs.
+    // It has been settled since; the resumed page still shows what the request was planned with.
+    f.state.selected = [{ ...older, open_question: undefined }, newer, third];
     pairs = [];
     const resumed = await f.request({}, { readConflicts });
     expect(resumed.outcome, resumed.detail).toBe('written');
     const evidence = JSON.parse(pageCall(f).messages.at(-1).content).evidence as string;
     expect(evidence).toContain('## UNSETTLED CONFLICTS');
-    expect(evidence).toContain(block);
+    expect(evidence).toContain(inDoubt);
+    expect(evidence).toContain(pair);
     for (const name of ['emit_topology_plan', 'emit_wiki_sections']) {
       const call = f.calls.find((c: any) => c.response_format?.json_schema?.name === name) as any;
-      expect(call.messages.at(-1).content, name).toContain(block.replace(/"/g, '\\"'));
+      expect(call.messages.at(-1).content, name).toContain(inDoubt.replace(/"/g, '\\"'));
     }
   });
 
@@ -1638,16 +1645,16 @@ describe('requested pages get unsettled conflicts, dated memories and the rule c
     expect([...f.attempts.values()].map(a => a.state)).toEqual(['failed', 'abandoned']);
   });
 
-  it('reads the pairs from the reconcile ledger for a page requested through the tool', async () => {
+  it('shows a memory in doubt to a page requested through the tool', async () => {
     const f = coreFixture(undefined, true);
     Object.assign(f.engine, { listMemoriesWithTotal: async (filters: { scope?: string; node_id?: string }) =>
-      filters.scope === 'node' && filters.node_id === 'project-1' ? { memories: [older, newer], total: 2 } : { memories: [], total: 0 } });
-    upsertVerdict(db, { idA: 8, idB: 7, updatedAtA: newer.updated_at, updatedAtB: older.updated_at, verdict: 'kept_both',
-      adjudicatedAt: '2026-11-01T00:00:00Z' });
+      filters.scope === 'node' && filters.node_id === 'project-1' ? { memories: [older, newer, third], total: 3 } : { memories: [], total: 0 } });
+    recordVerdict(db, 6, 8, 'kept_both');
     const response = await requestWikiPage(f.deps, { project: 'Project', title: 'Decisions', mode: 'immediate' });
     expect(response).toMatchObject({ ok: true, status: 'fulfilled' });
     const evidence = JSON.parse(pageCall(f).messages.at(-1).content).evidence as string;
-    expect(evidence).toContain(`- "Headcount is 40." (${label(older)}) vs "Headcount is 55." (${label(newer)})`);
+    expect(evidence).toContain(inDoubt);
+    expect(evidence).toContain(pair);
   });
 
   it('lets the page stand when the check gives no ruling', async () => {
@@ -1742,7 +1749,7 @@ describe('requested pages get unsettled conflicts, dated memories and the rule c
       } };
     const outcome = await curateRequestedPage(f.engine, llm, { ...f.config, projectHomeProvenanceEnabled: false },
       { id: 'project-1', title: 'Project', file_path: '', status: null }, { title: 'Decisions' }, false, 'vault',
-      { kind: 'project', readConflicts: () => [[7, 8]] });
+      { kind: 'project' });
     expect(outcome.outcome, outcome.detail).toBe('written');
     expect(requests.map(request => request.toolName)).toContain('emit_rule_check');
     expect(f.lookups).toEqual([[9]]);
@@ -1774,7 +1781,7 @@ describe('requested pages get unsettled conflicts, dated memories and the rule c
           : { body: 'Page body' } };
       } };
     const outcome = await curateRequestedPage(f.engine, llm, f.config, { id: 'project-1', title: 'Project', file_path: '', status: null },
-      { title: 'Decisions' }, false, 'vault', { kind: 'topic', readConflicts: () => [[7, 8]] });
+      { title: 'Decisions' }, false, 'vault', { kind: 'topic' });
     expect(outcome.outcome, outcome.detail).toBe('written');
     expect(tools).not.toContain('emit_rule_check');
     expect(users.join('\n')).not.toContain('UNSETTLED CONFLICTS');

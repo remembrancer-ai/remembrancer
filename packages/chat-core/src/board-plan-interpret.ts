@@ -1,8 +1,8 @@
 import type { LanguageModel } from 'ai';
 import { currentDateLine } from './compose.js';
 import { interpretToolArgs, type ToolArgsOutcome } from './interpret-core.js';
-import { sanitizeVizInput, sanitizeQueryArgs, type VizSpec } from './viz-emit.js';
-import { vizSpecRules } from './viz-interpret.js';
+import type { VizSpec } from './viz-emit.js';
+import { asModelSpec, interpretedQuery, interpretedSpec, vizSpecRules } from './viz-interpret.js';
 import { renderVocabulary, type VizVocabulary } from './viz-vocab.js';
 
 /** A compact view of one existing board card, serialized into the prompt so
@@ -104,14 +104,21 @@ export function normalizeBoardPlanShape(raw: unknown): unknown {
   return r;
 }
 
+function checkedViz(raw: unknown, vocab: VizVocabulary, current?: Record<string, unknown>): { spec: VizSpec } | { error: string } {
+  const s = interpretedSpec(raw, vocab, current as VizSpec | undefined);
+  return 'error' in s ? s : { spec: s.value };
+}
+
 export function serializeBoardContext(cards: BoardContextCard[]): string {
   if (cards.length === 0) return '(the board is empty)';
   return cards
-    .map((c) => `${c.card_id} · ${c.kind} · "${c.title}"${c.spec ? ` · ${JSON.stringify(c.spec)}` : ''}`)
+    .map((c) => `${c.card_id} · ${c.kind} · "${c.title}"${c.spec ? ` · ${JSON.stringify(asModelSpec(c.spec))}` : ''}`)
     .join('\n');
 }
 
-export function sanitizeBoardPlan(raw: unknown, cards: BoardContextCard[]): { value: BoardPlanResult } | { error: string } {
+/** A plan made safe to carry out. With the vault's vocabulary, each view it makes is checked against it
+ *  too (`checkVizSpec`), a replaced view's own filters aside. */
+export function sanitizeBoardPlan(raw: unknown, cards: BoardContextCard[], vocab: VizVocabulary = { types: [] }): { value: BoardPlanResult } | { error: string } {
   const normalized = normalizeBoardPlanShape(raw);
   if (typeof normalized !== 'object' || normalized === null) return { error: 'plan must be an object' };
   const r = normalized as Record<string, unknown>;
@@ -130,7 +137,7 @@ export function sanitizeBoardPlan(raw: unknown, cards: BoardContextCard[]): { va
     const o = rawOp as Record<string, unknown>;
     switch (o.op) {
       case 'add_viz': case 'replace_viz': {
-        const s = sanitizeVizInput(o.spec);
+        const s = checkedViz(o.spec, vocab, cards.find((c) => c.card_id === o.card_id)?.spec);
         if ('error' in s) return { error: `${o.op}: ${s.error}` };
         if (o.op === 'replace_viz') {
           const id = requireCardId(o.card_id);
@@ -148,7 +155,7 @@ export function sanitizeBoardPlan(raw: unknown, cards: BoardContextCard[]): { va
       }
       case 'add_from_query': {
         if (o.kind !== 'node') return { error: 'add_from_query: kind must be "node"' };
-        const q = sanitizeQueryArgs(o.query);
+        const q = interpretedQuery(o.query, vocab);
         if ('error' in q) return { error: `add_from_query: ${q.error}` };
         const cap = typeof o.cap === 'number' && Number.isFinite(o.cap)
           ? Math.max(1, Math.min(Math.floor(o.cap), MAX_PER_OP_CAP))
@@ -180,7 +187,7 @@ export function sanitizeBoardPlan(raw: unknown, cards: BoardContextCard[]): { va
           } else if (c.kind === 'stats') {
             cards.push({ kind: 'stats', ...(typeof c.title === 'string' && c.title.trim() !== '' ? { title: c.title.trim() } : {}) });
           } else if (c.kind === 'viz') {
-            const s = sanitizeVizInput(c.spec);
+            const s = checkedViz(c.spec, vocab);
             if ('error' in s) return { error: `create_board template: ${s.error}` };
             cards.push({ kind: 'viz', spec: s.spec });
           } else return { error: 'create_board: template card kind must be "node", "stats", or "viz"' };
@@ -243,7 +250,7 @@ export function interpretBoardPlan(o: {
       schema: BOARD_PLAN_SCHEMA as unknown as Record<string, unknown>,
       system: (now) => buildBoardPlanSystem(o.vocab, o.cards, now),
       prompt: (text) => `Board request: ${text}`,
-      sanitize: (raw) => sanitizeBoardPlan(raw, o.cards),
+      sanitize: (raw) => sanitizeBoardPlan(raw, o.cards, o.vocab),
       correction: (e) => `Your previous output was invalid: ${e}. Return a corrected full plan — a JSON object {"summary": string, "ops": [{"op": <one of ${OPS.join('|')}>, ...op fields}]}. Every ops[] item MUST carry an "op" string field.`,
     },
   });

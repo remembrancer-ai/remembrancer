@@ -81,6 +81,11 @@ export function forgetDossier(db: Database.Database, nodeId: string): boolean {
   return db.prepare('DELETE FROM dossiers WHERE node_id = ?').run(nodeId).changes === 1;
 }
 
+/** A dossier's subject was merged into another note (#883): its record is that note's now. */
+export function moveDossier(db: Database.Database, from: string, to: string): void {
+  db.prepare('UPDATE dossiers SET node_id = ? WHERE node_id = ?').run(to, from);
+}
+
 // ---- placeholders (#762) ----------------------------------------------------------------------
 
 /** A dossier page written before its first build, so the vault shows the build: until a build
