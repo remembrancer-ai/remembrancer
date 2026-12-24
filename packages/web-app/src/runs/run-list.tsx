@@ -12,7 +12,7 @@ interface UndoAnswer { restored: number; conflict_count: number; conflicts: Arra
 function UndoRun({ run, onClose }: { run: JobRun; onClose: () => void }) {
   const look = useRead<UndoAnswer>(`undo-run:${run.run_id}`, () => curator.run<UndoAnswer>(run.job, { action: 'undo', run_id: run.run_id, dry_run: true }), { quiet: true });
   const { busy, error, run: act } = useAction();
-  const things = (n: number): string => (JOBS[run.job].of === 'memory' || run.job === 'extract-memories' ? counted(n, 'memory', 'memories') : counted(n, 'note'));
+  const things = (n: number): string => (JOBS[run.job].of === 'memory' || run.job === 'extract-memories' ? counted(n, 'memory', 'memories') : counted(n, 'node'));
   const undo = (): void => void act(async () => {
     const { data } = await curator.run<UndoAnswer>(run.job, { action: 'undo', run_id: run.run_id, dry_run: false });
     say(`${things(data.restored)} put back.${data.conflict_count > 0 ? ` ${data.conflict_count} changed since and stayed as they are.` : ''}`);
@@ -37,7 +37,7 @@ function UndoRun({ run, onClose }: { run: JobRun; onClose: () => void }) {
 }
 
 /** The latest paid runs of these jobs, newest first, followed while one is going. */
-export function RunList({ jobs, title = 'Runs' }: { jobs: readonly JobName[]; title?: string }) {
+export function RunList({ jobs, title = 'Runs', hideEmpty }: { jobs: readonly JobName[]; title?: string; /** Nothing at all before the first run. */ hideEmpty?: boolean }) {
   const [undoing, setUndoing] = useState<JobRun | null>(null);
   const [going, setGoing] = useState(false);
   const read = useRead<JobRun[]>(`runs:${jobs.join()}`, async () => {
@@ -51,6 +51,7 @@ export function RunList({ jobs, title = 'Runs' }: { jobs: readonly JobName[]; ti
     if (was.current && !running) dataChanged(); // What the run wrote is there now.
     was.current = running;
   }, [running]);
+  if (hideEmpty && (read.data ? read.data.length === 0 : !read.error)) return null;
   return (
     <Section title={title}>
       {!read.data ? (read.error ? <Trouble retry={read.reload}>{read.error}</Trouble> : <Loading />) : read.data.length === 0 ? <Quiet>None yet.</Quiet> : read.data.map((run) => {

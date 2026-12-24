@@ -6,6 +6,7 @@ import { useTool, type Read } from './data.js';
 import type { Session } from './http.js';
 import { go, href } from './router.js';
 import { engine } from './server.js';
+import { newTab, wantsTab } from '../note/tabs.js';
 
 /** One domain of get-settings: what is in effect, and what was set by hand. */
 export interface SettingsDomain {
@@ -49,4 +50,8 @@ export function noteHref(ref: PreviewRef): string {
   return 'nodeId' in ref ? href('note', ref.nodeId) : href('note', { title: ref.title });
 }
 
-export function openNote(ref: PreviewRef): void { go(noteHref(ref)); }
+/** Opens a note in the active tab, or in a new one when the click now being handled asks for that. */
+export function openNote(ref: PreviewRef, options: { newTab?: boolean } = {}): void {
+  const click = window.event;
+  (options.newTab ?? (click instanceof MouseEvent && wantsTab(click)) ? newTab : go)(noteHref(ref));
+}

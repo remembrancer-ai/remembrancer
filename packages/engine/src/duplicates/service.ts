@@ -25,6 +25,12 @@ export const DUPLICATE_LIMITS = {
   minSimilarity: 0.5,
   /** A body shorter than this, in characters, is not called an exact copy: empty notes and one-line stubs are not duplicates. */
   minExactChars: 24,
+  /**
+   * A note with less text than this, in characters, is a copy or a near copy only of a note with
+   * the same title (#961). About 40 words: on a real vault, different people shared an unfilled template or one
+   * sentence of up to 27 words, and every short copy worth merging had the other's title.
+   */
+  minTextChars: 240,
   /** A note with fewer words is compared for an exact copy only: too little text to call two notes nearly the same. */
   minWords: 20,
   /** Notes that agree on a band are all compared with each other up to this many; a longer run is linked through its first note and in a chain. */
@@ -110,9 +116,16 @@ interface Read {
   created: number | null;
   /** Hash of the normalized body. */
   hash: string;
-  /** Whether the body is long enough to be called an exact copy of another. */
-  exactable: boolean;
+  length: TextLength;
   sketch: TextSketch | null;
+}
+
+/** `none`: too little to be a copy of anything. `short`: a copy only under the same title. */
+type TextLength = 'none' | 'short' | 'long';
+
+function lengthOf(normalized: string): TextLength {
+  if (normalized.length < DUPLICATE_LIMITS.minExactChars) return 'none';
+  return normalized.length < DUPLICATE_LIMITS.minTextChars ? 'short' : 'long';
 }
 
 function unknownTypes(db: Database.Database, types: readonly string[]): string[] {
@@ -166,6 +179,7 @@ function readScope(
     if (notes.length === maxNotes) { truncated = true; break; }
     const normalized = normalizeBody(row.body ?? '');
     const words = wordsOf(normalized);
+    const length = lengthOf(normalized);
     notes.push({
       id: row.id,
       title: row.title ?? '',
@@ -174,7 +188,7 @@ function readScope(
       modified: row.file_mtime,
       created: row.created_at,
       hash: bodyHash(normalized),
-      exactable: normalized.length >= DUPLICATE_LIMITS.minExactChars,
+      length,
       sketch: request.exact_only === true || words.length < DUPLICATE_LIMITS.minWords ? null : sketchOf(words),
     });
   }
@@ -212,6 +226,14 @@ class Sets {
   }
 }
 
+/** Joins two texts when they are at least this similar. */
+function joinIfAlike(x: TextSketch, y: TextSketch, threshold: number, join: (score: number) => void): void {
+  // Two texts cannot share more than the smaller one holds.
+  if (Math.min(x.shingles, y.shingles) / Math.max(x.shingles, y.shingles) < threshold) return;
+  const score = similarity(x, y);
+  if (score >= threshold) join(score);
+}
+
 /**
  * Join the texts that are nearly the same. `texts` are distinct texts (one per group of exact
  * copies), each with a sketch. Returns whether the search stopped at its limit of pairs.
@@ -231,12 +253,7 @@ function joinNear(texts: readonly TextSketch[], threshold: number, sets: Sets): 
     if (compared.has(pair)) return;
     if (compared.size >= DUPLICATE_LIMITS.maxCandidates) { incomplete = true; return; }
     compared.add(pair);
-    const x = texts[low]!;
-    const y = texts[high]!;
-    // Two texts cannot share more than the smaller one holds.
-    if (Math.min(x.shingles, y.shingles) / Math.max(x.shingles, y.shingles) < threshold) return;
-    const score = similarity(x, y);
-    if (score >= threshold) sets.join(low, high, score);
+    joinIfAlike(texts[low]!, texts[high]!, threshold, score => sets.join(low, high, score));
   };
 
   const keys = new Uint32Array(count);
@@ -270,17 +287,87 @@ function joinNear(texts: readonly TextSketch[], threshold: number, sets: Sets): 
 
 const iso = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
 
-/** Distinct texts: notes with the same body are one text. A body too short to be called a copy is a text of its own, however many notes share it. */
-function textsOf(notes: readonly Read[]): number[][] {
-  const textOf = new Map<string, number>();
-  const members: number[][] = [];
-  notes.forEach((note, index) => {
-    const known = note.exactable ? textOf.get(note.hash) : undefined;
-    if (known !== undefined) { members[known]!.push(index); return; }
-    if (note.exactable) textOf.set(note.hash, members.length);
-    members.push([index]);
+/** What an app adds to a title when it writes a second note of the same name: "Name 1", "Name.1", "Name (1)", "Name(note)", "Name copy". */
+const COPY_SUFFIX = /(?:[ .]\d+| ?\([^()]+\)|[ -]copy(?: \d+)?)$/;
+
+const titleKey = (title: string): string => title.trim().toLowerCase();
+const withoutSuffix = (title: string): string => title.replace(COPY_SUFFIX, '');
+
+/**
+ * Notes that share one short text, split by title: a note held twice stays together, and two
+ * people whose notes hold the same unfilled template come apart. A suffix counts only beside the
+ * title without it, so "Chapter 1" and "Chapter 2" come apart too, and "Name 1 (1)" goes with
+ * "Name" where "Name 1" is there.
+ */
+function byTitle(notes: readonly Compared[], sharing: readonly number[]): number[][] {
+  const members = new Map<string, number[]>();
+  const titles = new Set(sharing.map(index => titleKey(notes[index]!.title)));
+  for (const index of sharing) {
+    let title = titleKey(notes[index]!.title);
+    for (let base = withoutSuffix(title); base !== title && titles.has(base); base = withoutSuffix(title)) title = base;
+    const same = members.get(title);
+    if (same) same.push(index);
+    else members.set(title, [index]);
+  }
+  return [...members.values()];
+}
+
+/** A text to compare for near copies: its sketch, whether it is a short one, and the titles of the notes that hold it. */
+interface Titled { sketch: TextSketch; short: boolean; titles: ReadonlySet<string> }
+
+/**
+ * Join the short texts to those that are nearly the same under the same title, or under the title
+ * without its suffix. They are looked up by title: in the search by words, the many notes holding
+ * one template would come between two copies. Returns whether it stopped at its limit of pairs.
+ */
+function joinShort(texts: readonly Titled[], threshold: number, sets: Sets): boolean {
+  // Two long texts were compared by their words already, so only pairs with a short one are listed: many long notes can share a title.
+  interface Holders { short: number[]; long: number[] }
+  const none: Holders = { short: [], long: [] };
+  const named = new Map<string, Holders>();
+  texts.forEach((text, index) => {
+    for (const title of text.titles) {
+      const holders = named.get(title) ?? { short: [], long: [] };
+      holders[text.short ? 'short' : 'long'].push(index);
+      named.set(title, holders);
+    }
   });
-  return members;
+  let pairs = 0;
+  /** False at the limit of pairs. */
+  const compare = (a: number, b: number): boolean => {
+    if (a === b) return true;
+    if (++pairs > DUPLICATE_LIMITS.maxCandidates) return false;
+    joinIfAlike(texts[a]!.sketch, texts[b]!.sketch, threshold, score => sets.join(a, b, score));
+    return true;
+  };
+  for (const [title, { short, long }] of named) {
+    const base = withoutSuffix(title);
+    const beside = (base === title ? undefined : named.get(base)) ?? none;
+    for (let at = 0; at < short.length; at++) {
+      const a = short[at]!;
+      for (let other = at + 1; other < short.length; other++) if (!compare(a, short[other]!)) return true;
+      for (const others of [long, beside.short, beside.long]) for (const b of others) if (!compare(a, b)) return true;
+    }
+    for (const b of beside.short) for (const a of long) if (!compare(a, b)) return true;
+  }
+  return false;
+}
+
+/** What decides whether two notes are exact copies. */
+type Compared = Pick<Read, 'hash' | 'length' | 'title'>;
+
+/** The notes as distinct texts, each with the notes that hold it: the one rule for exact copies, the tool's and the report's. */
+function textsOf(notes: readonly Compared[]): number[][] {
+  const members: number[][] = [];
+  const byText = new Map<string, number[]>();
+  notes.forEach((note, index) => {
+    const known = note.length === 'none' ? undefined : byText.get(note.hash);
+    if (known) { known.push(index); return; }
+    const text = [index];
+    if (note.length !== 'none') byText.set(note.hash, text);
+    members.push(text);
+  });
+  return members.flatMap(text => (text.length > 1 && notes[text[0]!]!.length === 'short' ? byTitle(notes, text) : [text]));
 }
 
 /**
@@ -289,25 +376,21 @@ function textsOf(notes: readonly Read[]): number[][] {
  * groups hold. Near copies are left to the tool: finding them costs several times as much.
  *
  * It reads every note in scope, with no limit: a row is a complete count, and the report has
- * nowhere to say that notes were skipped. Only a hash per note is kept, so this stays small where
- * the tool, which keeps what it shows and compares, stops at `maxNotes`.
+ * nowhere to say that notes were skipped. Only a hash and a title per note are kept, so this stays
+ * small where the tool, which keeps what it shows and compares, stops at `maxNotes`.
  */
 export function exactDuplicateIds(db: Database.Database, settingsDir: string | undefined): string[] {
   const { where, params } = scopeOf(db, {}, settingsDir);
-  const rows = db.prepare<string[], { id: string; body: string | null; modified: number | null }>(
-    `SELECT n.id, n.body, n.file_mtime AS modified FROM nodes n WHERE ${where}`,
+  const rows = db.prepare<string[], { id: string; title: string | null; body: string | null; modified: number | null }>(
+    `SELECT n.id, n.title, n.body, n.file_mtime AS modified FROM nodes n WHERE ${where}`,
   );
-  const byText = new Map<string, Array<{ id: string; modified: number }>>();
+  const notes: Array<Compared & { id: string; modified: number }> = [];
   for (const row of rows.iterate(...params)) {
     const normalized = normalizeBody(row.body ?? '');
-    if (normalized.length < DUPLICATE_LIMITS.minExactChars) continue;
-    const hash = bodyHash(normalized);
-    const note = { id: row.id, modified: row.modified ?? 0 };
-    const same = byText.get(hash);
-    if (same) same.push(note);
-    else byText.set(hash, [note]);
+    const length = lengthOf(normalized);
+    if (length !== 'none') notes.push({ id: row.id, title: row.title ?? '', modified: row.modified ?? 0, hash: bodyHash(normalized), length });
   }
-  return [...byText.values()].filter(group => group.length >= 2).flat()
+  return textsOf(notes).filter(group => group.length >= 2).flat().map(index => notes[index]!)
     .sort((a, b) => b.modified - a.modified || a.id.localeCompare(b.id)).map(note => note.id);
 }
 
@@ -324,11 +407,15 @@ export function findDuplicates(
 
   const members = textsOf(notes);
 
-  // Near duplicates, among the texts long enough to compare.
-  const comparable = members.map((group, text) => ({ text, sketch: notes[group[0]!]!.sketch })).filter(
-    (entry): entry is { text: number; sketch: TextSketch } => entry.sketch !== null && entry.sketch.shingles > 0);
+  // Near duplicates, among the texts long enough to compare: the longer ones first, found by their words, then the short ones by title.
+  const comparable: Array<Titled & { text: number }> = members.flatMap((group, text) => {
+    const { length, sketch } = notes[group[0]!]!;
+    if (sketch === null || sketch.shingles === 0) return [];
+    return [{ text, sketch, short: length !== 'long', titles: new Set(group.map(index => titleKey(notes[index]!.title))) }];
+  }).sort((a, b) => Number(a.short) - Number(b.short));
   const sets = new Sets(comparable.length);
-  const nearIncomplete = joinNear(comparable.map(entry => entry.sketch), threshold, sets);
+  const longIncomplete = joinNear(comparable.filter(entry => !entry.short).map(entry => entry.sketch), threshold, sets);
+  const nearIncomplete = joinShort(comparable, threshold, sets) || longIncomplete;
 
   // A group is one text held by several notes, or several texts joined as near duplicates.
   const families = new Map<number, number[]>();

@@ -98,7 +98,7 @@ describe('calendar Layout menu: Date field and End field (#574)', () => {
 
   it('points the empty state to the picker', () => {
     renderCard(SPEC, { onSpecChange: vi.fn() });
-    expect(screen.getByText('No date field — pick one under Layout › Date field.')).toBeDefined();
+    expect(screen.getByText('No date field. Choose one under Layout, Date field.')).toBeDefined();
   });
 
   it('has no pickers on a read-only card, whose empty state names no picker', () => {

@@ -12,19 +12,19 @@ computer reaches it until you name an address.
 
 | Page | What it is for |
 | --- | --- |
-| Home | What waits on you, what changed (with undo), tasks due, and the vault's health |
-| Notes | The vault's folders, and one note to write in: rich or plain Markdown, `[[` for links, `/` for blocks, images by paste or drop, its fields, links, memories and history beside it |
-| Explore | Any set of notes as a table, kanban, list or calendar, with the query behind it, and one note beside it to read and change |
+| Home | Tasks due, what needs you, and recent changes (with undo) |
+| Nodes | The vault's folders, what was edited last, and one node to write in: formatted or plain Markdown, `[[` for links, `/` for blocks, images by paste or drop, its fields, links, memories and history beside it |
+| Explore | Any set of nodes as a table, kanban, list or calendar, with its query, and one node beside it to read and change |
 | Boards | Saved views in tabs, the same boards the Obsidian plugin shows |
 | Chat | The plugin's chat with a list of its conversations. Changes to the vault and paid Curator work wait for a yes, call by call, unless you allow them |
 | Wikis | Every project wiki, topic wiki and dossier: its pages, builds, standing corrections and page requests, and rebuilding with a preview |
-| Memory | Facts with dates: search by meaning, who each is about, what it replaced, what you said that a newer source disagrees with, and runs that collect or tidy them. What you do here is your word: no check changes it |
-| Schema | Types and the fields they share: choices, defaults, what one type changes for itself, renaming and changing kind with a preview, figures from linked notes |
-| Organize | What is out of order (notes with no type, copies, missing notes, dates, filing) and the tools that put it right, each with a look first and an undo |
+| Memory | Facts with dates: search by meaning, who each is about, what it replaced, what you said that a newer source disagrees with, one check that tidies them for free, and runs that collect more. What you do here is your word: no check changes it |
+| Schema | Types and the fields they share: choices, defaults, what one type changes for itself, renaming a field or changing its type, with a preview, figures from linked nodes |
+| Organize | Tools to tidy the vault (nodes with no type, copies, missing nodes, dates, filing), each with a preview and an undo |
 | Activity | Every change with its undo, one or several at a time; what was read from and written to files; the Curator's runs and journal; health checks |
-| Usage | What models cost, by purpose, model, day or chat, how each cost is known, and a download |
+| Usage | What models cost over the days you pick: one total with a bar for each day, what is billed and what is estimated, the split by purpose, model, day or chat, and a download |
 | Settings | Models, their prices and which job runs on which; what runs by itself; the vault map; every other setting, each with what it does |
-| Search | Notes by words or meaning, the text read from files and recordings, and the web |
+| Search | Nodes by words or meaning, the text read from files and recordings, and the web |
 
 ## How it is built
 
@@ -48,7 +48,7 @@ computer reaches it until you name an address.
   stops until the owner picks a version.
 - **Settings** are drawn from their descriptors in `@vault/settings-registry`, and what runs by itself
   from the Engine's `features`: a new setting needs nothing here.
-- **The vault's own names.** Kinds, fields and statuses come from the vault map
+- **The vault's own names.** Types, fields and statuses come from the vault map
   (`useVault().map`), never from a literal.
 - **Looks.** The tokens are `@vault/viz-ui/tokens.css`, shared with the MCP Apps. Classes of
   the app's own start with `wa-`; views, chat and dialogs come from the shared packages.

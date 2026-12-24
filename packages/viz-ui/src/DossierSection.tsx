@@ -3,7 +3,7 @@ import type { DossierApi, MemoryRow, WikiRebuildStatus } from '@vault/query-core
 import type { PageDossier } from './use-provenance-inspector.js';
 import { useVizClient } from './viz-client-context.js';
 import { friendlyTime, plural } from './provenance-sources.js';
-import { aheadInLane, BUILD_TIME, shortDay, usd, waitingInLane } from './wiki-build-text.js';
+import { BUILD_TIME, failedBuild, shortDay, startsAfter, usd, waitingInLane } from './wiki-build-text.js';
 import { Setting, type RowState } from './WikiSection.js';
 
 /**
@@ -75,7 +75,7 @@ export function useDossierStatus(api: DossierApi | undefined, dossier: PageDossi
         setLoading(false);
         // A build in flight keeps its last status and is read again later; a first read that fails says so.
         if (running) { timer = setTimeout(read, DOSSIER_POLL_MS * 3); return; }
-        setError('Couldn\'t read this dossier\'s status from Curator. Check the Curator connection, token scopes and version.');
+        setError('This dossier\'s status couldn\'t be read. Check the Curator connection.');
       });
     };
     read();
@@ -134,7 +134,7 @@ export function useDossierNews(dossier: PageDossier | null, builtAt: string | nu
     })().catch(() => {
       if (turn !== epoch.current) return;
       setLoading(false);
-      setError('Couldn\'t read the memories recorded since this build.');
+      setError('The memories recorded since this build couldn\'t be read.');
     });
     return () => { epoch.current++; };
   }, [client, subject, builtAt, readKey, refreshKey]);
@@ -156,9 +156,9 @@ export type DossierChanges = {
  * one that ended without writing the page. Null for any other status, which only the Curator explains.
  */
 export function dossierPageState(dossier: PageDossier): RowState | null {
-  if (dossier.homeStatus === 'building') return { dot: 'busy', label: 'Building now', detail: `Curator is building this dossier. ${BUILD_TIME.dossier}` };
+  if (dossier.homeStatus === 'building') return { dot: 'busy', label: 'Building now', detail: BUILD_TIME.dossier };
   if (dossier.homeStatus === 'failed')
-    return { dot: 'error', label: 'Last build failed', detail: dossier.pageId ? 'Its last build did not finish; the page says what happened.' : null };
+    return { dot: 'error', label: 'Last build failed', detail: dossier.pageId ? 'The page says what happened.' : null };
   return null;
 }
 
@@ -171,25 +171,26 @@ export function dossierPageState(dossier: PageDossier): RowState | null {
 export function dossierState(dossier: PageDossier, live: DossierLive, changes: DossierChanges | null = null): RowState {
   const status = live.status;
   const page = dossierPageTitle(dossier) ?? dossier.subjectTitle;
-  if (status?.in_progress) {
-    const ahead = aheadInLane(status, page);
+  if (status?.in_progress)
     return waitingInLane(status, page)
-      ? { dot: 'busy', label: 'Queued', detail: `Curator is finishing ${ahead ?? 'other work'} first. This build starts after it.` }
+      ? { dot: 'busy', label: 'Queued', detail: startsAfter(status, page) }
       : { dot: 'busy', label: 'Building now', detail: `Started ${friendlyTime(status.in_progress.since)}. ${BUILD_TIME.dossier}` };
-  }
   if (dossier.homeStatus === 'building') return dossierPageState(dossier)!;
   const latest = status?.latest_run ?? null;
   const written = status?.last_written ?? null;
   const failed = latest?.outcome === 'error' && (!written || latest.id > written.id) ? latest : null;
   const since = written ? ` since its ${shortDay(written.ts)} build` : ' since its last build';
-  if (failed)
+  if (failed) {
+    const { text, raw } = failedBuild(failed);
     return {
       dot: 'error',
       label: 'Last build failed',
-      detail: `${shortDay(failed.ts)}: ${failed.error?.replace(/\.$/, '') ?? 'it failed'}.${written ? ` The page still shows its ${shortDay(written.ts)} build.` : ''}`,
+      detail: `${shortDay(failed.ts)}: ${text}${written ? ` The page still shows its ${shortDay(written.ts)} build.` : ''}`,
+      ...(raw ? { raw } : {}),
     };
+  }
   if (dossier.homeStatus === 'failed')
-    return { dot: 'error', label: 'Last build failed', detail: written ? `The page still shows its ${shortDay(written.ts)} build.` : 'Its first build did not finish; the page says what happened.' };
+    return { dot: 'error', label: 'Last build failed', detail: written ? `The page still shows its ${shortDay(written.ts)} build.` : 'The page says what happened.' };
   const counted = changes !== null && changes.sources + changes.memories > 0;
   if (dossier.homeStatus === 'behind' || counted) {
     const parts = changes
@@ -201,8 +202,8 @@ export function dossierState(dossier: PageDossier, live: DossierLive, changes: D
         ]
       : [];
     const listed = parts.join(' and ');
-    const what = parts.length > 0 ? `${listed.charAt(0).toUpperCase()}${listed.slice(1)}${since}.` : `Memories or notes it read have changed${since}.`;
-    return { dot: 'warn', label: 'Behind', detail: `${what}${dossier.rebuild === 'on-change' ? ' Set to rebuild tonight.' : ''}` };
+    const what = parts.length > 0 ? `${listed.charAt(0).toUpperCase()}${listed.slice(1)}${since}.` : `Its sources have changed${since}.`;
+    return { dot: 'warn', label: 'Out of date', detail: `${what}${dossier.rebuild === 'on-change' ? ' It is rebuilt tonight.' : ''}` };
   }
   if (dossier.homeStatus === 'current') return { dot: 'ok', label: 'Up to date', detail: written ? `Built ${shortDay(written.ts)}.` : null };
   if (live.loading) return { dot: 'muted', label: 'Checking…', detail: null };
@@ -233,17 +234,16 @@ export function DossierSection({ dossier, live, onSetRebuild, busy = false, erro
     ? { id: dossier.subjectId, label: `Open ${dossier.subjectTitle}` }
     : dossier.pageId ? { id: dossier.pageId, label: 'Open dossier' } : null;
   return <div className="vp-wiki">
-    {live.loading && <p className="vp-hint" role="status">Checking the dossier's status…</p>}
+    {live.loading && <p className="vp-hint" role="status">Checking…</p>}
     {live.error && <p role="alert" className="vp-hint">{live.error}</p>}
     <Setting
-      name="Rebuild nightly when behind"
+      name="Rebuild at night"
       desc={<>
         {on
-          ? 'On. Curator rebuilds it in the nightly sweep when it falls behind, from the daily budget (at most 5 dossiers a night).'
-          : 'Off. It changes only when you rebuild it.'}
+          ? 'When it is out of date, at most 5 dossiers a night.'
+          : 'Off: it changes only when you rebuild it.'}
         {onSetRebuild && <span className="vp-setting-note">
-          {' '}Saved on {dossier.subjectTitle} as <code>dossier: on-change</code>, so the dossier shows that note as changed until its next build.
-          The rebuild dialog can set it as part of the build instead.
+          {' '}Saved on {dossier.subjectTitle} as <code>dossier: on-change</code>.
         </span>}
       </>}
     >
@@ -251,7 +251,7 @@ export function DossierSection({ dossier, live, onSetRebuild, busy = false, erro
         className="vp-toggle"
         role="switch"
         aria-checked={on}
-        aria-label="Rebuild nightly when behind"
+        aria-label="Rebuild at night"
         disabled={busy}
         onClick={() => onSetRebuild(!on)}
       />}
@@ -260,17 +260,17 @@ export function DossierSection({ dossier, live, onSetRebuild, busy = false, erro
     {status && <Setting name="Last build">
       <div className="vp-setting-value">
         {written ? shortDay(written.ts) : 'None yet'}
-        {written && <small>{written.cost_usd === null ? 'no cost recorded' : `est. ${usd(written.cost_usd)}`}</small>}
+        {written && <small>{written.cost_usd === null ? 'cost unknown' : usd(written.cost_usd)}</small>}
       </div>
     </Setting>}
     {cap !== null && left !== null && <Setting
-      name="Today's Curator budget"
+      name="Curator budget today"
       desc={<>
         {usd(left)} of {usd(cap)} left
         <span
           className={`vp-meter${share !== null && share < 20 ? ' vp-meter--low' : ''}`}
           role="meter"
-          aria-label="Today's Curator budget left"
+          aria-label="Curator budget left today"
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={share ?? 0}

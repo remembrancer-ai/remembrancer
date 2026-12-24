@@ -425,7 +425,7 @@ describe('vault-installer install', () => {
     // After the checks, what the notes with no kind have in common (#650), from Engine's survey.
     expect(run.output.stdout).toContain([
       '',
-      '24 notes have no kind. Grouped by how alike they are (no AI model), they share:',
+      '24 notes have no type. Grouped by how alike they are (no AI model), they share:',
       '  14 notes: "Attendees:" and "Date:" lines, e.g. "Northwind sync"',
       '  10 notes with nothing that sets them apart',
       'To sort them, ask Claude Code: "What is still unorganized in my vault?"',
@@ -602,6 +602,26 @@ describe('vault-installer install', () => {
     await expect(stat(dataDir)).rejects.toThrow();
   });
 
+  it('refuses to install with no AI model when OpenRouter lists none of the ones it knows', async () => {
+    const { dataDir, answers } = await fixture({ providers: { openrouter: 'env:TEST_OPENROUTER' }, models: {} });
+    const run = async (ids: string[]) => {
+      const { host, ...rest } = deps();
+      const output = capture();
+      const code = await runCli(['install', '--answers', answers, '--data-dir', dataDir], output.io, {
+        ...rest, host: { ...host, env: name => name === 'TEST_OPENROUTER' ? 'sk-or-test-0123456789' : host.env(name), readJson: async () => ({ data: ids.map(id => ({ id })) }) },
+      });
+      return { code, ...output.output };
+    };
+
+    const refused = await run(['someone/else']);
+    expect(refused.code).toBe(EXIT_BLOCKED);
+    expect(refused.stdout).toContain('OpenRouter no longer lists any AI model this version of the installer knows.');
+    expect(refused.stdout).toContain('Nothing was changed.');
+    await expect(stat(dataDir)).rejects.toThrow();
+    // One it knows is enough to go on to the review.
+    expect((await run(['z-ai/glm-5.2'])).stdout).toContain('Chat: GLM 5.2');
+  });
+
   it('changes nothing when the review is declined interactively', async () => {
     const { vault, dataDir } = await fixture();
     const { prompter } = interactive(vault);
@@ -646,7 +666,7 @@ describe('vault-installer install', () => {
     expect(titles.slice(titles.indexOf('The plan in short'))).toEqual([
       'The plan in short',
       '1 · Your notes folder',
-      '2 · Kinds of notes',
+      '2 · Note types',
       '3 · AI services',
       '4 · Curator',
       '5 · AI models',
@@ -734,7 +754,7 @@ describe('vault-installer install, quick setup', () => {
     expect(quick.infos[0]).toBe('To change how your notes are sorted, answer No when asked to install; you can then adjust it.');
   });
 
-  it('adjusts the kinds of notes from the review, then installs the adjusted plan', async () => {
+  it('adjusts the types of notes from the review, then installs the adjusted plan', async () => {
     const { vault, dataDir } = await fixture();
     const quick = quickInteractive(vault, {
       [SETUP_MODE_QUESTION.message]: [true],
@@ -757,7 +777,7 @@ describe('vault-installer install, quick setup', () => {
       DETAILS, APPROVE, EXTRACT,
     ]);
     // The review was shown again, with projects now none, and that plan was installed.
-    const reviews = quick.notes.filter(note => note.title === '2 · Kinds of notes').map(note => note.message);
+    const reviews = quick.notes.filter(note => note.title === '2 · Note types').map(note => note.message);
     expect(reviews).toHaveLength(2);
     expect(reviews[1]).not.toEqual(reviews[0]);
     const state = await readState(dataDir);

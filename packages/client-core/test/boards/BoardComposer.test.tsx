@@ -35,7 +35,7 @@ describe('BoardComposer', () => {
     const picker = screen.getByLabelText('composer tool') as HTMLSelectElement;
     expect(Array.from(picker.options).map((option) => option.textContent)).toEqual([
       'Vault results',
-      'One note',
+      'One node',
       'Vault overview',
       'Several views',
     ]);
@@ -115,7 +115,7 @@ describe('BoardComposer', () => {
   it('picker switches tools and drives placeholder + empty-text rule', async () => {
     const p = setup();
     fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'get-node' } });
-    expect(screen.getByPlaceholderText('which note?…')).toBeTruthy();
+    expect(screen.getByPlaceholderText('which node?…')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'vault-stats' } });
     // vault-stats allows empty submit:
     fireEvent.keyDown(screen.getByPlaceholderText('view title (optional)…'), { key: 'Enter' });

@@ -283,7 +283,7 @@ export class ProvenanceView extends ItemView {
     this.refreshPanel = null;
     this.preferredOutputId = undefined;
     this.target = null;
-    this.targetError = path ? null : 'Open a Markdown note to see its wiki.';
+    this.targetError = path ? null : 'Open a note to see its wiki.';
     this.draw();
     if (!path) return;
     try {
@@ -377,7 +377,7 @@ export class ProvenanceView extends ItemView {
             createElement('h3', null, this.targetError ? 'Can’t reach Engine' : 'Connecting to Engine…'),
             this.targetError
               ? createElement('p', { role: 'alert' }, this.targetError)
-              : createElement('p', { role: 'status' }, 'The wiki panel reads build records from Engine.'),
+              : null,
             createElement(
               'div',
               { className: 'vp-actions' },
@@ -576,7 +576,7 @@ export class ProvenanceView extends ItemView {
     // A page rebuild saved in the view's state, from before a reload or a closed dialog: offer its status.
     const resume = !panel && this.refreshResume
       ? createElement('div', { className: 'vp-banner', role: 'status' },
-        createElement('span', null, 'A page rebuild was started from this panel. It runs in Curator.'),
+        createElement('span', null, 'A page is being rebuilt.'),
         createElement('button', { onClick: () => {
           this.returnFocus = this.contentEl.ownerDocument.activeElement as HTMLElement | null;
           this.wikiRebuildPanel = null;

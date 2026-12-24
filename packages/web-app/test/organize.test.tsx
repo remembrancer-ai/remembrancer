@@ -56,7 +56,7 @@ describe('types by likeness', () => {
     render(<SurveyUntyped />);
     fireEvent.change(await screen.findByLabelText('Type for Bean stew'), { target: { value: 'recipe' } });
     fireEvent.click(screen.getByText('Give 2 a type'));
-    await waitFor(() => expect(said.current.map((toast) => toast.text)).toContain('1 note could not be changed. Bean stew: serves: not a number'));
+    await waitFor(() => expect(said.current.map((toast) => toast.text)).toContain('1 node could not be changed. Bean stew: serves: not a number'));
     expect(failedWords([])).toBe('');
   });
 });
@@ -96,7 +96,7 @@ describe('the schema in words', () => {
   });
 
   it('says what a change does to the notes', () => {
-    expect(propagationWords({ nodes_affected: 5, nodes_rerendered: 0, defaults_populated: 1, fields_orphaned: 4 })).toEqual(['1 note gets the default value.', '4 values stay in their notes, but no longer belong to the type: nothing checks or offers them.']);
+    expect(propagationWords({ nodes_affected: 5, nodes_rerendered: 0, defaults_populated: 1, fields_orphaned: 4 })).toEqual(['1 node gets the default value.', '4 values stay in their nodes, but are no longer part of the type.']);
     expect(propagationWords({ nodes_affected: 5, nodes_rerendered: 0, defaults_populated: 0, fields_orphaned: 0 })).toEqual([]);
   });
 
@@ -110,7 +110,7 @@ describe('the schema in words', () => {
     expect(shortName('99% done', ['done'])).toBe('done_2');
     expect(shortName('???', [])).toBe('figure');
     const relation = { name: 'tasks', direction: 'incoming' as const, field: 'project', filter: { types: ['task'] } };
-    expect(rollupWords({ name: 'x', relation: 'tasks', metric: { op: 'percentage', matching_filter: { fields: { status: { eq: 'done' } } } } }, relation)).toBe('Share of task whose project is this note, with status done');
-    expect(rollupWords({ name: 'x', relation: 'tasks', metric: { op: 'max', field: 'due' } }, relation)).toBe('Last due among task whose project is this note');
+    expect(rollupWords({ name: 'x', relation: 'tasks', metric: { op: 'percentage', matching_filter: { fields: { status: { eq: 'done' } } } } }, relation)).toBe('Share of task whose project is this node, with status done');
+    expect(rollupWords({ name: 'x', relation: 'tasks', metric: { op: 'max', field: 'due' } }, relation)).toBe('Last due among task whose project is this node');
   });
 });

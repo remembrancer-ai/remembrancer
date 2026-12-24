@@ -24,9 +24,9 @@ export function Filing() {
   const [moving, setMoving] = useState<Elsewhere | null>(null);
   return (
     <>
-      <section className="wa-card"><header className="wa-card-head"><h2>Filed somewhere else</h2></header>
-        <Shown read={read} empty={(data) => data.length === 0 && (filed.length === 0 ? 'None of your types names a folder for its notes, so nothing can be out of place.' : 'Every note is in the folder its type is filed in.')}>{(data) => <>{data.map((row) => (
-          <Row key={row.type} title={`${counted(row.notes, row.type)} outside ${row.folder}/`} note="Links keep working when a note moves."><Button look="outline" onClick={() => setMoving(row)}>Move {row.notes === 1 ? 'it' : `the ${count(row.notes)}`}…</Button></Row>
+      <section className="wa-card"><header className="wa-card-head"><h2>Outside their type’s folder</h2></header>
+        <Shown read={read} empty={(data) => data.length === 0 && (filed.length === 0 ? 'None of your types has a folder set, so there is nothing to check.' : 'Every node is in its type’s folder.')}>{(data) => <>{data.map((row) => (
+          <Row key={row.type} title={`${counted(row.notes, row.type)} outside ${row.folder}/`} note="Links keep working after a move."><Button look="outline" onClick={() => setMoving(row)}>Move {row.notes === 1 ? 'it' : `the ${count(row.notes)}`}…</Button></Row>
         ))}</>}</Shown></section>
       {moving && <ChangeAll title={`Move to ${moving.folder}/?`} action="Move them" which={{ query: outside(moving) }} change={{ set_directory: moving.folder }} said={(notes) => `${notes} moved to ${moving.folder}/.`} onClose={() => setMoving(null)} />}
     </>

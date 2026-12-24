@@ -349,7 +349,7 @@ describe("FF-DATE-1: DateCellEditor toggle preserves the picker value in NL mode
     expect(pickerInput.value).toBe("2026-06-20");
 
     // Toggle to NL mode
-    const toggle = screen.getByText(/natural language/i);
+    const toggle = screen.getByText(/in words/i);
     fireEvent.mouseDown(toggle);
 
     // NL input should be seeded with the picker value
@@ -371,12 +371,12 @@ describe("FF-DATE-1: DateCellEditor toggle preserves the picker value in NL mode
     );
 
     // Toggle to NL mode
-    fireEvent.mouseDown(screen.getByText(/natural language/i));
+    fireEvent.mouseDown(screen.getByText(/in words/i));
     const nlInput = document.querySelector("input[type='text']") as HTMLInputElement;
     fireEvent.change(nlInput, { target: { value: "next friday" } });
 
     // Toggle back to picker mode
-    fireEvent.mouseDown(screen.getByText(/date picker/i));
+    fireEvent.mouseDown(screen.getByText(/pick a date/i));
 
     // Submit from picker mode — should use nlVal as fallback if pickerVal is empty
     const pickerInput = document.querySelector("input[type='date']") as HTMLInputElement | null;

@@ -11,7 +11,7 @@ import { InProcessChatTransport } from '../../src/chat/in-process-transport.js';
 const ENTRY = { title: 'Qwen 3.7 Plus', provider: 'fireworks', model: 'accounts/fireworks/models/qwen3p7-plus', enabled: true } as const;
 
 describe('InProcessChatTransport onUsage', () => {
-  it('fires onUsage with totalUsage + chatId + the resolved entry when the stream finishes', async () => {
+  it('reports each model call as it finishes, so a stopped turn keeps the ones before', async () => {
     const onUsage = vi.fn();
     const transport = new InProcessChatTransport({
       service: 'chat-plugin',
@@ -20,43 +20,20 @@ describe('InProcessChatTransport onUsage', () => {
       turn: async () => ({ model: {} as never, maxSteps: 4, entry: ENTRY }),
       onUsage,
     });
+    let step!: (step: unknown, writer: unknown) => void;
+    runChatStream.mockImplementation((input: { onStepFinish: typeof step }) => { step = input.onStepFinish; return new ReadableStream(); });
+    await transport.sendMessages({ chatId: 'conv-7', messages: [], abortSignal: undefined, trigger: 'submit-message', messageId: undefined } as never);
+    expect(onUsage).not.toHaveBeenCalled();
 
-    runChatStream.mockImplementation((input: { onStreamFinish?: (info: unknown) => void }) => {
-      input.onStreamFinish?.({ steps: [], totalUsage: { inputTokens: 100, outputTokens: 10, totalTokens: 110 } });
-      return new ReadableStream();
+    const finished = (inputTokens: number, cost: number, id: string) => ({
+      usage: { inputTokens, outputTokens: 10 }, toolResults: [], providerMetadata: { openrouter: { usage: { cost } } }, response: { id },
     });
-
-    await transport.sendMessages({
-      chatId: 'conv-7', messages: [], abortSignal: undefined,
-      trigger: 'submit-message', messageId: undefined,
-    } as never);
-
+    step(finished(100, 0.01, 'gen-a'), { write: () => {} });
     expect(onUsage).toHaveBeenCalledTimes(1);
-    expect(onUsage.mock.calls[0]![0]).toMatchObject({ longestPromptTokens: expect.any(Number) });
-    const info = onUsage.mock.calls[0]![0] as { totalUsage: { inputTokens: number }; latencyMs: number; conversationId?: string; entry: { title: string } };
-    expect(info.totalUsage.inputTokens).toBe(100);
-    expect(info.conversationId).toBe('conv-7');
-    expect(info.latencyMs).toBeGreaterThanOrEqual(0);
-    expect(info.entry).toEqual(ENTRY);
-  });
-
-  it("passes each step's OpenRouter charge to onUsage, summed for the turn", async () => {
-    const onUsage = vi.fn();
-    const transport = new InProcessChatTransport({
-      service: 'chat-plugin',
-      system: 'sys',
-      tiering: { forRequest: () => ({ tools: {}, prepareStep: undefined }) } as never,
-      turn: async () => ({ model: {} as never, maxSteps: 4, entry: { ...ENTRY, provider: 'openrouter' as never } }),
-      onUsage,
+    expect(onUsage.mock.calls[0]![0]).toMatchObject({
+      usage: { inputTokens: 100 }, conversationId: 'conv-7', entry: ENTRY, billing: { providerCostUsd: 0.01, requestId: 'gen-a' }, latencyMs: expect.any(Number),
     });
-    const step = (cost: number, id: string) => ({ providerMetadata: { openrouter: { usage: { cost } } }, response: { id } });
-    runChatStream.mockImplementation((input: { onStreamFinish?: (info: unknown) => void }) => {
-      input.onStreamFinish?.({ steps: [step(0.01, 'gen-a'), step(0.005, 'gen-b')], totalUsage: { inputTokens: 1, outputTokens: 1 } });
-      return new ReadableStream();
-    });
-    await transport.sendMessages({ chatId: 'c', messages: [], abortSignal: undefined, trigger: 'submit-message', messageId: undefined } as never);
-    const info = onUsage.mock.calls[0]![0] as { billing: { providerCostUsd?: number; requestId?: string } };
-    expect(info.billing.providerCostUsd).toBeCloseTo(0.015);
-    expect(info.billing.requestId).toBeUndefined();
+    step(finished(180, 0.005, 'gen-b'), { write: () => {} });
+    expect(onUsage.mock.calls[1]![0]).toMatchObject({ usage: { inputTokens: 180 }, billing: { providerCostUsd: 0.005, requestId: 'gen-b' } });
   });
 });

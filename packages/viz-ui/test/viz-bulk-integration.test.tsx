@@ -326,7 +326,7 @@ describe("viz-bulk-integration — full flow: select → dry-run → confirm →
 
     // Step 8: Outcome banner appears, selection clears, refetch fires
     await waitFor(() => {
-      expect(screen.queryByText(/applied/i)).not.toBeNull();
+      expect(screen.queryByText(/\d changed/)).not.toBeNull();
     }, { timeout: 2000 });
 
     await waitFor(() => {

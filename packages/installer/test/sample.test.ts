@@ -34,7 +34,7 @@ async function installedOn(now: Date) {
 }
 
 describe('the tidy sample (#610)', () => {
-  it('needs no review: every note has its kind, and every kind, status and field is found', async () => {
+  it('needs no review: every note has its type, and every type, status and field is found', async () => {
     const { prompter, vault } = await installedOn(new Date(2026, 9, 14));
     const plan = await runStructureStage({ prompter, analyzer, vault });
 

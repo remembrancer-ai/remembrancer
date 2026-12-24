@@ -29,12 +29,12 @@ export function runCeiling(deps: { db?: Database.Database | undefined; config: C
 /** Why a run asking for `limitUsd` cannot start under the day's ceiling, or null when it can. */
 export function overCeiling(ceiling: RunCeiling | null, limitUsd: number): string | null {
   if (ceiling === null || limitUsd <= ceiling.remaining_usd) return null;
-  const setting = `The ceiling is the curator setting ${RUN_CEILING_SETTING}, which the owner sets.`;
-  if (ceiling.daily_usd === 0) return `On-demand runs are turned off (${RUN_CEILING_SETTING} is 0). ${setting}`;
-  const day = `Today's ceiling for on-demand runs is $${ceiling.daily_usd.toFixed(2)} and $${ceiling.spent_today_usd.toFixed(2)} of it is spent`;
+  const setting = `The owner sets that limit in the curator setting ${RUN_CEILING_SETTING}.`;
+  if (ceiling.daily_usd === 0) return `Runs are turned off: their daily limit is $0. ${setting}`;
+  const day = `The daily limit for all runs is $${ceiling.daily_usd.toFixed(2)}, and $${ceiling.spent_today_usd.toFixed(2)} of it is spent today`;
   return ceiling.remaining_usd <= 0
     ? `${day}, so no run can start today. ${setting}`
-    : `${day}, so this run may be given at most $${ceiling.remaining_usd.toFixed(2)}. ${setting}`;
+    : `${day}, so this run can have at most $${ceiling.remaining_usd.toFixed(2)}. ${setting}`;
 }
 
 /**
@@ -65,7 +65,7 @@ export function limitAdvice(estimatedCostUsd: number | null, ceiling: RunCeiling
   const limit = suggestedLimitUsd(estimatedCostUsd, ceiling);
   const short = ceiling !== null && estimatedCostUsd !== null && estimatedCostUsd > ceiling.remaining_usd;
   const purpose = short
-    ? `Start the run once the user agrees to the sample and the cost. ${limit} is what is left of today's ceiling; the run stops there, short of the whole set.`
+    ? `Start the run once the user agrees to the sample and the cost. ${limit} is what is left of today's limit for all runs; the run stops there, short of the whole set.`
     : `Start the run once the user agrees to the sample and the cost. ${limit} is the estimate and half as much again; the run stops there.`;
   if (ceiling === null) return { limit, purpose };
   const day = `$${ceiling.daily_usd.toFixed(2)}, the curator setting ${RUN_CEILING_SETTING}`;
@@ -73,9 +73,9 @@ export function limitAdvice(estimatedCostUsd: number | null, ceiling: RunCeiling
     limit,
     purpose,
     run_ceiling_note: ceiling.remaining_usd <= 0
-      ? `Today's ceiling for on-demand runs (${day}) is spent${ceiling.daily_usd === 0 ? ': on-demand runs are turned off' : ''}, so no run can start today.`
+      ? ceiling.daily_usd === 0 ? `Runs are turned off: their daily limit is ${day}.` : `Today's limit for all runs (${day}) is spent, so no run can start today.`
       : short
-        ? `The estimate is more than what is left of today's ceiling for on-demand runs ($${ceiling.remaining_usd.toFixed(2)} of ${day}). A run can do part of the set today and be started again another day, or the owner can raise the ceiling.`
-        : `$${ceiling.remaining_usd.toFixed(2)} is left of today's ceiling for on-demand runs (${day}). A run's limit must fit it.`,
+        ? `The estimate is more than is left of today's limit for all runs ($${ceiling.remaining_usd.toFixed(2)} of ${day}). Run part of it today and the rest another day, or have the owner raise the limit.`
+        : `$${ceiling.remaining_usd.toFixed(2)} is left of today's limit for all runs (${day}). This run's limit can't be higher.`,
   };
 }

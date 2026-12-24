@@ -44,7 +44,7 @@ export type SourceUse =
 
 export const sourceUseLabels: Record<SourceUse, string> = {
   read: 'read',
-  lead: 'related note, read',
+  lead: 'related node, read',
   own_text: 'previous text',
   timeline: 'timeline',
   active: 'most active',
@@ -54,13 +54,13 @@ export const sourceUseLabels: Record<SourceUse, string> = {
   closed: 'recently closed',
   risk: 'risk signal',
   page_list: 'page list',
-  note_list: 'note list',
+  note_list: 'node list',
   memory: 'memory',
   correction: 'your correction',
-  subject_note: 'the note itself',
+  subject_note: 'the node itself',
   full: 'read in full',
   meeting_list: 'meeting list',
-  linked_notes: 'note list',
+  linked_notes: 'node list',
   people: 'people and companies',
   rule: 'rule on what to say',
   past: 'past fact',
@@ -70,16 +70,16 @@ export const sourceUseLabels: Record<SourceUse, string> = {
 /** Where an excerpt of a listed source came from, for the "what it saw" caption. */
 export const sourceUseOrigins: Partial<Record<SourceUse, string>> = {
   timeline: 'the timeline of dated tasks and meetings',
-  active: 'the ranking of the most active notes',
+  active: 'the list of the most active nodes',
   task: 'the task list',
   project: 'the project details',
-  recent: 'the list of recently changed notes',
+  recent: 'the list of recently changed nodes',
   closed: 'the list of recently closed items',
   risk: 'the list of risk signals',
   page_list: 'the list of pages in this wiki',
-  note_list: 'the list of project notes',
+  note_list: 'the list of the project\'s nodes',
   meeting_list: 'the list of meetings that link to it',
-  linked_notes: 'the list of notes that link to it',
+  linked_notes: 'the list of nodes that link to it',
   people: 'the list of people and companies',
 };
 
@@ -157,7 +157,7 @@ export function internalInputLabel(selection: string | null): string {
   const base = (selection ?? '').replace(/:v\d+$/, '');
   if (base.startsWith('opaque-')) {
     const origin = sourceUseOrigins[sourceUse(base.slice('opaque-'.length))];
-    return origin ? `Heading and layout of ${origin}` : 'Untraceable block of evidence';
+    return origin ? `Headings of ${origin}` : 'Other text';
   }
   if (base.startsWith('requested-tasks:')) return 'Task counts';
   switch (base) {
@@ -170,15 +170,15 @@ export function internalInputLabel(selection: string | null): string {
     case 'aggregate-signals':
       return 'Overdue, blocked and activity counts';
     case 'requested-instruction':
-      return 'The page request and its brief';
+      return 'The page request';
     case 'dossier-owner':
       return 'Your name, as the vault’s owner';
     case 'dossier-people-projection':
       return 'People and companies around the subject';
     case 'dossier-unlinked-people':
-      return 'People named in its notes who have no note';
+      return 'People it names who have no node';
     default:
-      return 'Other curator input';
+      return 'Other text';
   }
 }
 
@@ -407,13 +407,13 @@ export function diffBuilds(
     diff.newKeys.add(key);
     if (entry.kind === 'memory') diff.addedMemories++;
     else if (entry.kind === 'node')
-      diff.addedNotes.push({ key, title: entry.title || 'Untitled note' });
+      diff.addedNotes.push({ key, title: entry.title || 'Untitled node' });
   }
   for (const [key, entry] of before) {
     if (now.has(key)) continue;
     if (entry.kind === 'memory') diff.removedMemories++;
     else if (entry.kind === 'node')
-      diff.removedNotes.push({ key, title: entry.title || 'Untitled note' });
+      diff.removedNotes.push({ key, title: entry.title || 'Untitled node' });
   }
   const alpha = (a: { title: string }, b: { title: string }) =>
     a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' });

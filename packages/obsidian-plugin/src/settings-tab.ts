@@ -28,7 +28,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Bearer token')
-      .setDesc('A service token (issue-service-token.ts --name obsidian-plugin).')
+      .setDesc('A service token for Engine, from issue-service-token.ts --name obsidian-plugin.')
       .addText((t) => {
         t.inputEl.type = 'password';
         t.setPlaceholder('paste token')
@@ -41,7 +41,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Curator URL')
-      .setDesc('Curator’s MCP endpoint (ends in /mcp). Leave the token blank to disable curator tools.')
+      .setDesc('Curator’s MCP endpoint (ends in /mcp). Leave the token empty to turn off Curator tools.')
       .addText((t) =>
         t
           .setPlaceholder('http://localhost:3335/mcp')
@@ -54,7 +54,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Curator token (optional)')
-      .setDesc('A curator service token (issue-service-token.ts --name vault-obsidian --scope curate:read,curate:trigger). Blank = curator tools off.')
+      .setDesc('A service token for Curator, from issue-service-token.ts --name vault-obsidian --scope curate:read,curate:trigger. Leave empty to turn off Curator tools.')
       .addText((t) => {
         t.inputEl.type = 'password';
         t.setPlaceholder('paste curator token')
@@ -67,7 +67,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Fireworks API key')
-      .setDesc('Used for chat (same key the vault-chat server uses). Keys are read when a chat leaf opens — close and reopen the chat pane after changing them.')
+      .setDesc('Needed for Fireworks models in chat. Reopen the chat pane after changing it.')
       .addText((t) => {
         t.inputEl.type = 'password';
         t.setPlaceholder('paste Fireworks API key')
@@ -80,7 +80,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Anthropic API key')
-      .setDesc('Optional — enables Claude models in the chat model picker. Keys are read when a chat leaf opens — close and reopen the chat pane after changing them.')
+      .setDesc('Needed for Claude models in chat. Reopen the chat pane after changing it.')
       .addText((t) => {
         t.inputEl.type = 'password';
         t.setPlaceholder('paste Anthropic API key')
@@ -93,7 +93,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('OpenRouter API key')
-      .setDesc('Optional — enables OpenRouter-routed models in the chat model picker (discover them via the "Discover models" command). Keys are read when a chat leaf opens — close and reopen the chat pane after changing them.')
+      .setDesc('Needed for OpenRouter models in chat. Add models with the command "Discover models". Reopen the chat pane after changing it.')
       .addText((t) => {
         t.inputEl.type = 'password';
         t.setPlaceholder('paste OpenRouter API key')
@@ -106,7 +106,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('OpenAI API key')
-      .setDesc('Optional — enables OpenAI models in the chat model picker. Keys are read when a chat leaf opens — close and reopen the chat pane after changing them.')
+      .setDesc('Needed for OpenAI models in chat. Reopen the chat pane after changing it.')
       .addText((t) => {
         t.inputEl.type = 'password';
         t.setPlaceholder('paste OpenAI API key')
@@ -119,7 +119,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Default search mode')
-      .setDesc('Ranking lane used by the vault search modal.')
+      .setDesc('How vault search ranks results.')
       .addDropdown((d) => {
         for (const { value, label } of SEARCH_MODES) d.addOption(value, label);
         d.setValue(this.plugin.settings.searchMode).onChange(async (v) => {
@@ -130,7 +130,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Task chips in notes')
-      .setDesc('Draw links to tasks in your notes (Live Preview and Reading view) as task chips: a box to tick the task, a priority dot and its due day, and a right-click menu to set its status or priority. Chat and Boards always draw them. A tick edits the task note itself, so it works without Engine.')
+      .setDesc('Show links to tasks as chips with a checkbox, a priority dot and the due day. Right-click a chip to set its status or priority. Works in Live Preview and Reading view, also without Engine. Chat and Boards always show them.')
       .addToggle((t) =>
         t.setValue(this.plugin.settings.taskChipsInNotes).onChange(async (v) => {
           this.plugin.settings.taskChipsInNotes = v;
@@ -141,7 +141,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Chips for every type')
-      .setDesc('Draw links to notes of every type your vault defines as chips, not only links to tasks: the type\'s icon before the link, and a project\'s status or a meeting\'s day after it. Applies to notes (Live Preview and Reading view), chat and Boards. Right-click one to change the fields its type has: a status, a list of choices, a yes/no, a day, or all of them with Edit fields. The icons and fields are the ones in your schemas. They are read from Engine once and kept, so the chips work without it after that.')
+      .setDesc('Show links to nodes of every type as chips, not only tasks: the type\'s icon, and a project\'s status or a meeting\'s day. Right-click a chip to change its fields. Applies to notes, chat and Boards. Needs one connection to Engine to learn your types, then works without it.')
       .addToggle((t) =>
         t.setValue(this.plugin.settings.chipsForEveryType).onChange(async (v) => {
           this.plugin.settings.chipsForEveryType = v;
@@ -153,7 +153,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Fuller task chips')
-      .setDesc('Also show a task\'s scheduled day and a mark while a task it is blocked by is still to do, and write Today, Tomorrow and Yesterday for those days. Applies to chips in notes, chat and Boards. The blocked mark needs the vault map to name your blocked-by field.')
+      .setDesc('Also show a task\'s scheduled day, a mark while it is blocked by an unfinished task, and Today, Tomorrow or Yesterday instead of the date. Applies to notes, chat and Boards. The blocked mark needs a blocked-by field in the vault map.')
       .addToggle((t) =>
         t.setValue(this.plugin.settings.taskChipDetails).onChange(async (v) => {
           this.plugin.settings.taskChipDetails = v;
@@ -164,7 +164,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Task tools')
-      .setDesc('Adds the commands "Convert line to task", "Create task", "Edit task" and "Create the Tasks board"; to the related notes panel: New task and Edit; and to a task chip\'s menu: Edit task, and its due and scheduled days. A task gets your task kind\'s folder, fields and defaults. Task notes are written inside Obsidian, so all of that works without Engine once the plugin has connected to it one time. "Create the Tasks board" saves a starter board of task views (Today, Upcoming, Overdue and more) and needs Engine. Bind hotkeys under Hotkeys.')
+      .setDesc('Adds commands to create and edit tasks and to convert a line to a task, with buttons in the related notes panel and in the menu of a task chip. New tasks get your task type\'s folder, fields and defaults. Works without Engine after one connection. "Create the Tasks board" makes a board of task views (Today, Upcoming, Overdue and more) and needs Engine.')
       .addToggle((t) =>
         t.setValue(this.plugin.settings.taskTools).onChange(async (v) => {
           this.plugin.settings.taskTools = v;
@@ -176,7 +176,7 @@ export class VaultSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Test connection')
-      .setDesc('Calls vault-stats and reports the node count.')
+      .setDesc('Connects to Engine and counts your nodes.')
       .addButton((b) =>
         b
           .setButtonText('Test connection')

@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
 import { useDismissOnOutside } from '@vault/viz-ui';
+import { usePhone } from '../lib/phone.js';
 import { Icon, type Glyph } from './icon.js';
 import { Link } from './link.js';
 
-type Look = 'ghost' | 'outline' | 'primary' | 'danger';
+export type Look = 'ghost' | 'outline' | 'primary' | 'danger';
 interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'> {
   icon?: Glyph;
   look?: Look;
@@ -30,13 +31,18 @@ export function ButtonLink({ to, icon, look = 'ghost', label, children }: { to: 
 
 export type Tone = 'todo' | 'progress' | 'blocked' | 'done';
 
-/** A state: a coloured dot with plain text, because the state colours are too light to read as text. */
+/** A state, in the look of a status label (`.spill` in @vault/viz-ui), or with no tone a plain word such as a type. */
 export function Pill({ tone, children }: { tone?: Tone; children: ReactNode }) {
-  return <span className="wa-pill">{tone && <span className={`wa-dot is-${tone}`} />}{children}</span>;
+  return <span className={`wa-pill${tone ? ` is-${tone}` : ''}`}>{tone && <span className={`wa-dot is-${tone}`} />}{children}</span>;
 }
 
 export function Chip({ on, onClick, children, label }: { on?: boolean; onClick?: () => void; children: ReactNode; label?: string }) {
   return <button type="button" className={`wa-chip${on ? ' is-on' : ''}`} aria-pressed={on ?? false} aria-label={label} onClick={onClick}>{children}</button>;
+}
+
+/** A filter that is on, and the way to take it off. */
+export function FilterChip({ children, onRemove }: { children: string; onRemove: () => void }) {
+  return <button type="button" className="wa-chip is-on" aria-label={`Remove the filter ${children}`} title="Remove this filter" onClick={onRemove}>{children}<Icon name="close" size={13} /></button>;
 }
 
 export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean }) {
@@ -62,15 +68,24 @@ export function Stat({ label, value, note, to }: { label: string; value: ReactNo
   return to ? <Link to={to} className="wa-stat">{body}</Link> : <div className="wa-stat">{body}</div>;
 }
 
-/** One line of a list: what it is, a quieter second line, and what can be done. */
-export function Row({ icon, title, note, children }: { icon?: Glyph; title: ReactNode; note?: ReactNode; children?: ReactNode }) {
+/** One line of a list: what it is, a quieter second line, and what can be done. With `to`, a button named
+ *  `action` leads there; on a phone the whole line does. */
+export function Row({ icon, title, note, to, action, children }: { icon?: Glyph; title: ReactNode; note?: ReactNode; to?: string; action?: string; children?: ReactNode }) {
+  const phone = usePhone();
+  const what = <>{icon && <Icon name={icon} className="wa-faint" />}<div className="wa-row-text"><div>{title}</div>{note !== undefined && note !== null && note !== '' && <div className="wa-note">{note}</div>}</div></>;
+  if (phone && to !== undefined) return <Link to={to} className="wa-row">{what}<Icon name="right" className="wa-faint" /></Link>;
   return (
     <div className="wa-row">
-      {icon && <Icon name={icon} className="wa-faint" />}
-      <div className="wa-row-text"><div>{title}</div>{note !== undefined && note !== null && note !== '' && <div className="wa-note">{note}</div>}</div>
-      {children && <div className="wa-row-actions">{children}</div>}
+      {what}
+      {(children || to !== undefined) && <div className="wa-row-actions">{children}{to !== undefined && <ButtonLink look="outline" to={to}>{action}</ButtonLink>}</div>}
     </div>
   );
+}
+
+/** One thing in a list on a phone, where a table has no room: its name, then one quiet line. All of it opens the thing. */
+export function Item({ title, to, onClick, children }: { title: ReactNode; to?: string; onClick?: () => void; children?: ReactNode }) {
+  const what = <><span>{title}</span><span className="wa-item-line">{children}</span></>;
+  return to !== undefined ? <Link to={to} className="wa-item">{what}</Link> : <button type="button" className="wa-item" onClick={onClick}>{what}</button>;
 }
 
 /** A name and its value, as a property list shows them. */
@@ -135,6 +150,33 @@ export function Pager({ offset, page, total, onChange }: { offset: number; page:
       <Button disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - page))}>Back</Button>
       <span className="wa-dim">{n(Math.min(offset + 1, total))} to {n(Math.min(offset + page, total))} of {n(total)}</span>
       <Button disabled={offset + page >= total} onClick={() => onChange(offset + page)}>Next</Button>
+    </div>
+  );
+}
+
+/** A button that opens a few controls under it. Escape and a click elsewhere close it. */
+export function Popover({ button, label, icon, look, caret, pressed, badge, align = 'left', children }: {
+  button: ReactNode; label: string; icon?: Glyph; look?: Look; caret?: boolean; pressed?: boolean; /** A count on the button: how many are set. */ badge?: number; align?: 'left' | 'right'; children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const phone = usePhone();
+  const ref = useRef<HTMLDivElement>(null);
+  // Leaving a box inside is what saves what was typed in it, so it is left before it goes away.
+  const dismiss = (): void => { if (ref.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); setOpen(false); };
+  useDismissOnOutside(ref, open, dismiss);
+  const leave = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Escape' || !open) return;
+    event.stopPropagation();
+    setOpen(false);
+    ref.current?.querySelector('button')?.focus();
+  };
+  return (
+    <div className="wa-menu" ref={ref} onKeyDown={leave}>
+      <Button icon={icon} look={look} caret={caret} pressed={pressed} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>{button}{badge ? <span className="wa-badge">{badge}</span> : null}</Button>
+      {open && !phone && <div className={`wa-pop wa-popover is-${align}`} role="dialog" aria-label={label}>{children(() => setOpen(false))}</div>}
+      {/* A phone has no room beside the button: the same rises from the bottom of the screen. */}
+      {open && phone && <><div className="wa-scrim is-over" onClick={dismiss} /><div className="wa-sheet" role="dialog" aria-modal="true" aria-label={label}>
+        <header><h2>{label}</h2><Button icon="close" label="Close" onClick={dismiss} /></header>{children(() => setOpen(false))}</div></>}
     </div>
   );
 }

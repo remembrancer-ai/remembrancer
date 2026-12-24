@@ -66,20 +66,20 @@ const named = (args: Record<string, unknown>, title?: string): string => {
 export function callInWords(tool: string, args: Record<string, unknown>, title?: string): string {
   const fields = args['set_fields'];
   switch (tool) {
-    case 'create-node': return `Create the note${named(args, title)}`;
-    case 'delete-node': return `Delete the note${named(args, title)}`;
+    case 'create-node': return `Create the node${named(args, title)}`;
+    case 'delete-node': return `Delete the node${named(args, title)}`;
     case 'create-memory': return `Remember: ${text(args['content'])}`;
     case 'expire-memory': return 'End or remove a memory';
     case 'update-node': {
-      if (args['query'] !== undefined) return 'Change every note that matches a query';
+      if (args['query'] !== undefined) return 'Change every node that matches a query';
       const what = [
         ...(fields !== null && typeof fields === 'object' ? Object.entries(fields).map(([field, value]) => (value === null ? `clear ${field}` : `set ${field} to ${text(value)}`)) : []),
         ...(args['set_title'] !== undefined ? [`rename it “${text(args['set_title'])}”`] : []),
         ...(args['set_body'] !== undefined ? ['replace its text'] : []), ...(args['append_body'] !== undefined ? ['add to its text'] : []),
         ...(args['set_directory'] !== undefined ? [`move it to ${text(args['set_directory'])}`] : []),
-        ...(['set_types', 'add_types', 'remove_types'] as const).flatMap((key) => (args[key] !== undefined ? [`${key.split('_')[0]} kinds: ${text(args[key])}`] : [])),
+        ...(['set_types', 'add_types', 'remove_types'] as const).flatMap((key) => (args[key] !== undefined ? [`${key.split('_')[0]} types: ${text(args[key])}`] : [])),
       ];
-      return `Change the note${named(args, title)}${what.length > 0 ? `: ${what.join(', ')}` : ''}`;
+      return `Change the node${named(args, title)}${what.length > 0 ? `: ${what.join(', ')}` : ''}`;
     }
     default: return `${tool}${named(args, title)}`;
   }

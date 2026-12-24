@@ -90,8 +90,8 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
   // followBoard's default-on below; off = freeze the current conversation while browsing notes.
   const [followActive, setFollowActive] = useState(true);
   const [currentArchived, setCurrentArchived] = useState(false);
-  // Doc node id this (new) conversation should link to once its row exists (on first settle).
-  const pendingDocLink = useRef<string | null>(null);
+  // The note a new conversation is about, to link once its row exists (on the first save).
+  const pendingDocLink = useRef<{ conversation: string; doc: string } | null>(null);
   // Whether the current conversation already has a non-placeholder title (avoid clobbering).
   const titled = useRef(false);
   // The active-doc key we last followed to. Lets the follow path ignore redundant
@@ -101,6 +101,13 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
 
   const [docBoards, setDocBoards] = useState<BoardSummary[]>([]);
   const [activeBoardId, setActiveBoardId] = useState<string | undefined>(undefined);
+  // The boards the context line offers. With "Change boards with the open node" off, the chat goes on
+  // reading a board of a node opened earlier: it stays in the list, so it can be seen and taken off.
+  const boardNames = useRef(new Map<string, string>());
+  const boardsOffered = [
+    ...docBoards.map((b) => ({ id: b.id, name: b.name })),
+    ...(activeBoardId === undefined || docBoards.some((b) => b.id === activeBoardId) ? [] : [{ id: activeBoardId, name: boardNames.current.get(activeBoardId) ?? 'Board of another node' }]),
+  ];
   // The persisted board choice (client_state.activeBoardId): undefined = none yet
   // (default to the doc's most-recent board), null = explicit off, string = that board.
   const [boardChoice, setBoardChoice] = useState<string | null | undefined>(undefined);
@@ -237,7 +244,8 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
   openConversationRef.current = openConversation;
 
   const newConversation = useCallback((docNodeId: string | null = null) => {
-    pendingDocLink.current = docNodeId;
+    const id = crypto.randomUUID();
+    pendingDocLink.current = docNodeId === null ? null : { conversation: id, doc: docNodeId };
     titled.current = false;
     setCurrentArchived(false);
     setInitialMessages([]);
@@ -247,7 +255,7 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
     setDocEnabled(true);
     setCtxNodes([]);
     setModelRef(undefined);
-    setConversationId(crypto.randomUUID());
+    setConversationId(id);
   }, []);
 
   // Initial load: populate the conversation list, then pick the opening conversation. When following
@@ -266,18 +274,41 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only; the follow effect handles later note/follow changes
   }, [client, openConversation, newConversation]);
 
+  // One save at a time: the one made on sending must never land after the finished turn's.
+  const saves = useRef<Promise<void>>(Promise.resolve());
+  const saveMessages = useCallback((messages: UIMessage[], title?: string): Promise<void> => {
+    const saved = saves.current.then(async () => {
+      await client.save({ id: conversationId, messages, ...(title === undefined ? {} : { title }) });
+      const link = pendingDocLink.current;
+      if (link?.conversation !== conversationId) return;
+      // The row now exists (save above) so link-conversation won't 404. No archive-prior (pure M:N).
+      await client.linkToDoc(conversationId, link.doc);
+      if (pendingDocLink.current === link) pendingDocLink.current = null;
+    });
+    saves.current = saved.catch(() => {});
+    return saved;
+  }, [client, conversationId]);
+
+  // The question is kept as it is sent: closing the page while the answer comes used to lose it.
+  // It is its own title until the answer brings a better one. If this save fails, the finished
+  // turn's comes after it and says so.
+  const handleSent = useCallback((messages: UIMessage[]) => {
+    void saveMessages(messages, titled.current ? undefined : deriveTitle(messages)).then(refreshList, () => {});
+  }, [saveMessages, refreshList]);
+
   const handleSettled = useCallback(async (messages: UIMessage[]) => {
     const needsTitle = !titled.current;
     // Claim BEFORE the async gap so a fast second turn can't start a second flow;
     // released below only if the flow reports total failure (self-healing next turn).
     if (needsTitle) titled.current = true;
-    await client.save({ id: conversationId, messages });
-    onSavedRef.current?.();
-    if (pendingDocLink.current) {
-      // The row now exists (save above) so link-conversation won't 404. No archive-prior (pure M:N).
-      await client.linkToDoc(conversationId, pendingDocLink.current);
-      pendingDocLink.current = null;
+    try {
+      await saveMessages(messages);
+    } catch (err) {
+      if (needsTitle && conversationIdRef.current === conversationId) titled.current = false;
+      notify(`This chat wasn’t saved: ${err instanceof Error ? err.message : String(err)}`);
+      return;
     }
+    onSavedRef.current?.();
     if (needsTitle) {
       const id = conversationId;
       void generateTitle({
@@ -293,7 +324,7 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
       });
     }
     void refreshList();
-  }, [client, conversationId, generateTitle, refreshList]);
+  }, [client, conversationId, generateTitle, notify, refreshList, saveMessages]);
 
   const archiveCurrent = useCallback(async () => { await client.archive(conversationId); newConversation(); void refreshList(); }, [client, conversationId, newConversation, refreshList]);
   const deleteCurrent = useCallback(async () => {
@@ -304,7 +335,9 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
 
   const loadDocBoards = useCallback(async () => {
     const nodeId = await docScope.current();
-    setDocBoards(nodeId ? await boardClient.listForDoc(nodeId) : []);
+    const boards = nodeId ? await boardClient.listForDoc(nodeId) : [];
+    for (const { id, name } of boards) boardNames.current.set(id, name);
+    setDocBoards(boards);
   }, [docScope, boardClient]);
 
   useEffect(() => { void loadDocBoards(); return docScope.subscribe(() => void loadDocBoards()); }, [docScope, loadDocBoards]);
@@ -344,7 +377,7 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
   const attachCurrentToNote = useCallback(async () => {
     try {
       const nodeId = await docScope.current();
-      if (!nodeId) { notify('Open a note to attach this conversation to'); return; }
+      if (!nodeId) { notify('Open a note first, then attach this conversation to it'); return; }
       await client.linkToDoc(conversationId, nodeId);
       // Non-atomic two-step: if unarchive throws after linkToDoc succeeds, the conversation is
       // linked-but-archived (invisible to auto-follow until re-unarchived). Recoverable — the
@@ -352,7 +385,7 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
       if (currentArchived) { await client.unarchive(conversationId); setCurrentArchived(false); }
       await loadDocBoards();
       void refreshList();
-      notify('Attached to this note');
+      notify('Attached to this node');
     } catch (err) {
       notify(`Attach failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -498,11 +531,13 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
         onToggleArchived={() => setShowArchived((v) => { const nv = !v; void client.list(nv).then(setList); return nv; })}
         onOpenNoteConversation={() => void openNoteConversation({ force: true })}
         onToggleFollow={() => setFollowActive((v) => !v)}
+        followBoard={followBoard}
+        onToggleFollowBoard={() => setFollowBoard((v) => !v)}
       />
       <ContextChipsBar
         docPath={docPath ?? null}
         chips={{ doc: docEnabled, board: true, nodes: ctxNodes, activeBoardId: boardChoice }}
-        boards={docBoards.map((b) => ({ id: b.id, name: b.name }))}
+        boards={boardsOffered}
         activeBoardId={activeBoardId}
         adding={addingContext}
         searchNodes={searchNodes}
@@ -512,14 +547,13 @@ export function ChatPane({ client, transport, docScope, boardClient, boardSync, 
         onAddClick={() => setAddingContext((v) => !v)}
         onAddPick={addContextNode}
         onAddClose={() => setAddingContext(false)}
-        followBoard={followBoard}
-        onToggleFollowBoard={() => setFollowBoard((v) => !v)}
       />
       <Chat
         key={conversationId}
         transport={transport}
         conversationId={conversationId}
         initialMessages={initialMessages}
+        onSent={handleSent}
         onSettled={(m) => void handleSettled(m)}
         onOpenPreview={onOpenPreview}
         onPinToBoard={(spec) => void handlePin(spec)}

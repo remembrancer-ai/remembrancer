@@ -4,9 +4,9 @@ import { useUndoQuestion, type UndoConflict, type UndoQuestion } from '../lib/un
 import { Button, Dialog } from './parts.js';
 
 const REASONS: Record<UndoConflict['reason'], string> = {
-  modified_after_operation: 'Changed since. Putting it back replaces what it says now.',
-  superseded_by_later_op: 'Changed again since. Putting it back replaces the later change too.',
-  path_occupied: 'Another note now has its place, so it can’t be put back. Move or rename that one first.',
+  modified_after_operation: 'Changed since. Undoing replaces the newer version.',
+  superseded_by_later_op: 'Changed again since. Undoing replaces the later change too.',
+  path_occupied: 'Another node is now in its place. Move or rename that one first.',
 };
 
 function Question({ question }: { question: UndoQuestion }) {
@@ -14,10 +14,10 @@ function Question({ question }: { question: UndoQuestion }) {
   const [putBack, setPutBack] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string): void => setPutBack((was) => { const next = new Set(was); if (!next.delete(id)) next.add(id); return next; });
   return (
-    <Dialog title={warning ? 'Undo this change?' : notes.length === 1 ? 'This note has changed since' : 'Some notes have changed since'} onClose={() => answer(null)}>
+    <Dialog title={warning ? 'Undo this change?' : notes.length === 1 ? 'This node has changed since' : 'Some nodes have changed since'} onClose={() => answer(null)}>
       <div className="wa-form">
         {warning && <p>{warning}</p>}
-        {notes.length > 0 && <p>{hasMore ? 'The rest will be undone. ' : ''}{notes.length === 1 ? 'Tick it to put it back anyway.' : 'Tick the ones to put back anyway.'}</p>}
+        {notes.length > 0 && <p>{hasMore ? 'The rest will be undone. ' : ''}{notes.length === 1 ? 'Select it to undo it anyway.' : 'Select the ones to undo anyway.'}</p>}
         {notes.map((note) => (
           <label key={note.node_id} className="wa-check">
             <input type="checkbox" checked={putBack.has(note.node_id)} disabled={note.reason === 'path_occupied'} onChange={() => toggle(note.node_id)} />

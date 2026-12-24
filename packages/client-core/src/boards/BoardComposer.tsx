@@ -8,7 +8,7 @@ export type ComposerTool = 'query-nodes' | 'get-node' | 'vault-stats' | 'board';
 
 export const COMPOSER_TOOLS: ReadonlyArray<{ tool: ComposerTool; label: string; placeholder: string; allowEmpty: boolean }> = [
   { tool: 'query-nodes',      label: 'Vault results',      placeholder: 'describe a view…',        allowEmpty: false },
-  { tool: 'get-node',         label: 'One note',           placeholder: 'which note?…',            allowEmpty: false },
+  { tool: 'get-node',         label: 'One node',           placeholder: 'which node?…',            allowEmpty: false },
   { tool: 'vault-stats',      label: 'Vault overview',     placeholder: 'view title (optional)…',  allowEmpty: true },
   { tool: 'board',            label: 'Several views',      placeholder: 'describe a set of views…', allowEmpty: false },
 ];

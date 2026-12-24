@@ -18,9 +18,9 @@ export function Journal() {
   const id = picked ?? months[0]?.id ?? null;
   const note = useNote(id ? { node_id: id } : null);
   return (
-    <Shown read={read} empty={() => months.length === 0 && 'No entry yet. After a night’s work the Curator writes down what it did, unless its journal is off.'}>{() => (
+    <Shown read={read} empty={() => months.length === 0 && 'No entries yet. The Curator writes one after each nightly run, unless its journal is turned off.'}>{() => (
       <>
-        <div className="wa-bar"><select className="wa-select" aria-label="Month" value={id ?? ''} onChange={(event) => setPicked(event.target.value)}>{months.map((month) => <option key={month.id} value={month.id}>{monthText(month.title!)}</option>)}</select><span className="wa-spring" />{id && <ButtonLink icon="file" to={noteHref({ nodeId: id })}>Open the note</ButtonLink>}</div>
+        <div className="wa-bar"><select className="wa-select" aria-label="Month" value={id ?? ''} onChange={(event) => setPicked(event.target.value)}>{months.map((month) => <option key={month.id} value={month.id}>{monthText(month.title!)}</option>)}</select><span className="wa-spring" />{id && <ButtonLink icon="file" to={noteHref({ nodeId: id })}>Open the node</ButtonLink>}</div>
         <Shown read={note}>{(data) => <div className="wa-note-in"><ReadNote text={data.body ?? ''} path={data.file_path} onOpen={openNote} /></div>}</Shown>
       </>
     )}</Shown>

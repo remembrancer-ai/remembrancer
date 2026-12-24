@@ -27,7 +27,7 @@ If you use Obsidian, it comes with a fantastic multi-surface plugin. But nothing
 | Knowledge graph | Typed notes, shared fields, per-type schema overrides, references, defaults, validation, and safe schema evolution |
 | Exhaustive AI graph tools | A discoverable, tiered MCP surface for retrieval, bounded filtering and aggregation, mutation, database management, batch/bulk work, undo, and more; AI can guide you on how to configure your graph, **and** implement the changes |
 | Autonomous curation | Scheduled and on-demand project and topic wikis (with several sub-page templates), intelligent entity and field guessing, self-perpetuating knowledge loops |
-| Marshal (organizing your notes) | Finds what is still unorganized and works through it with you: notes with no kind, duplicates to merge, missing dates, names with no note. Curator can also type and file new notes on a schedule |
+| Marshal (organizing your notes) | Finds what is still unorganized and works through it with you: notes with no type, duplicates to merge, missing dates, names with no note. Curator can also type and file new notes on a schedule |
 | Memoranda (facts and memories) | Memories auto-extract from changing Vault content and conversations, changes in preference tracked as distinct memories, memory editable via Markdown |
 | Model agnostic | Mix and match Anthropic, Fireworks, OpenRouter, and OpenAI models for chat and curation, with optional Gemini, Deepgram, Exa, and other bounded integrations where their capabilities fit |
 | Markdown Settings | Configure Engine and Curator behavior by updating local Markdown files; keep bootstrap paths, credentials, and connection details in their documented host-specific stores |
@@ -147,7 +147,7 @@ cp packages/engine/.env.example packages/engine/.env
 VAULT_PATH=/absolute/path/to/your/vault
 ```
 
-For local stdio use, that is the only required value. If your notes name their kind under
+For local stdio use, that is the only required value. If your notes name their type under
 a frontmatter key other than `types` (`type`, `kind`, ...), also set `VAULT_TYPE_KEY`
 before the first start: Engine records the key its database was built with and refuses to
 start with another. HTTP deployment also needs

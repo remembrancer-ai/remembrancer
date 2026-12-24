@@ -30,8 +30,10 @@ const ADDITIONS: ReadonlyArray<Omit<CatalogModel, 'seeded' | 'pricing'>> = [
   { title: 'DeepSeek V4 Flash', provider: 'fireworks', model: 'accounts/fireworks/models/deepseek-v4-flash-0731', vision: false },
   { title: 'Minimax M3', provider: 'fireworks', model: 'accounts/fireworks/models/minimax-m3', vision: true },
   { title: 'GLM 5.2', provider: 'openrouter', model: 'z-ai/glm-5.2', vision: false },
-  { title: 'MiMo-V2.5', provider: 'openrouter', model: 'xiaomi/mimo-v2.5', vision: true },
-  { title: 'MiMo-V2.5-Pro', provider: 'openrouter', model: 'xiaomi/mimo-v2.5-pro', vision: false },
+  { title: 'MiMo-V2.6-Flash', provider: 'openrouter', model: 'xiaomi/mimo-v2.6-flash', vision: true },
+  { title: 'MiMo-V2.6-Pro', provider: 'openrouter', model: 'xiaomi/mimo-v2.6-pro', vision: true },
+  // Reads images too, so that doesn't rest on one company's models. The Fireworks one has the plain title.
+  { title: 'Minimax M3 (OpenRouter)', provider: 'openrouter', model: 'minimax/minimax-m3', vision: true },
   { title: 'GPT-6.1 Terra', provider: 'openai', model: 'gpt-6.1-terra', vision: true },
   { title: 'GPT-6 Luna', provider: 'openai', model: 'gpt-6-luna', vision: true },
 ];
@@ -112,15 +114,15 @@ export type Preset = 'balanced' | 'low-cost' | 'custom';
 // OpenAI comes last in each list, so it is the pick only when no other provider has a key.
 const PREFERENCES: Record<Exclude<Preset, 'custom'>, { main: string[]; light: string[] }> = {
   balanced: {
-    main: ['Claude Sonnet 4.6', 'GLM 5.2', 'Kimi K2.6', 'GPT-6.1 Terra'],
-    light: ['GPT-OSS 120B', 'MiMo-V2.5', 'Claude Sonnet 4.6', 'GPT-6 Luna'],
+    main: ['Claude Sonnet 4.6', 'GLM 5.2', 'Kimi K2.6', 'Minimax M3 (OpenRouter)', 'GPT-6.1 Terra'],
+    light: ['GPT-OSS 120B', 'MiMo-V2.6-Flash', 'Minimax M3 (OpenRouter)', 'Claude Sonnet 4.6', 'GPT-6 Luna'],
   },
   'low-cost': {
-    main: ['DeepSeek V4 Flash', 'MiMo-V2.5', 'Claude Sonnet 4.6', 'GPT-6 Luna'],
-    light: ['GPT-OSS 120B', 'MiMo-V2.5', 'Claude Sonnet 4.6', 'GPT-6 Luna'],
+    main: ['DeepSeek V4 Flash', 'MiMo-V2.6-Flash', 'Minimax M3 (OpenRouter)', 'Claude Sonnet 4.6', 'GPT-6 Luna'],
+    light: ['GPT-OSS 120B', 'MiMo-V2.6-Flash', 'Minimax M3 (OpenRouter)', 'Claude Sonnet 4.6', 'GPT-6 Luna'],
   },
 };
-const VISION_PREFERENCE = ['Minimax M3', 'MiMo-V2.5', SEED_VISION_TITLE, 'GPT-6 Luna'];
+const VISION_PREFERENCE = ['Minimax M3', 'MiMo-V2.6-Flash', SEED_VISION_TITLE, 'Minimax M3 (OpenRouter)', 'GPT-6 Luna'];
 
 export type VisionProvider = 'gemini' | 'claude' | 'model' | 'off';
 
@@ -150,9 +152,12 @@ export async function runModelsStage(input: {
   prompter: Prompter;
   keys: readonly ProviderKey[];
   curatorInstalled: boolean;
+  /** What OpenRouter lists now; a default it no longer has is not offered. Null when unknown. */
+  openRouterIds?: ReadonlySet<string> | null;
 }): Promise<ModelsPlan> {
   const { prompter, keys } = input;
-  const available = builtInModels().filter(model => hasKey(keys, model.provider));
+  const listed = (model: CatalogModel) => model.provider !== 'openrouter' || (input.openRouterIds?.has(model.model) ?? true);
+  const available = builtInModels().filter(model => hasKey(keys, model.provider) && listed(model));
   const roles = modelRoles();
 
   const visionProvider = await chooseVisionProvider(prompter, keys, available);
@@ -431,10 +436,13 @@ const CUSTOM_MODEL_PLACEHOLDER: Record<InstallerModelProvider, string> = {
   openai: 'gpt-…',
 };
 
-/** `$3.00 in / $15.00 out per million tokens`. */
 export function modelHint(model: CatalogModel): string {
-  const price = (usd: number) => `$${usd.toFixed(2)}`;
-  return `${providerInfo(model.provider).label}, ${price(model.pricing.input)} in / ${price(model.pricing.output)} out per million tokens`;
+  return `${providerInfo(model.provider).label}, ${modelPrice(model)}`;
+}
+
+/** `$3.00 in / $15.00 out per million tokens`. */
+export function modelPrice({ pricing }: CatalogModel): string {
+  return `$${pricing.input.toFixed(2)} in / $${pricing.output.toFixed(2)} out per million tokens`;
 }
 
 function uniqueByTitle(models: CatalogModel[]): CatalogModel[] {

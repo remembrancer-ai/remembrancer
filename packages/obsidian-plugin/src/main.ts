@@ -438,7 +438,7 @@ export default class VaultEnginePlugin extends Plugin {
       const result = await makeTasksBoard(makeBoardClient(conn.call), vault, () => crypto.randomUUID());
       if (result.made) new Notice(`Made the board “${TASKS_BOARD_NAME}” with ${result.views} views.`);
       else if (result.reason === 'exists') new Notice(`A board named “${TASKS_BOARD_NAME}” is there already.`);
-      else { new Notice('Your vault map names no task kind, so there is nothing to put on a Tasks board.'); return; }
+      else { new Notice('Your vault map names no task type, so there is nothing to put on a Tasks board.'); return; }
       // The open Boards pane shows it, or the one this opens does (#847).
       this.boardSync.show(result.id);
       await this.activateView(VIEW_TYPE_BOARD);

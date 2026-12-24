@@ -5,7 +5,7 @@
  * jsdom has no layout, so getBoundingClientRect is stubbed: the toolbar is `width` wide and its
  * children need a fixed width per fit level. A ResizeObserver stub lets the test "drag" the pane.
  */
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Schema, SchemaField } from '@vault/query-core';
 import { VizToolbar, type VizToolbarQuery } from '../src/VizToolbar.js';
@@ -169,6 +169,38 @@ describe('VizToolbar fit (#404)', () => {
     resizeTo(1000);
     expect(levelOf(toolbar)).toBe(0);
     expect(screen.queryByRole('button', { name: 'More view options' })).toBeNull();
+  });
+});
+
+describe('the layouts as tabs', () => {
+  const render2 = (over: Partial<VizToolbarQuery> = {}, kind: VizSpec['kind'] = 'table') => {
+    const onKind = vi.fn();
+    render(<VizToolbar kind={kind} onKind={onKind} shown={12} total={12} loading={false} onRefresh={vi.fn()} query={{ ...makeQuery(), ...over }} layoutTabs />);
+    return onKind;
+  };
+
+  it('stand side by side in place of the menu, with the layout’s settings beside them', () => {
+    const onKind = render2();
+    const tabs = within(screen.getByRole('group', { name: 'Layout' })).getAllByRole('button');
+    expect(tabs.map((tab) => [tab.textContent, tab.getAttribute('aria-pressed')])).toEqual([['Table', 'true'], ['Kanban', 'false'], ['List', 'false'], ['Calendar', 'false']]);
+    expect(screen.queryByRole('button', { name: 'Layout: Table' })).toBeNull();
+    fireEvent.click(tabs[1]!);
+    expect(onKind).toHaveBeenCalledWith('kanban');
+    fireEvent.click(screen.getByRole('button', { name: 'Table options' }));
+    expect(screen.getByRole('dialog', { name: 'Table options' })).toBeDefined();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('dialog', { name: 'Table options' })).toBeNull();
+  });
+
+  it('offer no settings where the layout has none', () => {
+    render2({}, 'list');
+    expect(screen.queryByRole('button', { name: 'List options' })).toBeNull();
+  });
+
+  it('keep their names when the toolbar drops its labels', () => {
+    render2();
+    resizeTo(300);
+    expect(screen.getByRole('button', { name: 'Calendar' })).toBeDefined();
   });
 });
 

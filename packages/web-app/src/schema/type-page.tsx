@@ -29,9 +29,9 @@ function Unclaimed({ type, field, notes }: { type: TypeDetail; field: string; no
       .then(({ data }) => setAdding({ type: data.proposed_type, values: data.proposed_type === 'enum' ? data.evidence.sample_values.map(String) : [] }), sayTrouble);
   };
   return (
-    <Row title={<Link className="wa-link" to={withField(field)}>{field}</Link>} note={`on ${counted(notes, 'note')}`}>
+    <Row title={<Link className="wa-link" to={withField(field)}>{field}</Link>} note={`on ${counted(notes, 'node')}`}>
       <Button look="outline" onClick={start}>{exists ? 'Add to this type…' : 'Make it a field…'}</Button>
-      {adding === 'claim' && <ClaimField type={type} field={field} nothing="The values already there belong to the type from now on." onClose={() => setAdding(null)} />}
+      {adding === 'claim' && <ClaimField type={type} field={field} nothing="The values already there become part of the type." onClose={() => setAdding(null)} />}
       {adding !== null && adding !== 'claim' && <FieldForm name={field} type={adding.type} values={adding.values} onClose={() => setAdding(null)} onSaved={() => setAdding('claim')} />}
     </Row>
   );
@@ -54,12 +54,12 @@ export function TypePage({ name, onGone }: { name: string; onGone: () => void })
   const orphans = type.orphan_field_names.flatMap((entry) => (typeof entry === 'string' ? [{ field: entry, count: 0 }] : [{ field: entry.field, count: entry.count ?? 0 }]));
   return (
     <>
-      <div className="wa-bar"><strong>{type.name}</strong><span className="wa-dim">{counted(type.node_count, 'note')} · {type.default_directory ? `filed in ${type.default_directory}/` : 'filed anywhere'}{type.filename_template && ` · named ${type.filename_template}`}</span><span className="wa-spring" />
-        <ButtonLink icon="table" to={ofType(type.name)}>Notes</ButtonLink><Button icon="pencil" onClick={() => setDialog('edit')}>Change…</Button>
+      <div className="wa-bar"><strong>{type.name}</strong><span className="wa-dim">{counted(type.node_count, 'node')} · {type.default_directory ? `in ${type.default_directory}/` : 'in any folder'}{type.filename_template && ` · named ${type.filename_template}`}</span><span className="wa-spring" />
+        <ButtonLink icon="table" to={ofType(type.name)}>Nodes</ButtonLink><Button icon="pencil" onClick={() => setDialog('edit')}>Change…</Button>
         <Menu icon="more" label="More" align="right" items={[{ label: 'Delete type…', icon: 'trash', danger: true, run: () => setDialog('delete') }]} /></div>
       <Section title="Fields" actions={<Button icon="plus" onClick={() => setDialog('add')}>Add a field…</Button>}>
-        {type.fields.length === 0 ? <Quiet>None yet. A field is a named value, such as a due date, that every {type.name} offers.</Quiet> : (
-          <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Field</th><th>Holds</th><th>Required</th><th>Default</th><th className="is-num">Filled in</th><th>AI may fill it</th><th /></tr></thead><tbody>
+        {type.fields.length === 0 ? <Quiet>None yet. A field is a named value, such as a due date, that every {type.name} can have.</Quiet> : (
+          <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Field</th><th>Field type</th><th>Required</th><th>Default</th><th className="is-num">Filled in</th><th>AI may fill it</th><th /></tr></thead><tbody>
             {type.fields.map((entry, i) => {
               const own = changedHere(entry);
               const filled = type.field_coverage[entry.name];
@@ -80,9 +80,9 @@ export function TypePage({ name, onGone }: { name: string; onGone: () => void })
           </tbody></table></div>
         )}
       </Section>
-      {orphans.length > 0 && <Section title={`On its notes, but not part of ${type.name}`}>{orphans.map((entry) => <Unclaimed key={entry.field} type={type} field={entry.field} notes={entry.count} />)}</Section>}
+      {orphans.length > 0 && <Section title="Other fields on its nodes">{orphans.map((entry) => <Unclaimed key={entry.field} type={type} field={entry.field} notes={entry.count} />)}</Section>}
       <Rollups type={type} />
-      <Section title="Empty fields"><Row title="Fill them from each note’s own text" note="The Curator reads the notes and writes only what they say. You see a sample and the cost first."><ButtonLink look="outline" to={href('organize', { fill: type.name })}>Fill fields…</ButtonLink></Row></Section>
+      <Section title="Empty fields"><Row title="Fill them from the text of each node" note="The Curator reads the nodes and fills in only what they say. You see a sample and the cost first."><ButtonLink look="outline" to={href('organize', { fill: type.name })}>Fill fields…</ButtonLink></Row></Section>
       {dialog === 'edit' && <TypeForm type={type} onClose={() => setDialog(null)} />}
       {dialog === 'add' && <AddField type={type} onNew={() => setDialog('new-field')} onClose={() => setDialog(null)} />}
       {dialog === 'new-field' && <FieldForm onClose={() => setDialog(null)} onSaved={setClaim} />}
@@ -90,7 +90,7 @@ export function TypePage({ name, onGone }: { name: string; onGone: () => void })
       {dialog === 'delete' && <DeleteType type={type} onClose={() => setDialog(null)} onDone={onGone} />}
       {field?.what === 'here' && <OverrideField type={type} field={field.field} onClose={() => setField(null)} onShared={() => setField({ ...field, what: 'shared' })} />}
       {field?.what === 'shared' && <SharedField name={field.field.name} onClose={() => setField(null)} />}
-      {field?.what === 'remove' && <ConfirmChange title={`Remove ${field.field.name} from ${type.name}?`} action="Remove field" danger said={`${type.name} no longer has ${field.field.name}.`} nothing="No note has a value in it." args={{ name: type.name, remove_field_claims: [field.field.name] }} onClose={() => setField(null)} />}
+      {field?.what === 'remove' && <ConfirmChange title={`Remove ${field.field.name} from ${type.name}?`} action="Remove field" danger said={`${type.name} no longer has ${field.field.name}.`} nothing="No node has a value in it." args={{ name: type.name, remove_field_claims: [field.field.name] }} onClose={() => setField(null)} />}
     </>
   );
 }

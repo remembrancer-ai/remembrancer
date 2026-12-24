@@ -204,7 +204,7 @@ export async function planStructure(deps: StructureStageDeps): Promise<Structure
     if (analysis !== null) analysis = await resolveCollisions(deps, spec, analysis, history);
     if (analysis !== null) analysis = await chooseFieldTypes(deps, spec, analysis);
     if (analysis === null || analysis.proposal.schemas.length === 0) {
-      warnings.push('No note ends up with a kind.');
+      warnings.push('No note ends up with a type.');
       if (analysis === null) source = 'none';
     }
   }
@@ -223,7 +223,7 @@ export async function planStructure(deps: StructureStageDeps): Promise<Structure
   const fields = await chooseMapFields(prompter, fieldNamesOf(analysis, additions.starterFields.map(field => field.name)), roles.task !== null);
 
   for (const claim of analysis?.needs_review.ambiguous_claims ?? []) {
-    warnings.push(`The ${claim.field} line appears only on notes of more than one kind (${claim.candidate_types.join(', ')}), so Remembrancer ties it to no kind yet; the notes keep it.`);
+    warnings.push(`The ${claim.field} line appears only on notes of more than one type (${claim.candidate_types.join(', ')}), so Remembrancer ties it to no type yet; the notes keep it.`);
   }
 
   // Interactively the journal kind is part of the map, asked (under Adjust) before Curator
@@ -263,12 +263,12 @@ async function chooseTyping(deps: StructureStageDeps): Promise<{
   for (;;) {
     let source = await prompter.select<TypingSource>({
       id: 'structure.source',
-      message: 'How can Remembrancer tell what kind of note each one is (a meeting, a person, a project…)?',
+      message: 'How can Remembrancer tell what type of note each one is (a meeting, a person, a project…)?',
       options: [
         { value: 'field', label: 'A line at the top of each note', hint: 'a property such as type: meeting' },
         { value: 'folders', label: 'The folder each note is in', hint: 'such as Meetings/ and People/' },
         { value: 'both', label: 'Both', hint: 'the line at the top wins; folders fill the gaps' },
-        { value: 'none', label: 'Neither, or I\'m not sure', hint: 'your notes stay as they are, without kinds' },
+        { value: 'none', label: 'Neither, or I\'m not sure', hint: 'your notes stay as they are, without a type' },
       ],
       initialValue: defaultSource(vault.discovery),
     });
@@ -279,7 +279,7 @@ async function chooseTyping(deps: StructureStageDeps): Promise<{
       // no second `types` key is added. A starter field of the same name could then never
       // be created, so such a field cannot hold types.
       if (PLAN_FIELD_NAMES.has(spec.type_field)) {
-        prompter.rejectAnswer('structure.type_field', `The ${spec.type_field} field cannot hold note types: Remembrancer gives some kinds of notes a ${spec.type_field} field of their own. Choose another field, or type notes by their folders.`);
+        prompter.rejectAnswer('structure.type_field', `The ${spec.type_field} field cannot hold note types: Remembrancer gives some note types a ${spec.type_field} field of their own. Choose another field, or type notes by their folders.`);
         continue;
       }
       spec.type_key = spec.type_field;
@@ -343,7 +343,7 @@ async function applyTagRules(
         if (offered.length === 0) return [];
         const chosen = await prompter.multiselect({
           id: 'structure.tag_rules',
-          message: 'Some notes carry #tags. Which tags say what kind of note it is? Tick them with Space. (A tag wins over the folder; you can rename kinds next.)',
+          message: 'Some notes carry #tags. Which tags say what type of note it is? Tick them with Space. (A tag wins over the folder; you can rename types next.)',
           options: offered.map(candidate => ({
             value: candidate.tag,
             label: `#${candidate.tag}`,
@@ -357,7 +357,7 @@ async function applyTagRules(
     });
     const bad = rules.find(rule => rule.type !== null && !isTypeName(rule.type));
     if (bad !== undefined) {
-      prompter.rejectAnswer('structure.tag_rules', `"${bad.type}" cannot be the name of a kind.`);
+      prompter.rejectAnswer('structure.tag_rules', `"${bad.type}" cannot be the name of a type.`);
       continue;
     }
     if (!rules.some(rule => rule.type !== null)) {
@@ -383,13 +383,13 @@ function typingRefusal(error: AnalyzerError, spec: AnalyzeSpec): string {
   const line = spec.type_field === null ? null : `"${spec.type_field}"`;
   switch (error.code) {
     case 'TYPE_FIELD_NOT_FOUND':
-      return `No note has a ${line} line at the top, so Remembrancer cannot tell kinds apart by it.`;
+      return `No note has a ${line} line at the top, so Remembrancer cannot tell types apart by it.`;
     case 'TYPE_FIELD_TARGET_COLLISION':
       return `Some of these notes already have a "types" line, so Remembrancer cannot also sort them by ${line ?? 'folder'}.`;
     case 'NO_USABLE_TYPE_VALUES':
       return line !== null && spec.folder_rules.length === 0
-        ? `The ${line} line holds no value Remembrancer can use as a kind.`
-        : 'This way of sorting gives no note a kind.';
+        ? `The ${line} line holds no value Remembrancer can use as a type.`
+        : 'This way of sorting gives no note a type.';
     default:
       return error.message;
   }
@@ -410,7 +410,7 @@ async function chooseTypeField(prompter: Prompter, discovery: DiscoverReport): P
       const other = '\u0000other';
       const choice = await prompter.select<string>({
         id: 'structure.type_field',
-        message: 'Which line at the top of your notes says what kind each note is?',
+        message: 'Which line at the top of your notes says what type each note is?',
         options: [
           ...candidates.map(candidate => ({
             value: candidate.key,
@@ -446,7 +446,7 @@ async function chooseFolderRules(
     async ask() {
       const chosen = await prompter.multiselect({
         id: 'structure.folder_rules',
-        message: 'Which folders hold just one kind of note? Tick them with Space.',
+        message: 'Which folders hold just one type of note? Tick them with Space.',
         options: topLevel.map(folder => ({ value: folder.path, label: folder.path, hint: count(folder.subtree_markdown_files, 'note') })),
         initialValues: topLevel.map(folder => folder.path),
       });
@@ -455,14 +455,14 @@ async function chooseFolderRules(
         for (;;) {
           const name = (await prompter.text({
             id: 'structure.folder_rules',
-            message: `What kind are the notes in ${directory}/? (a short name, such as meeting)`,
+            message: `What type are the notes in ${directory}/? (a short name, such as meeting)`,
             defaultValue: suggestTypeName(directory),
           })).trim();
           if (isTypeName(name)) {
             rules.push({ directory, type: name });
             break;
           }
-          prompter.rejectAnswer('structure.folder_rules', `"${name}" cannot be the name of a kind.`);
+          prompter.rejectAnswer('structure.folder_rules', `"${name}" cannot be the name of a type.`);
         }
       }
       return rules;
@@ -503,7 +503,7 @@ async function askTypeEdits(
   if (schemas.length === 0) return {};
   const chosen = await prompter.multiselect({
     id: 'structure.type_renames',
-    message: 'These are the kinds of notes Remembrancer found. Tick any you want to rename, merge, or remove. (Most people tick none.)',
+    message: 'These are the note types Remembrancer found. Tick any you want to rename, merge, or remove. (Most people tick none.)',
     options: schemas.map(schema => ({ value: schema.name, label: schema.name, hint: count(schema.evidence.typed_documents, 'note') })),
     initialValues: [],
   });
@@ -513,8 +513,8 @@ async function askTypeEdits(
       const to = (await prompter.text({
         id: 'structure.type_renames',
         message: folderFallback
-          ? `New name for ${from}? Its notes take the new name. (Give another kind's name to merge them. Leave empty to remove it: its notes in a folder you chose take that folder's kind, and the rest are left without one.)`
-          : `New name for ${from}? Its notes take the new name. (Give another kind's name to merge them. Leave empty to remove it: its notes are left without a kind.)`,
+          ? `New name for ${from}? Its notes take the new name. (Give another type's name to merge them. Leave empty to remove it: its notes in a folder you chose take that folder's type, and the rest are left without one.)`
+          : `New name for ${from}? Its notes take the new name. (Give another type's name to merge them. Leave empty to remove it: its notes are left without a type.)`,
         allowEmpty: true,
       })).trim();
       if (to === '') {
@@ -525,7 +525,7 @@ async function askTypeEdits(
         edits[from] = to;
         break;
       }
-      prompter.rejectAnswer('structure.type_renames', `"${to}" cannot be the name of a kind.`);
+      prompter.rejectAnswer('structure.type_renames', `"${to}" cannot be the name of a type.`);
     }
   }
   return edits;
@@ -615,7 +615,7 @@ async function resolveCollisions(
     for (const collision of collisions) {
       const keep = await prompter.select<string>({
         id: 'structure.type_renames',
-        message: `Your notes use ${collision.names.join(' and ')} as kinds (${count(collision.documents, 'note')}). Remembrancer cannot keep two kinds whose names differ only in capital letters, so they become one. Which name should it have?`,
+        message: `Your notes use ${collision.names.join(' and ')} as types (${count(collision.documents, 'note')}). Remembrancer cannot keep two types whose names differ only in capital letters, so they become one. Which name should it have?`,
         options: collision.names.map(name => ({ value: name, label: name })),
         initialValue: collision.names.find(name => name === name.toLowerCase()) ?? collision.names[0] as string,
         mustAsk: true,
@@ -758,11 +758,11 @@ async function chooseKinds(
     id: 'structure.roles',
     async ask() {
       prompter.note([
-        'Engine and Curator give extra help with these five kinds of notes.',
+        'Engine and Curator give extra help with these five note types.',
         'Here is how your notes match up:',
         '',
         ...ROLES.map(role => `${PLURALS[role]}: ${detected[role] ?? 'none'}`),
-      ].join('\n'), 'Kinds Remembrancer gives extra help');
+      ].join('\n'), 'Types Remembrancer gives extra help');
       const accept = await prompter.confirm({ message: 'Keep these?', initialValue: true, active: 'Keep', inactive: 'Change' });
       if (accept) return detected;
       const chosen: Partial<Record<Role, KindAnswer>> = {};
@@ -770,10 +770,10 @@ async function chooseKinds(
       for (const role of ROLES) {
         const value = await prompter.select<string>({
           id: 'structure.roles',
-          message: `Which kind of note are your ${PLURALS[role]}? (${KIND_USES[role]})`,
+          message: `Which type of note are your ${PLURALS[role]}? (${KIND_USES[role]})`,
           options: [
             ...typeNames.map(name => ({ value: name, label: name, hint: noteCount(name) })),
-            { value: NEW_CHOICE, label: 'Add a starter kind…', hint: 'a new kind under a name you choose; Remembrancer creates it, with a few optional lines' },
+            { value: NEW_CHOICE, label: 'Add a starter type…', hint: 'a new type under a name you choose; Remembrancer creates it, with a few optional lines' },
             { value: NONE_CHOICE, label: 'None', hint: KIND_OFF_WORDS[role] },
           ],
           initialValue: detected[role] ?? NONE_CHOICE,
@@ -781,11 +781,11 @@ async function chooseKinds(
         if (value === NONE_CHOICE) {
           chosen[role] = null;
         } else if (value === NEW_CHOICE) {
-          const name = await askNewName(prompter, 'structure.roles', `Name for the new kind of note for your ${PLURALS[role]}:`, { placeholder: role }, candidate =>
+          const name = await askNewName(prompter, 'structure.roles', `Name for the new type for your ${PLURALS[role]}:`, { placeholder: role }, candidate =>
             !isTypeName(candidate)
-              ? `"${candidate}" cannot be the name of a kind.`
+              ? `"${candidate}" cannot be the name of a type.`
               : newNames.some(other => portableTypeKey(other) === portableTypeKey(candidate))
-                ? `${candidate} is already the new kind for another; give each its own.`
+                ? `${candidate} is already the new type for another; give each its own.`
                 : null);
           newNames.push(name);
           chosen[role] = { starter: name };
@@ -822,7 +822,7 @@ function settleKinds(
       continue;
     }
     if (typeof answer === 'string' && answer !== role) {
-      throw new AnswersError(`answer structure.roles.${role}: ${answer} is neither a proposed type nor the kind's own name; to add a new type named ${answer}, answer {"starter": ${JSON.stringify(answer)}}`);
+      throw new AnswersError(`answer structure.roles.${role}: ${answer} is neither a proposed type nor "${role}"; to add a new type named ${answer}, answer {"starter": ${JSON.stringify(answer)}}`);
     }
     const name = typeof answer === 'string' ? answer : answer.starter;
     if (!isTypeName(name)) {
@@ -832,12 +832,12 @@ function settleKinds(
     const existing = typeNames.find(type => portableTypeKey(type) === portableTypeKey(name));
     if (existing !== undefined) {
       roles[role] = existing;
-      warnings.push(`Your ${PLURALS[role]} are your ${existing} notes: a new "${name}" kind would differ from ${existing} only in capital letters.`);
+      warnings.push(`Your ${PLURALS[role]} are your ${existing} notes: a new "${name}" type would differ from ${existing} only in capital letters.`);
       continue;
     }
     const shared = ROLES.find(other => starters.has(other) && portableTypeKey(roles[other] as string) === portableTypeKey(name));
     if (shared !== undefined) {
-      prompter.rejectAnswer('structure.roles', `${role}: ${name} is already the new ${shared} type; give each kind its own.`);
+      prompter.rejectAnswer('structure.roles', `${role}: ${name} is already the new ${shared} type; give each type its own.`);
       continue;
     }
     roles[role] = name;
@@ -1168,7 +1168,7 @@ async function chooseMapFields(prompter: Prompter, names: readonly string[], has
     const answer = answered[field];
     if (answer === undefined) continue;
     if (answer !== null && !asked.includes(field)) {
-      prompter.rejectAnswer('structure.fields', `${field}: ${answer} names a task line, and there is no task kind to read it.`);
+      prompter.rejectAnswer('structure.fields', `${field}: ${answer} names a task line, and there is no task type to read it.`);
       continue;
     }
     if (answer !== null && !names.includes(answer)) {
@@ -1236,7 +1236,7 @@ function planAdditions(
     const claims = statusField.field !== null ? [statusField.field] : [];
     for (const field of STARTER_TYPE_FIELDS[role]) {
       if (reviewFields.has(field)) {
-        warnings.push(`The new ${name} kind does not get a ${field} line, because your notes use ${field} in more than one way.`);
+        warnings.push(`The new ${name} type does not get a ${field} line, because your notes use ${field} in more than one way.`);
         continue;
       }
       if (!proposedFields.has(field) && !starterFields.has(field)) {

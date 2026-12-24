@@ -166,8 +166,8 @@ export async function resolveDossierSubject(deps: Pick<CoreDeps, 'engine' | 'con
   }
   const kinds = entityKinds(vault).filter(kind => kind !== vault.projectType);
   if (!types.some(type => kinds.includes(type))) {
-    throw new DossierError('NOT_AN_ENTITY', `"${title}" is not a person or a company: dossiers are for notes of the kinds ${kinds.length > 0 ? kinds.join(', ') : '(none set)'} `
-      + `(the vault map's entityTypes, else its person and company kinds), and this note is ${types.length > 0 ? types.join(', ') : 'untyped'}.`);
+    throw new DossierError('NOT_AN_ENTITY', `"${title}" is not a person or a company: dossiers are for notes of the types ${kinds.length > 0 ? kinds.join(', ') : '(none set)'} `
+      + `(the vault map's entityTypes, else its person and company types), and this note is ${types.length > 0 ? types.join(', ') : 'untyped'}.`);
   }
   // ownerNote is a title, maybe written as a path or a link; compare its file name.
   const owner = ownerName(vault.ownerNote)?.replace(/^.*\//, '').replace(/\.md$/i, '') ?? null;

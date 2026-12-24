@@ -18,7 +18,7 @@ import { getVaultSettings } from '../settings/vault.js';
 import { entityKinds } from '@vault/settings-registry';
 import { ConsolidationError, normalizeValidAt } from '../mcp/tools/memory-consolidation.js';
 import { SubjectGuard, linkedSubjects } from './subject-guard.js';
-import { matchNewMemorySubjects } from './subject-backfill.js';
+import { matchNewMemorySubjects } from './subject-match.js';
 import {
   OwnerSettledError, isRuledOut, markOpen, openQuestionOf, ownerSettledMessage, ownerWord, ownerWordOf, standingAct, statementOf, writeOwnerWord,
   type OwnerWord,
@@ -141,8 +141,8 @@ export function noteDatedValidAt(
   return day === null ? null : datedByNote(day, verdictValidAt, now);
 }
 
-/** `noteDatedValidAt`'s rule for a note day already read (`YYYY-MM-DD`); the date backfill reads
- *  many memories of one note with it. */
+/** `noteDatedValidAt`'s rule for a note day already read (`YYYY-MM-DD`); tidying reads many
+ *  memories of one note with it. */
 export function datedByNote(day: string, verdictValidAt: string | undefined, now: string): string {
   const dated = verdictValidAt !== undefined && verdictValidAt.slice(0, 10) <= day ? verdictValidAt : `${day}T00:00:00.000Z`;
   // A verdict's date as well as the note's: a date ahead would outrank today's facts (Codex, #708).
@@ -982,7 +982,7 @@ export class MemoryService {
       warnings.push({
         code: 'MEMORY_SUBJECT_UNRESOLVED', severity: 'warning',
         message: kinds.length === 0
-          ? `no kind of note is set for memories to be about (the vault map's entityTypes, or its person, company and project kinds, are none), so ${unresolved.join(', ')} ${unresolved.length === 1 ? 'is' : 'are'} kept as names only`
+          ? `no type of note is set for memories to be about (the vault map's entityTypes, or its person, company and project types, are none), so ${unresolved.join(', ')} ${unresolved.length === 1 ? 'is' : 'are'} kept as names only`
           : `no ${kinds.join(', ')} note answers to ${unresolved.join(', ')} yet: kept as ${unresolved.length === 1 ? 'a name' : 'names'}, matched once such a note does`,
       });
     }
@@ -1055,7 +1055,7 @@ export class MemoryService {
   /**
    * The write, then the free match (#738) for the memory it wrote or kept when that memory has no
    * subjects: chat, wiki builds and the memory note's new blocks name none, and a subject set should
-   * hold their memories without anyone starting the backfill. Best effort: a match that fails is
+   * hold their memories without anyone tidying up. Best effort: a match that fails is
    * logged and the write stands.
    */
   async create(params: CreateMemoryArgs): Promise<{ result: ServiceResult<CreateMemoryOk>; warnings: MemoryWarning[] }> {
@@ -1373,7 +1373,8 @@ export class MemoryService {
             if (!answered) addSource(this.db, existing.id, params.evidence!, now);
             // They said again what is already their word: it is as of now, and any question about it is answered.
             if (params.owner !== undefined && isSettled(existing)) this.restated(existing.id, ownerWord('confirmed', params.owner, now), now);
-            asks(existing.id);
+            // A contradiction they have already answered raises no question either: this one says the opposite (#937).
+            if (!answered) asks(existing.id);
           })();
           return {
             result: ok(costed({ ...this.withSubjectsOf(toMemory(getMemoryRow(this.db, existing.id) ?? existing)), dedup_checked: true, embedding: this.hasEmbedder, operation: 'noop', superseded: [], valid_at: existing.valid_at ?? existing.created_at })),
@@ -1887,7 +1888,7 @@ export class MemoryService {
   }
 
   private apartError(params: ExpireMemoryArgs): ServiceError {
-    return err('CONFLICT', `memories ${params.id} and ${params.superseded_by} are about different things of one kind, so neither replaces the other; nothing was changed`,
+    return err('CONFLICT', `memories ${params.id} and ${params.superseded_by} are about different things of one type, so neither replaces the other; nothing was changed`,
       { subjects_apart: true });
   }
 

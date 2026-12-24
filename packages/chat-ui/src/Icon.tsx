@@ -12,6 +12,8 @@ const PATHS = {
   cmd: '<path d="M7 4.5A2.5 2.5 0 1 0 9.5 7v6A2.5 2.5 0 1 0 7 15.5 2.5 2.5 0 0 0 9.5 13V7A2.5 2.5 0 0 0 7 4.5M13 4.5A2.5 2.5 0 1 1 10.5 7v6a2.5 2.5 0 1 0 2.5-2.5"/>',
   sparkle: '<path d="M10 2.5 11.6 7.4 16.5 9 11.6 10.6 10 15.5 8.4 10.6 3.5 9 8.4 7.4z"/>',
   close: '<path d="M5 5l10 10M15 5 5 15"/>',
+  more: '<path d="M5 10h.01M10 10h.01M15 10h.01" stroke-width="2.4"/>',
+  down: '<path d="M5.5 8 10 12.5 14.5 8"/>',
   plus: '<path d="M10 4.5v11M4.5 10h11"/>',
   table: '<rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M3 8h14M3 12h14M8.5 8v8"/>',
   kanban: '<rect x="3" y="4" width="4" height="12" rx="1"/><rect x="8" y="4" width="4" height="9" rx="1"/><rect x="13" y="4" width="4" height="7" rx="1"/>',

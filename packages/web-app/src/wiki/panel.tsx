@@ -45,12 +45,12 @@ export function WikiPanel({ note, onOpen }: { note: { id: string; title: string 
   const isProject = vault.projectType !== null && note.types.includes(vault.projectType);
   return (
     <div className="wa-wiki-panel">
-      {resume && !flow && <div className="vp-banner" role="status"><span>A page rebuild was started here. It runs in the Curator.</span><button type="button" onClick={() => setFlow({ is: 'page', namespace: resume.vault_namespace })}>Show status</button></div>}
+      {resume && !flow && <div className="vp-banner" role="status"><span>A page is being rebuilt.</span><button type="button" onClick={() => setFlow({ is: 'page', namespace: resume.vault_namespace })}>Show status</button></div>}
       <ProvenanceInspector
         key={`${shown.target.nodeId}:${epoch}`} target={shown.target} targetError={null} connectionKey={0} hasInspectionTool hasImpactTool focusImpact={focusImpact} onOpenNode={onOpenNode} statusKey={statusKey} dossierKind={dossierKind}
         {...(shown.outputId ? { preferredOutputId: shown.outputId } : {})} {...(shown.inputs ? { highlightInputIds: shown.inputs } : {})} {...(shown.namespace ? { expectedNamespace: shown.namespace } : {})}
         onReviewBuild={(candidate: ImpactCandidate, namespace) => { setReview({ target: candidate.target, outputId: candidate.impact.receipt.output_revision_id, inputs: candidate.impact.inputs.map((input) => input.input_id), ...(namespace ? { namespace } : {}) }); setEpoch((n) => n + 1); }}
-        backTo={review ? note.title ?? 'the note' : null} onBack={() => { setReview(null); setFocusImpact((n) => n + 1); setEpoch((n) => n + 1); }}
+        backTo={review ? note.title ?? 'the node' : null} onBack={() => { setReview(null); setFocusImpact((n) => n + 1); setEpoch((n) => n + 1); }}
         {...(has ? {
           findWiki, wikiApi: wikiClient.control, dossierApi: wikiClient.dossier,
           onRefreshHome: (outputId: string, namespace: string) => setFlow({ is: 'page', outputId, namespace }),

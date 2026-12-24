@@ -10,7 +10,7 @@ export const listInlineTagsRequestSchema = z.strictObject({
   prefix: z.string().min(1).optional().describe('Only tags starting with this, e.g. "project/".'),
   min_notes: z.number().int().min(1).optional().describe('Only tags at least this many notes carry (default 1).'),
   path_prefix: z.string().min(1).optional().describe('Only notes whose vault path starts with this, e.g. a folder.'),
-  untyped_only: z.boolean().optional().describe('true: only notes with no kind.'),
+  untyped_only: z.boolean().optional().describe('true: only notes with no type.'),
   limit: z.number().int().min(1).max(TAG_LIMITS.maxNotes).optional()
     .describe(`Tags per page (default ${TAG_LIMITS.defaultTags}, at most ${TAG_LIMITS.maxTags}), or with tag, notes per page (default ${TAG_LIMITS.defaultNotes}).`),
   offset: z.number().int().min(0).optional().describe('Tags, or with tag notes, to skip.'),
@@ -19,8 +19,8 @@ export const listInlineTagsRequestSchema = z.strictObject({
 const DESCRIPTION =
   'List the #tags written in notes\' text, most notes first, with the notes that carry each. Read-only. '
   + 'Some apps mark what a note is with a #tag in its text (#meeting, #recipe, #project/alpha). Nothing else reads those, so a query cannot find the notes of a tag: this can. '
-  + 'Each tag comes with notes (how many carry it), inline (in their text), in_field (in the tags frontmatter field, which is counted as the same tag), untyped (with no kind), the kinds those notes have, and the newest notes. '
-  + 'Pass tag to list exactly the notes of one tag, newest first, each with its kinds and where it holds the tag. Their ids go to update-node as query: { node_ids } with add_types (the tag becomes a kind) or set_fields (it becomes a field\'s value); update-node previews until dry_run is false, and takes at most 500 ids a call. Agree the mapping with the user first. '
+  + 'Each tag comes with notes (how many carry it), inline (in their text), in_field (in the tags frontmatter field, which is counted as the same tag), untyped (with no type), the types those notes have, and the newest notes. '
+  + 'Pass tag to list exactly the notes of one tag, newest first, each with its types and where it holds the tag. Their ids go to update-node as query: { node_ids } with add_types (the tag becomes a type) or set_fields (it becomes a field\'s value); update-node previews until dry_run is false, and takes at most 500 ids a call. Agree the mapping with the user first. '
   + 'The #tag text stays in the note: nothing here changes a note. '
   + 'A tag is read as Obsidian reads it: # at the start of a line or after a space, then letters, digits, _, - and /, not all digits. A heading (# Title), a link to a heading, a URL\'s fragment and anything in code are not tags, and letter case does not matter. A nested tag counts for the tags it is nested under: #project/alpha is also one of the notes of project, and nested_only says how many notes carry a tag only that way. '
   + 'Only the user\'s notes are read: the suite\'s own notes, the settings folder and wiki pages are left out. '

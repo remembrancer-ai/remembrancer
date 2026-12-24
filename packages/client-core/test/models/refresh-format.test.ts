@@ -33,19 +33,19 @@ describe('refresh-format', () => {
       'Now: $0.4 in · $1.2 out (set by hand, never checked)',
       "Listed: $0.5 in · $1.5 out · $0.05 cache read (OpenRouter's list)",
       'Changes: input $0.4 → $0.5; cache read none → $0.05',
-      "Kept because it's hand-set. Tick “Also replace hand-set prices” to replace it.",
+      "Kept because it was set by hand. Select “Also replace prices set by hand” to replace it.",
     ]);
     expect(rowLines(row({ status: 'unchanged', difference: [] })).at(-1))
-      .toBe('Matches the listed price. Tick “Also replace hand-set prices” to record where it came from.');
+      .toBe('Matches the listed price. Select “Also replace prices set by hand” to record where it came from.');
     expect(rowLines(row({ price: null })).at(-1))
-      .toBe("Its price fields don't read as a price. Tick “Also replace hand-set prices” to replace them.");
+      .toBe("Its price fields don't hold a valid price. Select “Also replace prices set by hand” to replace them.");
     expect(rowLines(row({
       price: null, price_source: 'manual', difference: [], action: 'update', reason: undefined,
       listed: { input: 3, output: 15 }, listed_source: 'fireworks-page',
     }))).toEqual([
       'Now: no price',
       'Listed: $3 in · $15 out (the Fireworks model page)',
-      'Will write the listed price into a note with none.',
+      'Will add the listed price.',
     ]);
     expect(rowLines(row({ price_source: 'openrouter', price_checked: '2026-11-01', difference: [], action: 'mark_checked', reason: undefined })).at(-1))
       .toBe("Already the listed price: will record today's check.");
@@ -72,11 +72,11 @@ describe('refresh-format', () => {
       dry_run: true, would_write: 1, counts: {},
       models: [row({ action: 'update' }), row(), row({ action: 'none' }), row({ action: 'none' })],
     };
-    expect(summaryLine(dry)).toBe('4 models checked: 1 to write, 1 hand-set kept, 2 with no listed price or a failed lookup.');
+    expect(summaryLine(dry)).toBe('4 models checked: 1 to write, 1 set by hand and kept, 2 with no listed price or a failed lookup.');
     expect(summaryLine({ ...dry, models: [row({ action: 'update' })] })).toBe('1 model checked: 1 to write.');
     expect(summaryLine({ dry_run: false, written: 2, skipped_count: 1, counts: {}, models: [] }))
-      .toBe('Wrote 2 model notes; 1 could not be written (see below).');
-    expect(summaryLine({ dry_run: false, written: 1, skipped_count: 0, counts: {}, models: [] })).toBe('Wrote 1 model note.');
+      .toBe('Updated the price of 2 models; 1 could not be updated (see below).');
+    expect(summaryLine({ dry_run: false, written: 1, skipped_count: 0, counts: {}, models: [] })).toBe('Updated the price of 1 model.');
     expect(applyLabel(0)).toBe('Nothing to write');
     expect(applyLabel(1)).toBe('Write 1 price');
     expect(applyLabel(3)).toBe('Write 3 prices');

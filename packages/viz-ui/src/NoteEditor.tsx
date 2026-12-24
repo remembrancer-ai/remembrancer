@@ -8,7 +8,8 @@ import { cellEditorFor, ReferenceListCellEditor } from './cell-editors/index.js'
 import { CellErrorMsg, PromotePill, StaleReloadBar } from './CellConfirm.js';
 import { RefValue } from './RefValue.js';
 import { Icon } from './icon.js';
-import { fieldIcon, StatusPill } from './VizTable.js';
+import { fieldIcon } from './VizTable.js';
+import { StatusPill } from './StatusPill.js';
 import { isStatus } from './viz-state.js';
 import { useStatusScale } from './viz-client-context.js';
 import type { VizRow } from './viz-spec.js';
@@ -129,7 +130,8 @@ export function NoteFields({ node, fields, values, onCommitted, onReload, onOpen
       content = (
         <button type="button" className="vz-note-editor-value" onClick={() => cellEdit.beginEdit(node.id, name)} aria-label={`Edit ${field.label ?? name}`}>
           {text !== '' && (isReferenceField(field) || isReferenceListField(field))
-            ? <RefValue raw={raw} isRef onOpenPreview={onOpenPreview} className="" />
+            // One run of text, so several links wrap as a sentence does: straight in the button's flex row, each would be a column.
+            ? <span className="vz-note-editor-refs"><RefValue raw={raw} isRef onOpenPreview={onOpenPreview} className="" /></span>
             : isStatus(text, scale) ? <StatusPill value={text} />
             : text || <span className="vz-note-editor-muted">Empty</span>}
         </button>
@@ -196,7 +198,7 @@ export function NoteEditor({ target, onOpenPreview }: { target: NoteEditorTarget
     try {
       env = await client.getNode({ ...args, include_embeds: false } as Parameters<typeof client.getNode>[0]);
     } catch (err) {
-      if (nodeId) setError(`The note couldn't be read again: ${failure(err)}`);
+      if (nodeId) setError(`The node couldn't be read again: ${failure(err)}`);
       else setLoadError(failure(err));
       return null;
     }
@@ -257,7 +259,7 @@ export function NoteEditor({ target, onOpenPreview }: { target: NoteEditorTarget
   );
 
   if (loadError) return <div className="viz viz--card vz-note-editor"><div className="viz-error" role="alert">{loadError}</div></div>;
-  if (!node) return <div className="viz viz--card vz-note-editor"><div className="viz-loading">Loading note…</div></div>;
+  if (!node) return <div className="viz viz--card vz-note-editor"><div className="viz-loading">Loading node…</div></div>;
 
   const dirty = draft !== (baseBody.current ?? '');
 
@@ -306,7 +308,7 @@ export function NoteEditor({ target, onOpenPreview }: { target: NoteEditorTarget
       const result = env.data as { total_undone?: number; total_conflicts?: number };
       if ((result.total_conflicts ?? 0) > 0 || (result.total_undone ?? 0) === 0) {
         // The Engine skips a node changed since the operation unless told what to do: nothing was undone.
-        setError(`Not undone: the note changed after ${undo.what}, so it was left as it is.`);
+        setError(`Not undone: the node was changed again after ${undo.what}.`);
         return;
       }
       setUndo(null);
@@ -333,7 +335,7 @@ export function NoteEditor({ target, onOpenPreview }: { target: NoteEditorTarget
           )}
         </span>
       </div>
-      <div className="viz-toolbar" role="toolbar" aria-label="Note options">
+      <div className="viz-toolbar" role="toolbar" aria-label="Node options">
         <button type="button" className={`viz-tb-btn${preview ? '' : ' on'}`} aria-pressed={!preview} onClick={() => setPreview(false)}>
           <Icon name="b-pencil" /><span className="viz-tb-label">Edit</span>
         </button>
@@ -360,14 +362,14 @@ export function NoteEditor({ target, onOpenPreview }: { target: NoteEditorTarget
         <section className="vz-note-editor-body">
           {conflict && (
             <div className="vz-note-editor-strip" role="alert">
-              <span>This note's text changed since you started editing it, so yours can't be saved over it.</span>
-              <button type="button" onClick={() => void reloadAfterConflict()}>Reload the latest</button>
-              <span className="vz-note-editor-muted">Your text is kept below to copy back in.</span>
+              <span>This node's text was changed elsewhere while you were editing.</span>
+              <button type="button" onClick={() => void reloadAfterConflict()}>Load the new text</button>
+              <span className="vz-note-editor-muted">Your own text is kept below, to copy from.</span>
             </div>
           )}
           {preview
             ? <div className="vz-md vz-note-editor-preview">{draft.trim() ? <VaultMarkdown text={draft} onOpenPreview={onOpenPreview} /> : <span className="vz-note-editor-muted">Nothing written yet</span>}</div>
-            : <textarea className="vz-note-editor-text" aria-label="Note body" placeholder="Start writing…" value={draft} onChange={e => { typeDraft(e.target.value); setNotice(null); }} />}
+            : <textarea className="vz-note-editor-text" aria-label="Node text" placeholder="Start writing…" value={draft} onChange={e => { typeDraft(e.target.value); setNotice(null); }} />}
           {kept !== null && (
             <div className="vz-note-editor-kept">
               <div className="vz-note-editor-kept-bar">

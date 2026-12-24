@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { WikiBuildChanges, WikiChangeKind, WikiChangeWhat, WikiControlApi, WikiEvidenceChange, WikiRebuildStatus } from '@vault/query-core';
 import type { PageWiki } from './use-provenance-inspector.js';
 import { friendlyTime, plural } from './provenance-sources.js';
-import { aheadInLane, BUILD_TIME, notApplied, plainWikiDetail, shortDay, usd, waitingInLane } from './wiki-build-text.js';
+import { BUILD_TIME, failedBuild, notApplied, shortDay, startsAfter, usd, waitingInLane } from './wiki-build-text.js';
 import { useVizClient } from './viz-client-context.js';
 
 /** The wiki's live status from Curator, and pausing or resuming its scheduled builds (#545). Everything
@@ -63,8 +63,8 @@ export function useWikiStatus(
     } catch {
       if (turn === epoch.current)
         setError(pause
-          ? 'Couldn\'t turn scheduled builds off. Check the Curator connection and that its token has the curate:trigger scope.'
-          : 'Couldn\'t turn scheduled builds on. Check the Curator connection and that its token has the curate:trigger scope.');
+          ? 'Scheduled builds couldn\'t be turned off. Check the Curator connection, and that its token has the curate:trigger scope.'
+          : 'Scheduled builds couldn\'t be turned on. Check the Curator connection, and that its token has the curate:trigger scope.');
     } finally {
       if (turn === epoch.current) setBusy(false);
     }
@@ -104,7 +104,7 @@ export function useWikiChanges(wiki: PageWiki | null, refreshKey = 0): WikiChang
     }).catch(() => {
       if (turn !== epoch.current) return;
       setLoading(false);
-      setError('Couldn\'t read what changed since the last build.');
+      setError('The changes since the last build couldn\'t be read.');
     });
     return () => { epoch.current++; };
   }, [client, homeId, refreshKey]);
@@ -117,25 +117,25 @@ const CHANGE_PHRASES: Record<WikiChangeKind, Partial<Record<WikiChangeWhat, [str
   status: {},
   meeting: {
     new: ['new meeting', 'new meetings'],
-    added: ['meeting newly filed under the project', 'meetings newly filed under the project'],
+    added: ['meeting added to the project', 'meetings added to the project'],
     edited: ['meeting edited', 'meetings edited'],
-    removed: ['meeting no longer filed under the project', 'meetings no longer filed under the project'],
+    removed: ['meeting removed from the project', 'meetings removed from the project'],
     deleted: ['meeting deleted', 'meetings deleted'],
   },
   note: {
-    new: ['new note', 'new notes'],
-    added: ['note newly filed under the project', 'notes newly filed under the project'],
-    edited: ['note edited', 'notes edited'],
-    removed: ['note no longer filed under the project', 'notes no longer filed under the project'],
-    deleted: ['note deleted', 'notes deleted'],
+    new: ['new node', 'new nodes'],
+    added: ['node added to the project', 'nodes added to the project'],
+    edited: ['node edited', 'nodes edited'],
+    removed: ['node removed from the project', 'nodes removed from the project'],
+    deleted: ['node deleted', 'nodes deleted'],
   },
   task: {
     new: ['new task', 'new tasks'],
-    added: ['task reopened or newly filed', 'tasks reopened or newly filed'],
+    added: ['task reopened or added', 'tasks reopened or added'],
     done: ['task done', 'tasks done'],
     status: ['task with a new status', 'tasks with a new status'],
     due: ['due date changed', 'due dates changed'],
-    removed: ['task no longer among the ones it reads', 'tasks no longer among the ones it reads'],
+    removed: ['task the wiki no longer covers', 'tasks the wiki no longer covers'],
     deleted: ['task deleted', 'tasks deleted'],
   },
   contact: {
@@ -203,13 +203,13 @@ function behindDetail(changes: WikiChanges | null | undefined, since: string): s
   if (compared?.kept) {
     const text = wikiChangesText(compared);
     if (text) return `${text.what}${since}${text.titles.length > 0 ? `: ${text.titles.join(', ')}` : ''}.`;
-    if (compared.matches_build) return `Its notes changed${since}, and now match it again.`;
+    if (compared.matches_build) return `Its sources changed${since}, then changed back.`;
   }
-  return `Notes have changed${since}.`;
+  return `Its sources have changed${since}.`;
 }
 
 export type Dot = 'ok' | 'warn' | 'error' | 'busy' | 'paused' | 'muted';
-export type RowState = { dot: Dot; label: string; detail: string | null };
+export type RowState = { dot: Dot; label: string; detail: string | null; /** The Curator's own message, for a "Details" fold. */ raw?: string | null };
 
 /** The wiki's state in a word and a sentence, from Curator's live status and the home's `wiki_status`
  *  (#547): Curator knows about a pause, a running build and a failed run; only the home says whether a
@@ -219,10 +219,10 @@ export function wikiState(wiki: PageWiki, live: WikiLive, changes?: WikiChanges 
   const status = live.status;
   if (status?.in_progress)
     return waitingInLane(status, wiki.name)
-      ? { dot: 'busy', label: 'Queued', detail: `Curator is finishing ${aheadInLane(status, wiki.name) ?? 'other work'} first. This build starts after it.` }
+      ? { dot: 'busy', label: 'Queued', detail: startsAfter(status, wiki.name) }
       : { dot: 'busy', label: 'Building now', detail: `Started ${friendlyTime(status.in_progress.since)}. ${BUILD_TIME.wiki}` };
   // A scheduled sweep's build stamps the home but isn't one the Curator reports as in progress.
-  if (home === 'building') return { dot: 'busy', label: 'Building now', detail: 'A scheduled build is running.' };
+  if (home === 'building') return { dot: 'busy', label: 'Building now', detail: 'This is a scheduled build.' };
   const paused = status ? status.paused : home === 'paused' || home === 'paused-behind';
   const behind = home === 'behind' || home === 'paused-behind';
   const latest = status?.latest_run ?? null;
@@ -232,18 +232,17 @@ export function wikiState(wiki: PageWiki, live: WikiLive, changes?: WikiChanges 
   const since = written ? ` since its ${shortDay(written.ts)} build` : ' since its last build';
   const off = 'Scheduled builds are off.';
   if (failedRun || (home === 'failed' && !paused)) {
-    const why = failedRun?.error
-      ? `${shortDay(failedRun.ts)}: ${plainWikiDetail(wiki.name, failedRun.error)}`
-      : 'Its last build failed.';
-    return { dot: 'error', label: 'Last build failed', detail: paused ? `${why} ${off}` : why };
+    const failed = failedRun ? failedBuild(failedRun) : null;
+    const why = failed && `${shortDay(failedRun!.ts)}: ${failed.text}`;
+    return { dot: 'error', label: 'Last build failed', detail: [why, paused ? off : null].filter(Boolean).join(' ') || null, ...(failed?.raw ? { raw: failed.raw } : {}) };
   }
   if (status && !written && !home)
-    return { dot: 'muted', label: 'Not built yet', detail: paused ? `Curator hasn't built it yet. ${off}` : 'Curator hasn\'t built it yet.' };
-  if (paused && behind) return { dot: 'paused', label: 'Paused, and behind', detail: `${behindDetail(changes, since)} ${off}` };
-  if (paused) return { dot: 'paused', label: 'Paused', detail: `${off} It changes only when you rebuild it.` };
-  if (behind) return { dot: 'warn', label: 'Behind', detail: behindDetail(changes, since) };
+    return { dot: 'muted', label: 'Not built yet', detail: paused ? off : null };
+  if (paused && behind) return { dot: 'paused', label: 'Paused, out of date', detail: `${behindDetail(changes, since)} ${off}` };
+  if (paused) return { dot: 'paused', label: 'Paused', detail: 'It changes only when you rebuild it.' };
+  if (behind) return { dot: 'warn', label: 'Out of date', detail: behindDetail(changes, since) };
   if (home === 'current')
-    return { dot: 'ok', label: 'Up to date', detail: wiki.kind === 'project' ? `Its notes haven't changed${since}.` : written ? `Built ${shortDay(written.ts)}.` : null };
+    return { dot: 'ok', label: 'Up to date', detail: wiki.kind === 'project' ? `Nothing it is built from has changed${since}.` : written ? `Built ${shortDay(written.ts)}.` : null };
   if (live.loading) return { dot: 'muted', label: 'Checking…', detail: null };
   if (live.error) return { dot: 'muted', label: 'Status unavailable', detail: live.error };
   return { dot: 'muted', label: written ? `Built ${shortDay(written.ts)}` : 'No status yet', detail: null };
@@ -262,16 +261,16 @@ export function Setting({ name, desc, children }: { name: string; desc?: ReactNo
 /** Each change as the list in the Wiki section labels it. */
 const CHANGE_LABELS: Record<WikiChangeWhat, string> = {
   new: 'New',
-  added: 'Now read',
+  added: 'Added',
   edited: 'Edited',
   done: 'Done',
   status: 'New status',
   due: 'New due date',
-  removed: 'No longer read',
+  removed: 'Removed',
   deleted: 'Deleted',
 };
 const KIND_LABELS: Record<WikiChangeKind, string> = {
-  status: 'project', meeting: 'meeting', note: 'note', task: 'task', contact: 'contact', company: 'company',
+  status: 'project', meeting: 'meeting', note: 'node', task: 'task', contact: 'contact', company: 'company',
 };
 
 function changeLabel(change: WikiEvidenceChange): string {
@@ -288,20 +287,20 @@ function WikiChangeList({ changes, onOpenNode }: { changes: WikiChanges; onOpenN
   if (!compared?.kept || compared.changes.length === 0) return null;
   const total = compared.changes.length + compared.omitted;
   return <details className="vp-group">
-    <summary><span>What changed since the last build</span><span className="vp-count">{total}</span></summary>
+    <summary><span>Changes since the last build</span><span className="vp-count">{total}</span></summary>
     <ul className="vp-rows">
       {compared.changes.map((change, index) => (
         <li className="vp-row" key={`${change.kind}:${change.change}:${change.id}:${index}`}>
           <div className="vp-row-head">
             {change.title && onOpenNode
-              ? <button className="vp-link" title="Open this note" onClick={() => onOpenNode(change.id)}>{change.title}</button>
-              : <span className="vp-row-title">{change.title ?? 'A note that was deleted'}</span>}
+              ? <button className="vp-link" title="Open this node" onClick={() => onOpenNode(change.id)}>{change.title}</button>
+              : <span className="vp-row-title">{change.title ?? 'A deleted node'}</span>}
           </div>
           <div className="vp-row-meta">{changeLabel(change)}</div>
         </li>
       ))}
     </ul>
-    {compared.omitted > 0 && <p className="vp-hint">{plural(compared.omitted, 'more change')} not listed.</p>}
+    {compared.omitted > 0 && <p className="vp-hint">{plural(compared.omitted, 'more change')}.</p>}
   </details>;
 }
 
@@ -325,11 +324,11 @@ export function WikiSection({ wiki, live, changes, onOpenHome, onOpenNode }: Wik
   const left = status?.daily_budget.remaining_usd ?? null;
   const share = cap && left !== null ? Math.max(0, Math.min(100, Math.round((left / cap) * 100))) : null;
   return <div className="vp-wiki">
-    {live.loading && <p className="vp-hint" role="status">Checking the wiki's status…</p>}
+    {live.loading && <p className="vp-hint" role="status">Checking…</p>}
     {live.error && <p role="alert" className="vp-hint">{live.error}</p>}
     {status && <Setting
       name="Scheduled builds"
-      desc={status.paused ? 'Off. This wiki changes only when you rebuild it.' : 'Curator keeps this wiki current on its own schedule.'}
+      desc={status.paused ? 'Off: this wiki changes only when you rebuild it.' : 'The Curator keeps this wiki up to date.'}
     >
       <button
         className="vp-toggle"
@@ -340,21 +339,21 @@ export function WikiSection({ wiki, live, changes, onOpenHome, onOpenNode }: Wik
         onClick={() => void live.setPaused(!status.paused)}
       />
     </Setting>}
-    {web && <Setting name="Reads" desc="Its source notes, plus the top web results for the topic." />}
+    {web && <Setting name="Sources" desc="Your notes and the web" />}
     {status && <Setting name="Last full build">
       <div className="vp-setting-value">
         {written ? shortDay(written.ts) : 'None yet'}
-        {written && <small>{written.cost_usd === null ? 'no cost recorded' : `est. ${usd(written.cost_usd)}`}</small>}
+        {written && <small>{written.cost_usd === null ? 'cost unknown' : usd(written.cost_usd)}</small>}
       </div>
     </Setting>}
     {cap !== null && left !== null && <Setting
-      name="Today's Curator budget"
+      name="Curator budget today"
       desc={<>
         {usd(left)} of {usd(cap)} left
         <span
           className={`vp-meter${share !== null && share < 20 ? ' vp-meter--low' : ''}`}
           role="meter"
-          aria-label="Today's Curator budget left"
+          aria-label="Curator budget left today"
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={share ?? 0}

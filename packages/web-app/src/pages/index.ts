@@ -14,7 +14,7 @@ export interface Page {
 /** Every page of the app, in the sidebar's order. Each is its own bundle, read when first opened. */
 export const PAGES: readonly Page[] = [
   { path: '', label: 'Home', icon: 'home', group: 'Workspace', view: lazy(() => import('./home.js')) },
-  { path: 'note', label: 'Notes', icon: 'file', group: 'Workspace', view: lazy(() => import('./note.js')) },
+  { path: 'note', label: 'Nodes', icon: 'file', group: 'Workspace', view: lazy(() => import('./note.js')) },
   { path: 'explore', label: 'Explore', icon: 'table', group: 'Workspace', view: lazy(() => import('./explore.js')) },
   { path: 'boards', label: 'Boards', icon: 'boards', group: 'Workspace', view: lazy(() => import('./boards.js')) },
   { path: 'chat', label: 'Chat', icon: 'chat', group: 'Workspace', view: lazy(() => import('./chat.js')) },

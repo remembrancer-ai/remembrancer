@@ -34,12 +34,22 @@ export function standing(memory: Pick<Memory, 'expired_at' | 'invalid_at' | 'sup
   return { text: 'Current', tone: 'done' };
 }
 
+/** What sets a memory apart in a list. Most are simply current, and a label on each of them would say nothing. */
+export function marks(memory: Memory, now = Date.now()): Array<{ text: string; tone?: Tone }> {
+  const state = standing(memory, now);
+  return [
+    ...(memory.open_question && !memory.expired_at ? [{ text: 'Needs your answer', tone: 'progress' as const }] : []),
+    ...(memory.always_show ? [{ text: 'Always shown' }] : []),
+    ...(memory.expired_at || memory.invalid_at ? [{ text: state.text }] : []),
+  ];
+}
+
 const REASONS: Record<string, string> = {
-  contradicted: 'a later memory said otherwise', 'evidence-changed': 'its note no longer says it', 'source-deleted': 'its note was deleted',
+  contradicted: 'a later memory said otherwise', 'evidence-changed': 'its node no longer says it', 'source-deleted': 'its node was deleted',
   deleted: 'deleted', 'superseded-by-update': 'reworded or restated',
   'not-in-its-source': 'its source does not say it', 'check-undone': 'the check that made it was undone',
 };
-export const reasonText = (reason: string | null): string => (reason === null ? '' : REASONS[reason] ?? (reason.startsWith('duplicate-of:') ? 'it repeated another memory' : reason.startsWith('ruled-out:') ? 'you said it is not so' : reason));
+export const reasonText = (reason: string | null): string => (reason === null ? '' : REASONS[reason] ?? (reason.startsWith('duplicate-of:') ? 'it repeated another memory' : reason.startsWith('ruled-out:') ? 'you said it isn’t true' : reason));
 
 const SOURCES: Record<string, string> = { owner: 'You', chat: 'Chat', curator: 'Curator', claude: 'Claude' };
 export const sourceText = (source: string): string => SOURCES[source] ?? source;
@@ -56,7 +66,7 @@ export function useSubjectKinds(): readonly string[] {
   return useMemo(() => entityKinds(vault), [vault]);
 }
 
-const ACTS: Record<string, string> = { stated: 'You said it', corrected: 'You corrected it', confirmed: 'You confirmed it', brought_back: 'You brought it back', ended: 'You said it is over', retired: 'You said it was never right' };
+const ACTS: Record<string, string> = { stated: 'You said it', corrected: 'You corrected it', confirmed: 'You confirmed it', brought_back: 'You brought it back', ended: 'You said it is no longer true', retired: 'You said it was never right' };
 export const wordText = (word: NonNullable<Memory['owner_word']>): string => `${ACTS[word.act] ?? 'You said it'} on ${factDay(word.at)}${word.words ? `: “${word.words}”` : ''}`;
 
 export const update = (id: number, change: object) => engine.run<Memory>('update-memory', { id, ...change });

@@ -32,13 +32,14 @@ import {
   type RunEnd,
   type StartedRun,
 } from '../on-demand/run.js';
+import { counted, sampleFailed, sampleStopped } from '../on-demand/words.js';
 import { catalogPricing } from '../pricing.js';
 import { parseSubjects } from '../synthesize.js';
 import { jobModel, modelSettingOf } from '../job-model.js';
 
 /**
  * Subjects for memories by a model, on demand (#554, slice 2): the second half of the owner's
- * "free match, then model" (2026-11-20). The Engine's `backfill-memory-subjects` gave memories the
+ * "free match, then model" (2026-11-20). The Engine's `tidy-memories` gives memories the
  * notes their text names in full, with no model. This asks a model about the live memories that
  * still have none, and those whose only subjects are the free match's, for the names it missed
  * (owner, 2026-11-20: "Dana Whitfield is the Acme account lead" had Dana Whitfield and not Acme), 20 to a call, with the model the nightly memory sweep writes subjects with,
@@ -389,12 +390,10 @@ function sampleOf<T>(items: readonly T[], wanted: number): T[] {
 function scopeNote(scope: Scope): string | null {
   const parts: string[] = [];
   if (scope.alreadyAsked > 0) {
-    parts.push(`${scope.alreadyAsked} more memories were already asked (this model, these instructions) and the model named no one, or no one new; `
-      + 'they are not asked again until what they would be shown changes.');
+    parts.push(`Left out: ${counted(scope.alreadyAsked, 'memory', 'memories')} this model has already read without naming anyone new.`);
   }
   if (scope.truncated) {
-    parts.push(`More than ${SUBJECT_RUN_LIMITS.maxMemories.toLocaleString('en-US')} memories are left to ask; one run takes the oldest `
-      + `${SUBJECT_RUN_LIMITS.maxMemories.toLocaleString('en-US')}, and a run started after it takes the rest.`);
+    parts.push(`One run takes the oldest ${counted(SUBJECT_RUN_LIMITS.maxMemories, 'memory', 'memories')}. Start another run for the rest.`);
   }
   return parts.length > 0 ? parts.join(' ') : null;
 }
@@ -461,10 +460,9 @@ export async function previewSubjectRun(deps: OnDemandDeps, input: { sample?: nu
       }
     });
     if (stopped !== null) {
-      sampleNote = `The sample stopped early: ${stopped}. The sample is paid from the daily cap; a started run has its own limit.`;
+      sampleNote = sampleStopped(stopped);
     } else if (failed > 0) {
-      sampleNote = `The model call failed for ${failed} of the ${chosen.length} sample memories. `
-        + `The Curator's log has the reason; check the ${spec.modelSetting} setting and its provider.`;
+      sampleNote = sampleFailed(failed, chosen.length, 'memories', spec.modelSetting);
     }
   }
 

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { Schema } from "@vault/query-core";
 import { useDismissOnOutside } from "./use-dismiss-on-outside.js";
 import { Icon } from "./icon.js";
+import { ToolPop } from "./ToolPop.js";
 
 /**
  * ColumnPicker — a popover button for selecting which schema fields appear as
@@ -19,6 +20,7 @@ export function ColumnPicker({
   onChange,
   open: openProp,
   onOpenChange,
+  phone,
 }: {
   schema: Schema;
   displayFields: string[];
@@ -26,6 +28,7 @@ export function ColumnPicker({
   /** Controlled open state (the toolbar opens it from its ⋯ menu). Omit for self-managed. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  phone?: boolean;
 }) {
   const [ownOpen, setOwnOpen] = useState(false);
   const open = openProp ?? ownOpen;
@@ -59,7 +62,7 @@ export function ColumnPicker({
         <span className="viz-tb-label">Properties</span>
       </button>
       {open && (
-        <div className="col-picker-menu viz-pop" role="dialog" aria-label="Properties">
+        <ToolPop phone={phone} name="Properties" className="col-picker-menu" onClose={() => setOpen(false)}>
           {schema.fields.map((field) => {
             const checked = displayFields.includes(field.name);
             return (
@@ -74,7 +77,7 @@ export function ColumnPicker({
               </label>
             );
           })}
-        </div>
+        </ToolPop>
       )}
     </div>
   );

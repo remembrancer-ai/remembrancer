@@ -8,7 +8,7 @@ import { parseDefault, schemaTrouble, TYPE_WORDS, valueText, type Changed, type 
 /** One value per line, in order, without repeats. */
 export const linesOf = (text: string): string[] => [...new Set(text.split('\n').map((line) => line.trim()).filter(Boolean))];
 
-const MAY: ReadonlyArray<{ key: Override; label: string }> = [{ key: 'required', label: 'whether it is required' }, { key: 'default_value', label: 'its default' }, { key: 'enum_values', label: 'its choices' }, { key: 'ai_guessable', label: 'whether AI may fill it' }];
+const MAY: ReadonlyArray<{ key: Override; label: string }> = [{ key: 'required', label: 'required' }, { key: 'default_value', label: 'default' }, { key: 'enum_values', label: 'choices' }, { key: 'ai_guessable', label: 'AI may fill it' }];
 
 /** A new shared field, or everything about one but its name and kind of value, which have their own previews. */
 export function FieldForm({ field, name: named = '', type: proposed = 'string', values: found = [], onClose, onSaved }: {
@@ -46,19 +46,19 @@ export function FieldForm({ field, name: named = '', type: proposed = 'string', 
     })().then((operation) => { wrote(field ? 'Field changed.' : `Field “${name.trim()}” added.`, operation); onClose(); onSaved?.(field?.name ?? name.trim()); }, (failure: unknown) => { setError(schemaTrouble(failure)); setBusy(false); });
   };
   return (
-    <Dialog title={field ? `Change ${field.name}` : 'New shared field'} onClose={onClose} keep={busy}>
+    <Dialog title={field ? `Change ${field.name}` : 'New field'} onClose={onClose} keep={busy}>
       <form className="wa-form" onSubmit={save}>
         {!field && <label><span>Name</span><input className="wa-input" required value={name} onChange={(event) => setName(event.target.value)} placeholder="due" /></label>}
-        {!field && <label><span>Holds</span><select className="wa-select" value={type} onChange={(event) => setType(event.target.value as FieldType)}>{(Object.keys(TYPE_WORDS) as FieldType[]).map((key) => <option key={key} value={key}>{TYPE_WORDS[key]}</option>)}</select></label>}
-        {!field && type === 'list' && <label><span>Each item is a</span><select className="wa-select" value={item} onChange={(event) => setItem(event.target.value as FieldType)}>{(['string', 'reference', 'number', 'date'] as const).map((key) => <option key={key} value={key}>{TYPE_WORDS[key]}</option>)}</select></label>}
-        {links && <label><span>Links to</span><select className="wa-select" value={target} onChange={(event) => setTarget(event.target.value)}>{/* The Engine has no way back from a kind of note to any. */}{!field?.reference_target && <option value="">Any note</option>}{types.filter((row) => row.has_schema || row.name === target).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>}
-        {choice && <label><span>Choices, one on each line</span><textarea className="wa-area" rows={5} value={values} onChange={(event) => setValues(event.target.value)} />{field && <span>A choice you take out stays on the notes that have it, as a value that isn’t on the list.</span>}</label>}
-        <label><span>What it is for (chat and the Curator read this)</span><textarea className="wa-area" rows={2} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
+        {!field && <label><span>Field type</span><select className="wa-select" value={type} onChange={(event) => setType(event.target.value as FieldType)}>{(Object.keys(TYPE_WORDS) as FieldType[]).map((key) => <option key={key} value={key}>{TYPE_WORDS[key]}</option>)}</select></label>}
+        {!field && type === 'list' && <label><span>Item type</span><select className="wa-select" value={item} onChange={(event) => setItem(event.target.value as FieldType)}>{(['string', 'reference', 'number', 'date'] as const).map((key) => <option key={key} value={key}>{TYPE_WORDS[key]}</option>)}</select></label>}
+        {links && <label><span>Links to</span><select className="wa-select" value={target} onChange={(event) => setTarget(event.target.value)}>{/* The Engine has no way back from a kind of note to any. */}{!field?.reference_target && <option value="">Any node</option>}{types.filter((row) => row.has_schema || row.name === target).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>}
+        {choice && <label><span>Choices, one on each line</span><textarea className="wa-area" rows={5} value={values} onChange={(event) => setValues(event.target.value)} />{field && <span>Nodes keep a choice you remove here, marked as not a choice.</span>}</label>}
+        <label><span>Description (read by chats and the Curator)</span><textarea className="wa-area" rows={2} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
         {type === 'enum' ? <label><span>Default</span><select className="wa-select" value={fallback} onChange={(event) => setFallback(event.target.value)}><option value="">None</option>{linesOf(values).map((value) => <option key={value}>{value}</option>)}</select></label>
           : !links && <label><span>Default{type === 'list' && ', separated by commas'}{type === 'boolean' && ', yes or no'}</span><input className="wa-input" value={fallback} onChange={(event) => setFallback(event.target.value)} placeholder="None" /></label>}
-        <label className="wa-check"><input type="checkbox" checked={required} onChange={(event) => setRequired(event.target.checked)} /><span>Required<span className="wa-dim">A note without it is flagged, never blocked.</span></span></label>
-        <label className="wa-check"><input type="checkbox" checked={guess} onChange={(event) => setGuess(event.target.checked)} /><span>AI may fill it<span className="wa-dim">The Curator’s nightly field repair writes it where the note’s text says it.</span></span></label>
-        <div className="wa-field"><span>One type may change</span><div className="wa-kinds">{MAY.filter(({ key }) => key !== 'enum_values' || choice).map(({ key, label }) => <label key={key} className="wa-check"><input type="checkbox" checked={may[key] ?? false} onChange={(event) => setMay({ ...may, [key]: event.target.checked })} /><span>{label}</span></label>)}</div></div>
+        <label className="wa-check"><input type="checkbox" checked={required} onChange={(event) => setRequired(event.target.checked)} /><span>Required<span className="wa-dim">Nodes without it are flagged, but still saved.</span></span></label>
+        <label className="wa-check"><input type="checkbox" checked={guess} onChange={(event) => setGuess(event.target.checked)} /><span>AI may fill it<span className="wa-dim">The Curator can fill it overnight, if the node’s text gives the value.</span></span></label>
+        <div className="wa-field"><span>Types can set their own</span><div className="wa-kinds">{MAY.filter(({ key }) => key !== 'enum_values' || choice).map(({ key, label }) => <label key={key} className="wa-check"><input type="checkbox" checked={may[key] ?? false} onChange={(event) => setMay({ ...may, [key]: event.target.checked })} /><span>{label}</span></label>)}</div></div>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || (!field && !name.trim())}>{busy ? 'Saving…' : field ? 'Save' : 'Add field'}</Button></div>
       </form>

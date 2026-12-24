@@ -33,6 +33,7 @@ import {
   type RunEnd,
   type StartedRun,
 } from '../on-demand/run.js';
+import { counted, sampleFailed, sampleStopped } from '../on-demand/words.js';
 import { catalogPricing } from '../pricing.js';
 
 /**
@@ -288,13 +289,12 @@ export async function previewFieldFill(deps: FieldFillDeps, input: {
       }
     });
     if (result.stopped !== undefined) {
-      sampleNoteText = `The sample stopped early: ${result.stoppedDetail ?? result.stopped}. The sample is paid from the daily cap; a started run has its own limit.`;
+      sampleNoteText = sampleStopped(result.stoppedDetail ?? result.stopped);
     } else if (result.providerErrors > 0) {
-      sampleNoteText = `The model call failed for ${result.providerErrors} of the ${scope.first.length} sample notes. `
-        + 'The Curator\'s log has the reason; check the fieldGuessModel setting and its provider.';
+      sampleNoteText = sampleFailed(result.providerErrors, scope.first.length, 'nodes', 'fieldGuessModel');
     } else if (meter.calls() + meter.failed() < scope.first.length) {
-      sampleNoteText = `${scope.first.length - meter.calls()} of the ${scope.first.length} sample notes gave no result`
-        + `${result.ledgerSkips > 0 ? ' (some were already asked with this model and are unchanged)' : ''}.`;
+      sampleNoteText = `${scope.first.length - meter.calls()} of the ${scope.first.length} sampled nodes gave no result`
+        + `${result.ledgerSkips > 0 ? ' (some were already tried with this model, and are unchanged)' : ''}.`;
     }
   }
 
@@ -307,9 +307,9 @@ export async function previewFieldFill(deps: FieldFillDeps, input: {
       fields: scope.fields,
       replace_invalid: replaces,
       invalid_values_note: invalid === 0 ? null : replaces
-        ? `${invalid} value(s) fail their field's type and would be replaced where the note gives a value. A sample note shows the value now there under "replaces". ${REPLACED_UNDO}`
-        : `${invalid} value(s) fail their field's type (a date field holding "TBD", say) and are left as they are. `
-          + 'Pass replace_invalid: true to have them replaced where the note gives a value.',
+        ? `${counted(invalid, 'value')} ${invalid === 1 ? "doesn't" : "don't"} fit the field type and will be replaced where the node's text gives one. The sample shows the current value under "replaces". ${REPLACED_UNDO}`
+        : `${counted(invalid, 'value')} ${invalid === 1 ? "doesn't" : "don't"} fit the field type (such as "TBD" in a date field) and will stay. `
+          + 'Pass replace_invalid: true to replace such values where the node\'s text gives one.',
       model,
       provider,
       sample,
@@ -469,7 +469,7 @@ export function fieldFillStatus(deps: Pick<FieldFillDeps, 'db'>, runId?: string)
  * What undo does for a run that replaced values, said where replacing is offered. Text the
  * Engine had refused for the field's type is in its undo snapshot too (Engine #656).
  */
-export const REPLACED_UNDO = 'Undo puts every replaced value back as it was, text typed into the note included.';
+export const REPLACED_UNDO = 'Undo puts every replaced value back as it was, including text typed into the node.';
 
 export type FieldFillUndo = OnDemandUndo;
 

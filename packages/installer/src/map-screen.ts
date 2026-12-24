@@ -112,9 +112,9 @@ export function renderMapScreen(vault: VaultPlan, plan: StructurePlan, options: 
 /** How Vault tells what kind a note is: a line at the top, folders, both, or neither. */
 function typingLines(plan: StructurePlan): string[] {
   const { type_field: field, folder_rules: rules } = plan.spec;
-  const lines = ['What kind a note is'];
+  const lines = ['Note types'];
   if (plan.source === 'none' || plan.analysis === null) {
-    return [...lines, ...wrap('Not set: your notes stay as they are, without kinds.', '  ')];
+    return [...lines, ...wrap('Not set: your notes stay as they are, without a type.', '  ')];
   }
   // The value most notes have, as an example.
   const sample = plan.analysis.proposal.type_assignment.type_field_values
@@ -148,7 +148,7 @@ function typingLines(plan: StructurePlan): string[] {
 function kindsFoundLines(plan: StructurePlan, notes: number): string[] {
   const schemas = plan.analysis?.proposal.schemas ?? [];
   if (schemas.length === 0) {
-    return ['Kinds found: none, so no note gets a kind.', ...(notes > 0 ? wrap(sortingAfterInstall(notes), '  ') : [])];
+    return ['Types found: none, so no note gets a type.', ...(notes > 0 ? wrap(sortingAfterInstall(notes), '  ') : [])];
   }
   const kinds = [...schemas].sort((left, right) =>
     right.evidence.typed_documents - left.evidence.typed_documents || left.name.localeCompare(right.name));
@@ -156,17 +156,17 @@ function kindsFoundLines(plan: StructurePlan, notes: number): string[] {
   const more = kinds.length - shown.length;
   const untyped = notes - (plan.analysis?.coverage.typed_files ?? 0);
   return [
-    `Kinds found (${kinds.length}), with their number of notes`,
+    `Types found (${kinds.length}), with their number of notes`,
     ...wrap(`${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}.`, '  '),
     ...(untyped > 0
-      ? wrap(`${count(untyped, 'note')} with no kind ${untyped === 1 ? 'stays as it is' : 'stay as they are'}. ${sortingAfterInstall(untyped)}`, '  ')
+      ? wrap(`${count(untyped, 'note')} with no type ${untyped === 1 ? 'stays as it is' : 'stay as they are'}. ${sortingAfterInstall(untyped)}`, '  ')
       : []),
   ];
 }
 
 /** Each special kind, what Vault does with it, and what is off when it is none. */
 function designatedKindLines(plan: StructurePlan): string[] {
-  const lines = ['Kinds Remembrancer gives extra help'];
+  const lines = ['Types Remembrancer gives extra help'];
   for (const role of ROLES) {
     const type = plan.roles[role];
     const label = `  ${`${PLURALS[role]}:`.padEnd(11)}`;
@@ -176,7 +176,7 @@ function designatedKindLines(plan: StructurePlan): string[] {
       continue;
     }
     const schema = plan.analysis?.proposal.schemas.find(candidate => candidate.name === type);
-    const from = schema ? `(${count(schema.evidence.typed_documents, 'note')})` : '(a new kind, created with no notes yet)';
+    const from = schema ? `(${count(schema.evidence.typed_documents, 'note')})` : '(a new type, created with no notes yet)';
     lines.push(...wrap(`${type} ${from}`, label, indent), ...wrap(`${capitalize(KIND_USES[role])}.`, indent));
   }
   return lines;
@@ -235,8 +235,8 @@ function journalWords(plan: StructurePlan): string {
   const type = plan.journalType;
   const schema = plan.analysis?.proposal.schemas.find(candidate => candidate.name === type);
   if (schema) return `${type} (${count(schema.evidence.typed_documents, 'note')}). It adds one note a month.`;
-  if (plan.starterTypes.some(starter => starter.name === type)) return `${type}, a new kind. It adds one note a month.`;
-  return `${type}, a new kind Curator creates when it first writes, one note a month.`;
+  if (plan.starterTypes.some(starter => starter.name === type)) return `${type}, a new type. It adds one note a month.`;
+  return `${type}, a new type Curator creates when it first writes, one note a month.`;
 }
 
 function warningLines(warnings: readonly string[]): string[] {

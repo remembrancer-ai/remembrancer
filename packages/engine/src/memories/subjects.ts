@@ -27,8 +27,8 @@ import { getVaultSettings } from '../settings/vault.js';
  */
 
 /** How a subject was set: by an MCP caller, by the owner editing the memory note, by the
- *  subject backfill matching names in the memory's text (`subject-backfill.ts`), or by the
- *  Curator's model pass over what the backfill left (`subject-pass.ts`). */
+ *  free match of names in the memory's text (`subject-match.ts`), or by the
+ *  Curator's model pass over what that left (`subject-pass.ts`). */
 export type SubjectSetBy = 'tool' | 'owner' | 'match' | 'model';
 
 /** A memory's subject as callers see it. */

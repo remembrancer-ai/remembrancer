@@ -16,12 +16,12 @@ it('runs the free check over the Curator, and closes its connection when closed'
     onRegistered: vi.fn(), onOpenWiki: vi.fn(), connect: vi.fn(async () => conn as unknown as EngineConnection) });
   document.body.append(modal.contentEl);
   await act(async () => { modal.open(); });
-  await screen.findByRole('button', { name: 'Create project wiki (paid)' });
+  await screen.findByRole('button', { name: 'Create wiki' });
   expect(conn.call.mock.calls.map(([req]) => req)).toEqual([
     { name: 'curator-status', arguments: { project: 'Project' } },
     { name: 'create-project-wiki', arguments: { project: 'Clients/Project.md', dry_run: true } },
   ]);
-  await act(async () => { screen.getByRole('button', { name: 'Close' }).click(); });
+  await act(async () => { screen.getByRole('button', { name: 'Cancel' }).click(); });
   expect(conn.close).toHaveBeenCalled();
   expect(modal.contentEl.textContent).toBe('');
   modal.contentEl.remove();
@@ -41,11 +41,11 @@ it('asks for everything in the one start, so closing it right after confirming l
     onRegistered, onOpenWiki: vi.fn(), connect });
   document.body.append(modal.contentEl);
   await act(async () => { modal.open(); });
-  const create = await screen.findByRole('button', { name: 'Create project wiki (paid)' });
-  expect(modal.contentEl.textContent).toContain('This wiki is paused. Creating it also runs its first build, once');
+  const create = await screen.findByRole('button', { name: 'Create wiki' });
+  expect(modal.contentEl.textContent).toContain('This wiki is paused. It is built this once and stays paused.');
   fireEvent.click(create);
-  await screen.findByText(/^Queued in Curator\. You can close this/);
-  await screen.findByText('It starts when the memory sweep finishes.');
+  await screen.findByText(/^Queued\. You can close this/);
+  await screen.findByText('It starts after collecting facts from your notes.');
   expect(conn.call.mock.calls.map(([req]) => req).filter(req => req.name !== 'curator-status')).toEqual([
     { name: 'create-project-wiki', arguments: { project: 'Clients/Project.md', dry_run: true } },
     { name: 'create-project-wiki', arguments: { project: 'Clients/Project.md', build_if_paused: true } },

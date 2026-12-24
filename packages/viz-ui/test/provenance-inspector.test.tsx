@@ -170,7 +170,7 @@ it('groups sources by how they were used and keeps exact metadata in technical d
   expect(within(listed).getByRole('button', { name: 'Task B' })).toBeTruthy();
   expect(within(listed).getByText(/task list · most active/)).toBeTruthy();
   expect(screen.getByText('Memoranda').closest('details')).toBeTruthy();
-  const internal = screen.getByText('Instructions & format').closest('details')!;
+  const internal = screen.getByText('Instructions').closest('details')!;
   expect(within(internal).getByText('Curator instructions')).toBeTruthy();
   // One note read, one listed and one memory: three traceable sources.
   expect(within(screen.getByRole('group', { name: 'Sources' })).getByText('3', { selector: '.vp-flair' })).toBeTruthy();
@@ -179,7 +179,7 @@ it('groups sources by how they were used and keeps exact metadata in technical d
   expect(details.open).toBe(false);
   fireEvent.click(screen.getByText('Technical details'));
   expect(screen.getByText('out', { selector: 'code' })).toBeTruthy();
-  expect(screen.getByText(/All recorded direct sources were checked/)).toBeTruthy();
+  expect(screen.getByText(/All of its sources were checked/)).toBeTruthy();
 });
 
 it('leads with changed sources and loads changed memory text without a click', async () => {
@@ -199,13 +199,13 @@ it('leads with changed sources and loads changed memory text without a click', a
     );
   });
   expect(await screen.findByText('3 sources changed')).toBeTruthy();
-  expect(within(statusRow('This page')).getByText(/This page doesn't reflect them yet\./)).toBeTruthy();
+  expect(within(statusRow('This page')).getByText(/The next build picks up the changes\./)).toBeTruthy();
   const changed = screen.getByRole('group', { name: 'Changed since this build' });
   expect(within(changed).getByRole('button', { name: 'Meeting A' })).toBeTruthy();
   expect(within(changed).getByText('Task B')).toBeTruthy();
   expect(within(changed).getByText('deleted since')).toBeTruthy();
   expect(await within(changed).findByText('Memory number 9 is true.')).toBeTruthy();
-  expect(within(changed).queryByRole('button', { name: 'Show captured text' })).toBeNull();
+  expect(within(changed).queryByRole('button', { name: 'Show text' })).toBeNull();
 });
 
 it('loads memory text when the memories group is opened', async () => {
@@ -302,7 +302,7 @@ it('marks an older build and offers the latest instead of judging it stale', asy
       );
     return defaultCall(req);
   }, { preferredOutputId: 'older' });
-  expect(await screen.findByText('Viewing an older build')).toBeTruthy();
+  expect(await screen.findByText('Older build')).toBeTruthy();
   expect(within(statusRow('This page')).getByText(/ Replaced /)).toBeTruthy();
   expect(screen.queryByText(/Up to date/)).toBeNull();
   expect(screen.queryByRole('group', { name: 'Changed since this build' })).toBeNull();
@@ -319,29 +319,69 @@ it('reports a hand edit to the curator-written section', async () => {
       : defaultCall(req),
   );
   expect(await screen.findByText('Edited after this build')).toBeTruthy();
-  expect(within(statusRow('This page')).getByText(/^Curator's sections were changed by you or another tool\./)).toBeTruthy();
+  expect(within(statusRow('This page')).getByText(/^The Curator's sections were edited\./)).toBeTruthy();
 });
 
-it('opens "Pages built from this note" for a note with no build record', async () => {
+it('shows "Pages built from this node" for a node with no build record', async () => {
   renderInspector((req) =>
     req.arguments.select === 'node'
       ? Promise.resolve(env({ select: 'node', outputs: [], current_provenance: 'unknown_legacy', next_cursor: null }))
       : defaultCall(req),
   { hasImpactTool: true });
-  expect(within(await findStatusRow('This note')).getByText('No build record')).toBeTruthy();
-  const impact = screen.getByRole('group', { name: 'Pages built from this note' }) as HTMLDetailsElement;
+  expect(within(await findStatusRow('This node')).getByText('No build record')).toBeTruthy();
+  const impact = await screen.findByRole('group', { name: 'Pages built from this node' }) as HTMLDetailsElement;
   expect(impact.open).toBe(true);
 });
 
-it('reads nothing for "Pages built from this note" until it is opened, and opens it on request', async () => {
+it('leaves "Pages built from this node" out when no page was (#951)', async () => {
+  const calls: string[] = [];
+  renderInspector((req) => {
+    calls.push(req.name);
+    if (req.name === 'find-affected-outputs')
+      return Promise.resolve(env({ as_of: '2026-09-20T12:00:00Z', outputs: [], comparisons: 0, next_cursor: null, truncated: false, coverage: 'captured_direct_dependencies_only' }));
+    return req.arguments.select === 'node'
+      ? Promise.resolve(env({ select: 'node', outputs: [], current_provenance: 'unknown_legacy', next_cursor: null }))
+      : defaultCall(req);
+  }, { hasImpactTool: true });
+  await findStatusRow('This node');
+  await waitFor(() => expect(calls).toContain('find-affected-outputs'));
+  await settle();
+  expect(screen.queryByRole('group', { name: 'Pages built from this node' })).toBeNull();
+  // Asked for, it says so instead of staying away.
+  fireEvent.click(screen.getByRole('button', { name: 'Pages built from this node' }));
+  expect(await screen.findByText('No wiki page was built from this.')).toBeTruthy();
+  expect(screen.getByRole('group', { name: 'Pages built from this node' })).toBeTruthy();
+});
+
+it('keeps a request for "Pages built from this node" made before the host knows the node, and only for that node', async () => {
+  const call: CallFn = (req) => defaultCall(req);
+  const at = (id: string | null, focusImpact: number) => (
+    <VizClientProvider call={call}>
+      <ProvenanceInspector target={id ? { nodeId: id, title: id, path: `${id}.md` } : null} targetError={null}
+        connectionKey={1} hasInspectionTool hasImpactTool focusImpact={focusImpact} onOpenNode={async () => {}} />
+    </VizClientProvider>
+  );
+  const section = () => document.querySelector('details[aria-label="Pages built from this node"]');
+  const view = render(at('home', 0));
+  await screen.findByText(/^\d+ sources? changed$/);
+  view.rerender(at(null, 1)); // Obsidian's command: asked, and the note still being looked up
+  await settle();
+  view.rerender(at('home', 1));
+  await waitFor(() => expect(section()).toBeTruthy());
+  view.rerender(at(null, 1));
+  await settle();
+  view.rerender(at('home', 1));
+  await screen.findByText(/^\d+ sources? changed$/);
+  expect(section()).toBeNull();
+});
+
+it('leaves "Pages built from this node" out of a wiki page until it is asked for', async () => {
   const calls: string[] = [];
   const call: CallFn = (req) => { calls.push(req.name); return defaultCall(req); };
   const target = { nodeId: 'home', title: 'Home', path: 'Home.md' };
   const view = renderInspector(call, { hasImpactTool: true, target });
   await screen.findByText(/^\d+ sources? changed$/);
-  const impact = screen.getByRole('group', { name: 'Pages built from this note' }) as HTMLDetailsElement;
-  expect(impact.open).toBe(false);
-  expect(impact.querySelector('.vp-section-body')).toBeNull();
+  expect(document.querySelector('details[aria-label="Pages built from this node"]')).toBeNull();
   expect(calls).not.toContain('find-affected-outputs');
   view.rerender(
     <VizClientProvider call={call}>
@@ -349,8 +389,8 @@ it('reads nothing for "Pages built from this note" until it is opened, and opens
         connectionKey={1} hasInspectionTool hasImpactTool focusImpact={1} onOpenNode={async () => {}} />
     </VizClientProvider>,
   );
-  await waitFor(() => expect(impact.open).toBe(true));
-  expect(impact.querySelector('.vp-section-body')).toBeTruthy();
+  const impact = await screen.findByRole('group', { name: 'Pages built from this node' }) as HTMLDetailsElement;
+  expect(impact.open).toBe(true);
 });
 
 it('offers an on-demand rebuild only when Engine says the build is eligible', async () => {
@@ -455,11 +495,11 @@ describe('the wiki card on a project wiki page (#545)', () => {
     expect(screen.getByText('Wiki home')).toBeTruthy();
     expect(screen.getByText(/^Home of the wiki for/).textContent).toBe('Home of the wiki for Project Alpha Project ');
     const wikiRow = within(await findStatusRow('Wiki'));
-    expect(await wikiRow.findByText('Behind')).toBeTruthy();
-    expect(wikiRow.getByText(/^Notes have changed since its .+ build\.$/)).toBeTruthy();
+    expect(await wikiRow.findByText('Out of date')).toBeTruthy();
+    expect(wikiRow.getByText(/^Its sources have changed since its .+ build\.$/)).toBeTruthy();
     expect(region.getByText('Last full build')).toBeTruthy();
-    expect(region.getByText('est. $0.420')).toBeTruthy();
-    expect(region.getByText('$0.750 of $1.00 left')).toBeTruthy();
+    expect(region.getByText('$0.42')).toBeTruthy();
+    expect(region.getByText('$0.75 of $1.00 left')).toBeTruthy();
     expect(region.getByRole('meter').getAttribute('aria-valuenow')).toBe('75');
     expect(lookup).toHaveBeenCalledWith({ title: 'Project Alpha', nodeId: 'alpha' });
     // The build trace is still there, below the wiki, and the wiki rebuild is offered once.
@@ -490,7 +530,7 @@ describe('the wiki card on a project wiki page (#545)', () => {
       name: 'get-node', arguments: { node_id: 'home', include_embeds: false, include_wiki_changes: true },
     }));
     const region = within(await card());
-    fireEvent.click(region.getByText('What changed since the last build'));
+    fireEvent.click(region.getByText('Changes since the last build'));
     expect(region.getByText('New meeting')).toBeTruthy();
     fireEvent.click(region.getByRole('button', { name: 'Weekly sync' }));
     await waitFor(() => expect(opened).toHaveBeenCalledWith('sync', expect.any(Function)));
@@ -503,7 +543,7 @@ describe('the wiki card on a project wiki page (#545)', () => {
     const region = within(await card());
     expect(screen.getByText('Wiki page')).toBeTruthy();
     expect(screen.getByText(/^Page in/).textContent).toBe('Page in Project Alpha wiki Project ');
-    expect(await within(statusRow('Wiki')).findByText('Behind')).toBeTruthy();
+    expect(await within(statusRow('Wiki')).findByText('Out of date')).toBeTruthy();
     fireEvent.click(region.getByRole('button', { name: 'Open wiki home' }));
     await waitFor(() => expect(opened).toHaveBeenCalledWith('home', expect.any(Function)));
   });
@@ -521,7 +561,7 @@ describe('the wiki card on a project wiki page (#545)', () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
     expect(api.setPaused).toHaveBeenCalledWith('Project Alpha', true);
-    expect(region.getByText('Off. This wiki changes only when you rebuild it.')).toBeTruthy();
+    expect(region.getByText('Off: this wiki changes only when you rebuild it.')).toBeTruthy();
     expect(region.getByText('Scheduled builds are off.', { selector: '[role="status"]' })).toBeTruthy();
     // The home's status is read again: the Curator stamps paused on it.
     await waitFor(() => expect(homeReads()).toBe(initial + 1));
@@ -537,7 +577,7 @@ describe('the wiki card on a project wiki page (#545)', () => {
       onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: api });
     const region = within(await card());
     fireEvent.click(await scheduled(region));
-    expect(await region.findByText(/^Couldn't turn scheduled builds off\./)).toBeTruthy();
+    expect(await region.findByText(/^Scheduled builds couldn't be turned off\./)).toBeTruthy();
     expect((await scheduled(region)).getAttribute('aria-checked')).toBe('true');
   });
 
@@ -573,8 +613,8 @@ describe('the wiki card on a project wiki page (#545)', () => {
     await card();
     const failedRow = within(statusRow('Wiki'));
     expect(await failedRow.findByText('Last build failed')).toBeTruthy();
-    expect(failedRow.getByRole('alert').textContent).toMatch(/^.+: the home model timed out$/);
-    expect(failedRow.getByRole('button', { name: 'Retry the wiki build… (paid)' })).toBeTruthy();
+    expect(failedRow.getByRole('alert').textContent).toMatch(/^.+: The model’s provider didn’t answer\.$/);
+    expect(failedRow.getByRole('button', { name: 'Try again: build the whole wiki (paid)' })).toBeTruthy();
   });
 
   it('finds a renamed home by its links, from a sub-page and from the root note', async () => {
@@ -588,7 +628,7 @@ describe('the wiki card on a project wiki page (#545)', () => {
       renderInspector(wikiEngine(renamed, nodeId === 'sub'), { target: { nodeId, title: nodeId, path: `${nodeId}.md` },
         onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: controlApi(curatorStatus('Project Alpha')), onOpenNode: opened });
       const region = within(await card());
-      expect(await within(statusRow('Wiki')).findByText('Behind')).toBeTruthy();
+      expect(await within(statusRow('Wiki')).findByText('Out of date')).toBeTruthy();
       fireEvent.click(region.getByRole('button', { name: 'Open wiki home' }));
       await waitFor(() => expect(opened).toHaveBeenLastCalledWith('home', expect.any(Function)));
       cleanup();
@@ -602,14 +642,14 @@ describe('the wiki card on a project wiki page (#545)', () => {
     const region = within(await card());
     await waitFor(() => expect(region.queryByRole('status')).toBeNull());
     expect(within(statusRow('Wiki')).getByText('Building now')).toBeTruthy();
-    expect(within(statusRow('Wiki')).getByText('A scheduled build is running.')).toBeTruthy();
+    expect(within(statusRow('Wiki')).getByText('This is a scheduled build.')).toBeTruthy();
   });
 
   it('says what to set up when no Curator is configured, and shows no card', async () => {
     renderInspector(wikiEngine(nodes, true), { target: { nodeId: 'home', title: 'Project Alpha Wiki', path: 'Project Alpha Wiki.md' },
       onRebuildWiki: vi.fn(), findWiki: vi.fn(async () => null) });
     expect(await within(await findStatusRow('Wiki')).findByText('Status unavailable')).toBeTruthy();
-    expect(within(statusRow('Wiki')).getByText(/^Connect Curator in the plugin settings/)).toBeTruthy();
+    expect(within(statusRow('Wiki')).getByText(/^Connect the Curator in the plugin settings/)).toBeTruthy();
     expect(screen.queryByRole('group', { name: 'Wiki' })).toBeNull();
   });
 });
@@ -628,10 +668,10 @@ describe('a project wiki\'s home before its first build, which has no build reco
     expect(await within(statusRow('Wiki')).findByText('Not built yet')).toBeTruthy();
     expect(region.getByText('None yet')).toBeTruthy();
     expect(within(statusRow('This page')).getByText('No build record')).toBeTruthy();
-    expect(within(statusRow('This page')).getByText(/^The wiki hasn’t been built yet/)).toBeTruthy();
+    expect(within(statusRow('This page')).getByText(/^The wiki isn’t built yet/)).toBeTruthy();
     // Not the topic wording, nor the plain note's: no single-page rebuild.
     expect(screen.queryByText(/topic wiki/i)).toBeNull();
-    expect(screen.queryByRole('group', { name: 'This note status' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'This node status' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Rebuild this page… (paid)' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Rebuild the whole wiki… (paid)' }));
     expect(rebuild).toHaveBeenCalledWith('Project Alpha');
@@ -641,7 +681,7 @@ describe('a project wiki\'s home before its first build, which has no build reco
   it('asks nothing and offers no rebuild in an inspector that cannot rebuild', async () => {
     const find = vi.fn(async () => ({ name: 'Project Alpha', kind: 'project' as const }));
     renderInspector(wikiEngine(nodes), { findWiki: find });
-    await findStatusRow('This note');
+    await findStatusRow('This node');
     await settle();
     expect(find).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Rebuild the whole wiki… (paid)' })).toBeNull();
@@ -658,13 +698,13 @@ describe('a topic wiki page, which has no build records (#425)', () => {
     renderInspector(wikiEngine(nodes), { onRebuildWiki: rebuild, findWiki: find, wikiApi: controlApi(status) });
     const region = within(await card());
     expect(screen.getByText('Wiki home')).toBeTruthy();
-    expect(await region.findByText('Its source notes, plus the top web results for the topic.')).toBeTruthy();
+    expect(await region.findByText('Your notes and the web')).toBeTruthy();
     expect(screen.getByText(/^Home of the wiki for/).textContent).toMatch(/^Home of the wiki for Tidal Power Topic\s+Web$/);
     expect(within(statusRow('Wiki')).getByText('Paused')).toBeTruthy();
     expect(find).toHaveBeenCalledWith({ title: 'Tidal Power', nodeId: 'root' });
-    expect(within(statusRow('This page')).getByText('No build of its own')).toBeTruthy();
-    expect(screen.getByText(/^Topic wikis rebuild as a whole/)).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'This note status' })).toBeNull();
+    expect(within(statusRow('This page')).getByText('Built with its wiki')).toBeTruthy();
+    expect(screen.getByText(/^The pages of a topic wiki are always built together/)).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'This node status' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Rebuild this page… (paid)' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Rebuild the whole wiki… (paid)' }));
     expect(rebuild).toHaveBeenCalledWith('Tidal Power');
@@ -673,7 +713,7 @@ describe('a topic wiki page, which has no build records (#425)', () => {
   it('keeps the plain message when Curator says the page is no registered wiki\'s', async () => {
     const find = vi.fn(async () => null);
     renderInspector(wikiEngine(nodes), { onRebuildWiki: vi.fn(), findWiki: find, wikiApi: controlApi(status) });
-    expect(within(await findStatusRow('This note')).getByText('No build record')).toBeTruthy();
+    expect(within(await findStatusRow('This node')).getByText('No build record')).toBeTruthy();
     await settle();
     expect(find).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Rebuild the whole wiki… (paid)' })).toBeNull();
@@ -685,9 +725,9 @@ it('says when Curator can\'t be reached to find the wiki, and doesn\'t call the 
   const find = vi.fn(async () => { throw Error('Curator down'); });
   renderInspector(wikiEngine([wikiNode('note', 'Kickoff')]), { target: { nodeId: 'note', title: 'Kickoff', path: 'Kickoff.md' },
     onRebuildWiki: vi.fn(), findWiki: find, wikiApi: controlApi(curatorStatus('x')), onCreateProjectWiki: vi.fn() });
-  expect(await screen.findByText(/^Couldn’t reach Curator to find this note’s wiki\./)).toBeTruthy();
+  expect(await screen.findByText(/^The Curator didn’t answer\./)).toBeTruthy();
   expect(screen.queryByText('Not part of a wiki')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Create project wiki…' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Start a wiki…' })).toBeNull();
 });
 
 describe('a note that is no wiki page (#545)', () => {
@@ -699,15 +739,15 @@ describe('a note that is no wiki page (#545)', () => {
       wikiApi: controlApi(curatorStatus('Project Alpha')), onOpenNode: opened, hasImpactTool: true, onCreateProjectWiki: vi.fn() });
     const region = within(await card());
     expect(find).toHaveBeenCalledWith({ title: 'Project Alpha', nodeId: 'alpha' });
-    expect(screen.getByText('Project note')).toBeTruthy();
+    expect(screen.getByText('Project', { selector: '.vp-kicker' })).toBeTruthy();
     expect(screen.getByText(/^Has a wiki/)).toBeTruthy();
     expect(await within(statusRow('Wiki')).findByText('Up to date')).toBeTruthy();
-    expect(within(statusRow('Wiki')).getByText(/^Its notes haven't changed since its .+ build\.$/)).toBeTruthy();
+    expect(within(statusRow('Wiki')).getByText(/^Nothing it is built from has changed since its .+ build\.$/)).toBeTruthy();
     // Its own page row is absent: the root note isn't a page of the wiki.
     expect(screen.queryByRole('group', { name: 'This page status' })).toBeNull();
-    expect((screen.getByRole('group', { name: 'Pages built from this note' }) as HTMLDetailsElement).open).toBe(true);
+    expect((await screen.findByRole('group', { name: 'Pages built from this node' }) as HTMLDetailsElement).open).toBe(true);
     expect(screen.queryByText('Not part of a wiki')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Create project wiki…' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start a wiki…' })).toBeNull();
     fireEvent.click(region.getByRole('button', { name: 'Open wiki home' }));
     await waitFor(() => expect(opened).toHaveBeenCalledWith('home', expect.any(Function)));
   });
@@ -718,13 +758,12 @@ describe('a note that is no wiki page (#545)', () => {
       onRebuildWiki: vi.fn(), findWiki: vi.fn(async () => null), wikiApi: controlApi(curatorStatus('x')),
       onCreateProjectWiki: project, onCreateTopicWiki: topic, hasImpactTool: true });
     expect(await screen.findByText('Not part of a wiki')).toBeTruthy();
-    expect(screen.getByText('Note')).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'This note status' })).toBeNull();
+    expect(screen.getByText('Node', { selector: '.vp-kicker' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'This node status' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Status' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Create project wiki…' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create topic wiki…' }));
-    expect([project, topic].map((f) => f.mock.calls.length)).toEqual([1, 1]);
-    expect((screen.getByRole('group', { name: 'Pages built from this note' }) as HTMLDetailsElement).open).toBe(true);
+    // One button: a project gets its project wiki, anything else a topic wiki (#951).
+    fireEvent.click(screen.getByRole('button', { name: 'Start a wiki…' }));
+    expect([project, topic].map((f) => f.mock.calls.length)).toEqual([1, 0]);
   });
 });
 
@@ -747,9 +786,9 @@ it('hides navigation for a missing source while retaining text and restores navi
   // Each step settles inside act instead of polling against findBy's 1 s timeout,
   // which a loaded full-suite run exceeded (#314). The fixture answers at once.
   await settle();
-  expect(screen.getByRole('button', { name: 'Show captured text' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Show text' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Source' })).toBeNull();
-  await settle(() => fireEvent.click(screen.getByRole('button', { name: 'Show captured text' })));
+  await settle(() => fireEvent.click(screen.getByRole('button', { name: 'Show text' })));
   expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
   missing = false;
   await settle(() => fireEvent.click(screen.getByRole('button', { name: 'Check again' })));
@@ -818,7 +857,7 @@ it('retries a failed source page using its original cursor without refreshing', 
   // The second page loads by itself; its failure leaves a retry, not a refresh.
   expect((await screen.findByRole('alert')).textContent).toContain('Temporary page failure');
   expect(screen.getByText('Checked 1 source so far')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry loading sources' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(screen.queryByRole('alert')).toBeNull();
   await act(async () =>
     next.resolve(env(withInputs([note('second', 'Second source', 'formatted-node-body-prefix:v1', 'changed')]))),
@@ -846,7 +885,7 @@ it('retries a failed history page using its original cursor without refreshing',
   });
   fireEvent.click(await screen.findByRole('button', { name: 'Show older builds' }));
   expect((await screen.findByRole('alert')).textContent).toContain('Temporary page failure');
-  fireEvent.click(screen.getByRole('button', { name: 'Retry older builds' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('button', { name: 'Show older builds' })).toHaveProperty('disabled', true);
   await act(async () =>
@@ -863,7 +902,7 @@ it('renders retained text literally and keeps the target pinned when opening a s
   const open = vi.fn(async (_id: string, _isCurrent?: () => boolean) => {});
   const { container } = renderInspector(defaultCall, { onOpenNode: open });
   await settle();
-  await settle(() => fireEvent.click(screen.getByRole('button', { name: 'Show captured text' })));
+  await settle(() => fireEvent.click(screen.getByRole('button', { name: 'Show text' })));
   expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
   expect(container.querySelector('img')).toBeNull();
   fireEvent.click(screen.getAllByRole('button', { name: 'Source' })[0]!);
@@ -900,7 +939,7 @@ it('shows a listed source as the lines that mention it', async () => {
     return Promise.resolve(env(withInputs([note('s', 'Sync with Dan', 'timeline-projection:v1')])));
   });
   const group = (await screen.findByText('Listed')).closest('details')!;
-  fireEvent.click(within(group).getByRole('button', { name: 'Show captured text' }));
+  fireEvent.click(within(group).getByRole('button', { name: 'Show text' }));
   expect(await within(group).findByText('2026-10-21 — Sync with Dan (meeting)')).toBeTruthy();
   expect(within(group).getByText(/In the timeline of dated tasks and meetings/)).toBeTruthy();
   expect(within(group).queryByText(/Other meeting/)).toBeNull();

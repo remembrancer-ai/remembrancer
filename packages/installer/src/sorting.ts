@@ -43,8 +43,8 @@ export function unsortedNotes(structure: { typed_notes: number; untyped_notes: n
 export function unsortedWords(unsorted: UnsortedNotes): string {
   const { untyped, notes } = unsorted;
   return untyped === notes
-    ? `None of your ${count(notes, 'note')} has a kind`
-    : `${untyped} of your ${count(notes, 'note')} ${untyped === 1 ? 'has' : 'have'} no kind`;
+    ? `None of your ${count(notes, 'note')} has a type`
+    : `${untyped} of your ${count(notes, 'note')} ${untyped === 1 ? 'has' : 'have'} no type`;
 }
 
 /** The review screen's line after the count of notes that get no kind. */

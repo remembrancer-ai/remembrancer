@@ -32,7 +32,7 @@ function SetOnAll({ row, fix, from, onClose }: { row: CleanupRow; fix: Fix; /** 
   const next = (event: FormEvent): void => {
     event.preventDefault();
     const parsed = parseDefault(typed, about.data?.field_type ?? 'string');
-    if (parsed === undefined || parsed === null) { setError('That isn’t a value this field can hold.'); return; }
+    if (parsed === undefined || parsed === null) { setError('That value doesn’t fit this field.'); return; }
     setValue(parsed);
   };
   const choices = about.data?.enum_values;
@@ -41,7 +41,7 @@ function SetOnAll({ row, fix, from, onClose }: { row: CleanupRow; fix: Fix; /** 
       <form className="wa-form" onSubmit={next}>
         <label><span>{fix.field}</span>{choices ? <select className="wa-select" value={typed} onChange={(event) => setTyped(event.target.value)}><option value="">Pick one</option>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select> : <input className="wa-input" value={typed} onChange={(event) => setTyped(event.target.value)} />}</label>
         {error && <Trouble>{error}</Trouble>}
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={!typed.trim()}>Look first</Button></div>
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={!typed.trim()}>Preview</Button></div>
       </form>
     </Dialog>
   );
@@ -63,7 +63,7 @@ function RowNotes({ row }: { row: string }) {
 
 /** Where a row is worked on, when a tab of its own does that. */
 const TAB: Record<string, { tab: string; label: string }> = {
-  untyped: { tab: 'types', label: 'Give them types' }, 'no-date': { tab: 'dates', label: 'Find dates' }, 'missing-notes': { tab: 'missing', label: 'Create notes' }, duplicates: { tab: 'alike', label: 'Compare them' },
+  untyped: { tab: 'types', label: 'Give them types' }, 'no-date': { tab: 'dates', label: 'Find dates' }, 'missing-notes': { tab: 'missing', label: 'Create nodes' }, duplicates: { tab: 'alike', label: 'Compare them' },
 };
 
 function ReportRow({ row, open }: { row: CleanupRow; open: boolean }) {
@@ -77,13 +77,13 @@ function ReportRow({ row, open }: { row: CleanupRow; open: boolean }) {
   // A value no map or list knows is rewritten one value at a time; an empty field can take one for all.
   const unknown = row.id.endsWith('-unknown');
   return (
-    <Card title={row.title} className={open ? 'is-target' : ''} actions={<><span className="wa-dim">{counted(row.notes, 'note')}{row.out_of !== undefined && ` of ${count(row.out_of)}`}</span><Button pressed={notes} onClick={() => setNotes(!notes)}>{notes ? 'Hide notes' : 'Notes'}</Button>
+    <Card title={row.title} className={open ? 'is-target' : ''} actions={<><span className="wa-dim">{counted(row.notes, 'node')}{row.out_of !== undefined && ` of ${count(row.out_of)}`}</span><Button pressed={notes} onClick={() => setNotes(!notes)}>{notes ? 'Hide nodes' : 'Nodes'}</Button>
       {tab && <Button look="primary" onClick={() => go(href('organize', tab.tab))}>{tab.label}</Button>}
       {fix && !unknown && <Button look="outline" onClick={() => setDialog('set')}>Set on all…</Button>}{fix && !unknown && session.curator && <Button look="primary" onClick={() => setDialog('fill')}>Fill from the text…</Button>}
-      {unknown && <ButtonLink look="primary" to={href('settings', 'vault')}>Say what they mean</ButtonLink>}</>}>
+      {unknown && <ButtonLink look="primary" to={href('settings', 'vault')}>Open vault map</ButtonLink>}</>}>
       <p className="wa-lede">{row.why}</p>
       {values.map((example) => (
-        <Row key={example.value} title={example.value} note={<>{counted(example.notes, 'note')}{example.mostly_on && ` · mostly ${example.mostly_on}`}</>}>
+        <Row key={example.value} title={example.value} note={<>{counted(example.notes, 'node')}{example.mostly_on && ` · mostly ${example.mostly_on}`}</>}>
           {row.id === 'unclaimed-fields' && example.mostly_on && <ButtonLink look="outline" to={href('schema', 'type', example.mostly_on)}>Open {example.mostly_on}</ButtonLink>}
           {unknown && fix && <Button look="outline" onClick={() => setDialog({ from: String(example.value) })}>Change it to…</Button>}
         </Row>
@@ -102,10 +102,10 @@ export function Report({ row }: { row: string | null }) {
   return (
     <Shown read={read}>{(report) => (
       <div className="wa-stack">
-        {report.rows.length === 0 && <Quiet>Everything it checks is in order.</Quiet>}
+        {report.rows.length === 0 && <Quiet>No problems found.</Quiet>}
         {[...report.rows].sort((a, b) => Number(b.id === row) - Number(a.id === row)).map((entry) => <ReportRow key={entry.id} row={entry} open={entry.id === row} />)}
-        {(report.clear?.length ?? 0) > 0 && <details className="wa-more"><summary>{counted(report.clear!.length, 'thing')} in order</summary>{report.clear!.map((entry) => <Row key={entry.id} icon="check" title={entry.title} />)}</details>}
-        {(report.not_checked?.length ?? 0) > 0 && <details className="wa-more"><summary>{counted(report.not_checked!.length, 'thing')} not checked</summary>{report.not_checked!.map((entry) => <Row key={entry.id} title={entry.title} note={entry.reason} />)}</details>}
+        {(report.clear?.length ?? 0) > 0 && <details className="wa-more"><summary>{counted(report.clear!.length, 'check')} passed</summary>{report.clear!.map((entry) => <Row key={entry.id} icon="check" title={entry.title} />)}</details>}
+        {(report.not_checked?.length ?? 0) > 0 && <details className="wa-more"><summary>{counted(report.not_checked!.length, 'check')} skipped</summary>{report.not_checked!.map((entry) => <Row key={entry.id} title={entry.title} note={entry.reason} />)}</details>}
       </div>
     )}</Shown>
   );

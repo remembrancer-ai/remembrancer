@@ -172,7 +172,7 @@ describe('which model each job uses (#568)', () => {
     const rows = table({ chat: { defaultModel: '[[Claude Sonnet 4.6]]' } });
     expect(row(rows, 'chat-replies')).toMatchObject({
       model: { title: 'Claude Sonnet 4.6' },
-      client_dependent: 'the chat app runs it only with an Anthropic key; without one, it uses the default model, or else the first enabled model it has a key for',
+      client_dependent: 'chat needs an Anthropic key for it; without one, it uses the default model, or else the first enabled model it has a key for',
     });
     expect(row(rows, 'chat-titles').client_dependent).toContain('without one, titles are made from the first message');
     expect(row(rows, 'board-requests').client_dependent).toContain('without one, the board composer reports an error');

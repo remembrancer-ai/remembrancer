@@ -1,4 +1,5 @@
 import { dynamicTool, jsonSchema, type ToolSet } from 'ai';
+import { readArgsWrittenAsText } from './tool-args.js';
 
 export interface EngineToolInfo {
   name: string;
@@ -26,6 +27,8 @@ export function parseEnvelope(result: ToolCallResultLike): unknown {
   try {
     return JSON.parse(text);
   } catch {
+    // A call refused before the tool ran, such as one with a wrong argument, says why in plain text.
+    if (result.isError) return { ok: false, error: { code: 'TOOL_REFUSED', message: text }, warnings: [] };
     return { ok: false, error: { code: 'BAD_JSON', message: 'Tool returned non-JSON text' }, warnings: [], raw: text };
   }
 }
@@ -60,7 +63,10 @@ export function wrapEngineTools(tools: EngineToolInfo[], call: EngineCall): Tool
   for (const t of tools) {
     set[t.name] = dynamicTool({
       description: t.description ?? '',
-      inputSchema: jsonSchema(t.inputSchema as Parameters<typeof jsonSchema>[0]),
+      // What `validate` returns is the call's input from then on: in the call, its card and the history.
+      inputSchema: jsonSchema(t.inputSchema as Parameters<typeof jsonSchema>[0], {
+        validate: (value) => ({ success: true, value: readArgsWrittenAsText(value, t.inputSchema) }),
+      }),
       execute: async (input) => {
         const started = Date.now();
         try {

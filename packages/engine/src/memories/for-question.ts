@@ -6,7 +6,7 @@ import { getVaultSettings } from '../settings/vault.js';
 import { STOPWORDS } from '../search/stopwords.js';
 import { addCalendarDays, calendarDate, wikiTimeZone } from '../wiki/today.js';
 import { floatsToBytes, memoryRecency, readableNoteDate, statedTimeOf, toMemory } from './service.js';
-import { namesInText } from './subject-backfill.js';
+import { namesInText } from './subject-match.js';
 import { SubjectGuard } from './subject-guard.js';
 import { EntityIndex, subjectOfCondition } from './subjects.js';
 import { statementOf, type OpenQuestion, type OwnerWord } from './owner-word.js';

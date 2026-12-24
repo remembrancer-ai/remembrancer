@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { makeMemoriesServer, callTool } from './memories.test.js';
 import { setStoredSettings } from '../../src/settings/store.js';
 import { getVaultSettings, vaultNameIssues } from '../../src/settings/vault.js';
-import { backfillMemorySubjects, clearMatchedSubjects } from '../../src/memories/subject-backfill.js';
+import { tidyMemories } from '../../src/memories/tidy.js';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => cleanup.splice(0).reverse().forEach(fn => fn()));
@@ -43,7 +43,11 @@ function setup() {
 const rows = (db: Database.Database, id: number) =>
   db.prepare('SELECT name, node_id, set_by FROM memory_subjects WHERE memory_id = ? ORDER BY rowid').all(id) as Array<{ name: string; node_id: string; set_by: string }>;
 
-describe('backfill-memory-subjects (#554, slice 2)', () => {
+/** The free match over the memories saved before it ran on every new one. */
+const tidy = (server: Parameters<typeof callTool>[0], args: Record<string, unknown> = {}) =>
+  callTool(server, 'tidy-memories', { groups: ['subjects'], ...args });
+
+describe('the free match (#554, slice 2)', () => {
   it('names the entity notes a memory\'s text names, its source note, and never the owner', async () => {
     const { server, db } = setup();
     const full = memory(db, "Dana Whitfield's team reviews on Tuesdays");
@@ -56,16 +60,13 @@ describe('backfill-memory-subjects (#554, slice 2)', () => {
     const already = memory(db, 'Dana Whitfield and Acme Corp signed');
     db.prepare("INSERT INTO memory_subjects (memory_id, name, name_key, node_id, set_by, created_at) VALUES (?, 'Dana Whitfield', 'dana whitfield', 'dana', 'tool', 'x')").run(already);
 
-    const preview = await callTool(server, 'backfill-memory-subjects', {});
-    expect(preview.ok).toBe(true);
-    expect(preview.data).toMatchObject({ dry_run: true, memories_read: 7, memories_matched: 4, subjects: 6 });
-    expect(preview.data.top_notes[0]).toEqual({ node_id: 'dana', title: 'Dana Whitfield', memories: 2 });
-    expect(preview.data.samples.find((sample: { memory_id: number }) => sample.memory_id === several).subjects)
+    const preview = await tidy(server);
+    expect(preview.data.groups.subjects.memories).toBe(4);
+    expect(preview.data.groups.subjects.samples.find((sample: { memory_id: number }) => sample.memory_id === several).subjects)
       .toEqual(['Dana Whitfield', 'Acme Corp', 'Vault Engine']);
     expect(db.prepare("SELECT COUNT(*) AS n FROM memory_subjects WHERE set_by = 'match'").get()).toEqual({ n: 0 });
 
-    const done = await callTool(server, 'backfill-memory-subjects', { dry_run: false });
-    expect(done.data).toMatchObject({ dry_run: false, memories_matched: 4, subjects: 6 });
+    expect((await tidy(server, { dry_run: false })).data).toMatchObject({ dry_run: false, memories: 4 });
     expect(rows(db, full)).toEqual([{ name: 'Dana Whitfield', node_id: 'dana', set_by: 'match' }]);
     expect(rows(db, several).map(row => row.node_id)).toEqual(['dana', 'acme', 'vault']);
     // "Apple" is one word: named only through a source note that links Apple.
@@ -79,17 +80,7 @@ describe('backfill-memory-subjects (#554, slice 2)', () => {
     // Left alone: it had a subject.
     expect(rows(db, already)).toEqual([{ name: 'Dana Whitfield', node_id: 'dana', set_by: 'tool' }]);
     expect((db.prepare('SELECT updated_at FROM memories WHERE id = ?').get(full) as { updated_at: string }).updated_at > '2026-11-01').toBe(true);
-
-    // Run again: only the memories still without subjects are read.
-    const again = await callTool(server, 'backfill-memory-subjects', { dry_run: false });
-    expect(again.data).toMatchObject({ memories_read: 3, memories_matched: 0, subjects: 0 });
-
-    // clear takes back out only what the backfill wrote.
-    const clearPreview = await callTool(server, 'backfill-memory-subjects', { clear: true });
-    expect(clearPreview.data).toEqual({ dry_run: true, memories: 4, subjects: 6 });
-    await callTool(server, 'backfill-memory-subjects', { clear: true, dry_run: false });
-    expect(db.prepare("SELECT COUNT(*) AS n FROM memory_subjects WHERE set_by = 'match'").get()).toEqual({ n: 0 });
-    expect(rows(db, already)).toHaveLength(1);
+    expect((await tidy(server)).data.memories).toBe(0);
   });
 
   it('matches names with punctuation, notes at the vault root, and keeps two same-titled notes apart (#693)', async () => {
@@ -104,7 +95,7 @@ describe('backfill-memory-subjects (#554, slice 2)', () => {
     const atRoot = memory(db, 'Riley Chen leads the rollout');
     const twoAlexes = memory(db, 'Alex from Sales handed the account to Alex from Support');
 
-    await callTool(server, 'backfill-memory-subjects', { dry_run: false });
+    await tidy(server, { dry_run: false });
     expect(rows(db, punct).map(row => row.node_id)).toEqual(['inc', 'paren']);
     expect(rows(db, atRoot).map(row => row.node_id)).toEqual(['root']);
     expect(rows(db, twoAlexes)).toEqual([
@@ -113,18 +104,16 @@ describe('backfill-memory-subjects (#554, slice 2)', () => {
     ]);
   });
 
-  it('reads a possessive before punctuation, and marks a chat client\'s backfill on the memories it changes (#693)', () => {
+  it('reads a possessive before punctuation, and marks a chat client\'s run on the memories it changes (#693)', () => {
     const { db } = setup();
     const quoted = memory(db, 'The rollout is "Dana Whitfield’s." call');
     const plain = memory(db, 'Riley wrote this down');
-    const done = backfillMemorySubjects(db, { dryRun: false, changedBy: 'client 1234abcd "Chat"' });
-    expect(done.memories_matched).toBe(1);
+    const done = tidyMemories(db, { dryRun: false, groups: ['subjects'], changedBy: 'client 1234abcd "Chat"' });
+    expect(done.memories).toBe(1);
     expect(rows(db, quoted).map(row => row.node_id)).toEqual(['dana']);
     const marked = (id: number) => (db.prepare('SELECT changed_by FROM memories WHERE id = ?').get(id) as { changed_by: string | null }).changed_by;
     expect(marked(quoted)).toBe('client 1234abcd "Chat"');
     expect(marked(plain)).toBeNull();
-    clearMatchedSubjects(db, { dryRun: false, changedBy: 'client 5678abcd "Other"' });
-    expect(marked(quoted)).toBe('client 5678abcd "Other"');
   });
 
   it('never makes the owner a subject through a held one-word name, then or later (#693)', async () => {
@@ -177,7 +166,7 @@ describe('memories written with no subjects get the free match (#738)', () => {
     expect(subjectsOf(res)).toEqual([['Dana Whitfield', 'dana', 'match'], ['Acme Corp', 'acme', 'match']]);
     const about = await callTool(s, 'list-memories', { subject_of: 'dana' });
     expect(about.data.memories.map((m: { id: number }) => m.id)).toEqual([res.data.id]);
-    // The same rules as the backfill: no one-word name without the source note's link, never the owner.
+    // The same rules as over the older memories: no one-word name without the source note's link, never the owner.
     const loose = await callTool(s, 'create-memory', { evidence: EV, source: 'chat', content: 'Kim and Avery Stone talked about Apple.' });
     expect(subjectsOf(loose)).toEqual([]);
   });
@@ -189,9 +178,6 @@ describe('memories written with no subjects get the free match (#738)', () => {
     const none = await callTool(s, 'create-memory', { evidence: EV, source: 'chat', content: 'Prefers tea to coffee.' });
     expect(subjectsOf(none)).toEqual([]);
     expect(rows(db, none.data.id)).toEqual([]);
-    // What the match wrote, the backfill's clear takes back out.
-    await callTool(s, 'create-memory', { evidence: EV, source: 'chat', content: 'Acme Corp renews in March.' });
-    expect(clearMatchedSubjects(db, { dryRun: true }).subjects).toBe(1);
   });
 
   it('replies with the subjects the match gave and the memory\'s new revision', async () => {

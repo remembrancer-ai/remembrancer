@@ -131,7 +131,7 @@ describe('quick setup', () => {
     ]);
   });
 
-  it('plans everything as none for notes that say nothing about their kind', async () => {
+  it('plans everything as none for notes that say nothing about their type', async () => {
     const root = await makeTree({ 'Note.md': '# Note\n', 'Other.md': '# Other\n' });
 
     const { report, asked, map } = await quickPlan(root, { providers: ['anthropic'], 'providers.anthropic': [FROM_ENV] });
@@ -142,7 +142,7 @@ describe('quick setup', () => {
     expect(report.structure.roles).toEqual({ project: null, task: null, meeting: null, person: null, company: null });
     expect(report.vault_map.status).toMatchObject({ project: { field: null }, task: { field: null } });
     expect(report.vault_map.fields).toEqual({ due: null, date: null, people: null, company: null, priority: null, scheduled: null, taskProject: null, taskBlockedBy: null, taskCompleted: null });
-    expect(map).toContain('What kind a note is\n  Not set: your notes stay as they are, without kinds.');
+    expect(map).toContain('Note types\n  Not set: your notes stay as they are, without a type.');
     expect(withoutExtraction(report)).toEqual(withoutExtraction(await headlessPlan({ vault: { path: root }, providers: { anthropic: 'env:ANTHROPIC_API_KEY' } })));
   });
 
@@ -156,10 +156,10 @@ describe('quick setup', () => {
     expect((await headlessPlan({ vault: { path: root } })).structure.types.map((type: { name: string }) => type.name)).toEqual(['recipe', 'trip']);
     expect(report.structure.source).toBe('none');
     expect(report.structure.types).toEqual([]);
-    expect(infos[0]).toBe('No line in your notes says what kind each one is, so quick setup leaves them without kinds rather than sorting them by folder. To change how your notes are sorted, run this again and pick Choose everything.');
+    expect(infos[0]).toBe('No line in your notes says what type each one is, so quick setup leaves them without a type rather than sorting them by folder. To change how your notes are sorted, run this again and pick Choose everything.');
   });
 
-  it('asks which name kinds that differ only by case share', async () => {
+  it('asks which name types that differ only by case share', async () => {
     const root = await makeTree({ 'A.md': fm({ types: 'Meeting' }), 'B.md': fm({ types: 'meeting' }) });
 
     const { report, asked } = await quickPlan(root, {
@@ -181,7 +181,7 @@ describe('quick setup', () => {
       'providers.anthropic': [FROM_ENV],
     });
 
-    expect(rejections).toEqual(['The "type" line holds no value Remembrancer can use as a kind.']);
+    expect(rejections).toEqual(['The "type" line holds no value Remembrancer can use as a type.']);
     expect(asked).toEqual(['vault.path', 'structure.source', 'providers', 'providers.anthropic']);
     expect(report.structure.source).toBe('none');
   });
@@ -222,6 +222,25 @@ describe('quick setup', () => {
     expect(rejections).toEqual(['OpenRouter refused this key (HTTP 401).']);
     expect(asked).toEqual(['vault.path', 'providers', 'providers.openrouter', 'providers.openrouter']);
     expect(report.providers).toEqual([expect.objectContaining({ provider: 'openrouter', check: 'valid' })]);
+  });
+
+  it('plans only models OpenRouter still lists, and doesn\'t ask for its list without its key', async () => {
+    const asked: string[] = [];
+    const host = {
+      env: () => undefined,
+      readJson: async (url: string) => { asked.push(url); return { data: [{ id: 'z-ai/glm-5.2' }, { id: 'minimax/minimax-m3' }] }; },
+    };
+
+    const { report } = await quickPlan(await makeTree(TYPICAL), {
+      providers: ['openrouter'], 'providers.openrouter': [{ source: 'entered', value: 'sk-or' }],
+    }, { host, checkNetwork: true });
+    expect(report.models.models.map((model: { title: string }) => model.title).sort()).toEqual(['GLM 5.2', 'Minimax M3 (OpenRouter)']);
+    expect(asked).toEqual(['https://openrouter.ai/api/v1/models']);
+
+    await quickPlan(await makeTree(TYPICAL), {
+      providers: ['anthropic'], 'providers.anthropic': [{ source: 'entered', value: 'sk-ant' }],
+    }, { host, checkNetwork: true });
+    expect(asked).toHaveLength(1);
   });
 
   it('asks which service again when its key is skipped', async () => {

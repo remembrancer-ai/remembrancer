@@ -1,25 +1,41 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { todayKey } from '@vault/viz-ui';
 import { allNodes, useRead, useTool } from '../lib/data.js';
-import { ago, bytes, changeText, count, counted, dayText, money, timeText } from '../lib/format.js';
+import { ChangeLine, isJournal } from '../lib/changes.js';
+import { ago, count, counted, dayText, money, timeText } from '../lib/format.js';
+import { usePhone } from '../lib/phone.js';
 import { href } from '../lib/router.js';
 import { curator, engine } from '../lib/server.js';
 import { sayTrouble } from '../lib/toasts.js';
-import type { CleanupReport, CuratorStatus, DoctorReport, NodeRow, UndoOperation, VaultStats } from '../lib/types.js';
+import type { CleanupReport, CuratorStatus, Fallback, NodeRow, UndoOperation, VaultStats } from '../lib/types.js';
 import { undoPast } from '../lib/undo.js';
 import { noteHref, useVault } from '../lib/vault.js';
+import type { Memory } from '../memory/memory.js';
 import { Link } from '../ui/link.js';
-import { Button, ButtonLink, Card, Loading, Pair, Pill, Quiet, Row, Shown, Stat, Trouble, type Tone } from '../ui/parts.js';
+import { homesThatAre } from '../wiki/runs.js';
+import { Frame, Head } from '../ui/head.js';
+import { Button, ButtonLink, Card, Item, Loading, Pill, Quiet, Row, Shown, Trouble, type Tone } from '../ui/parts.js';
 
 const plainField = (value: unknown): string =>
   (Array.isArray(value) ? value.map(String) : value === null || value === undefined ? [] : [String(value)])
     .map((text) => text.replace(/^\[\[|\]\]$/g, '').split('|')[0]!).join(', ');
 
-function DueSoon() {
+/** "Fri, Dec 18" for a due day; a time after the day is left out. */
+const dueText = (day: string): string => { const at = new Date(`${day.slice(0, 10)}T12:00:00`); return Number.isNaN(at.getTime()) ? day : `${at.toLocaleDateString('en-US', { weekday: 'short' })}, ${dayText(day.slice(0, 10))}`; };
+const dayAfter = (key: string): string => { const at = new Date(`${key}T12:00:00Z`); at.setUTCDate(at.getUTCDate() + 1); return at.toISOString().slice(0, 10); };
+
+/** How many tasks each group lists: a long tail of old overdue tasks must not push today's off the card. */
+const DUE_LISTED = 8, DUE_LISTED_ON_A_PHONE = 3;
+
+function Due() {
   const { map: { vault, timeZone } } = useVault();
+  const phone = usePhone();
+  const [whole, setWhole] = useState<readonly string[]>([]);
+  const most = phone ? DUE_LISTED_ON_A_PHONE : DUE_LISTED;
   const { taskType, dueField, taskStatusField, taskBlockedStatuses, taskActiveStatuses } = vault;
   const projectField = vault.taskProjectField ?? 'project';
   const today = todayKey(timeZone);
+  const tomorrow = dayAfter(today);
   const open = [...taskActiveStatuses, ...taskBlockedStatuses];
   const query = taskType !== null && dueField !== null ? {
     types: [taskType], fields: { [dueField]: { lte: '$today+7d' }, ...(taskStatusField ? { [taskStatusField]: { one_of: open } } : {}) },
@@ -28,18 +44,26 @@ function DueSoon() {
   // The Engine can't sort by a field, so the most overdue can be on any page of the answer.
   const due = useRead(query && `due:${JSON.stringify(query)}`, () => allNodes(query!));
   const tone = (status: string): Tone => (taskBlockedStatuses.includes(status) ? 'blocked' : status !== taskActiveStatuses[0] && taskActiveStatuses.includes(status) ? 'progress' : 'todo');
+  const groupOf = (day: string): string => (day < today ? 'Overdue' : day === today ? 'Today' : day === tomorrow ? 'Tomorrow' : 'Next 7 days');
   return (
-    <Card title="Due this week" icon="list" actions={taskType ? <ButtonLink to={href('explore', { type: taskType })}>Open in Explore</ButtonLink> : undefined}>
-      {taskType === null || dueField === null ? <Quiet>The vault map names no task kind or due field, so there is nothing to list. Set them in Settings/Vault.md.</Quiet> : (
+    <Card title="Due" icon="calendar" className="is-due" actions={taskType && !phone ? <ButtonLink to={href('explore', { type: taskType })}>Open in Explore</ButtonLink> : undefined}>
+      {taskType === null || dueField === null ? <Quiet>The vault map names no task type or due field, so there is nothing to list. Set them in Settings/Vault.md.</Quiet> : (
         <Shown read={due} empty={(data) => data.nodes.length === 0 && 'Nothing is due in the next seven days.'}>{(data) => {
-          const rows = [...data.nodes].sort((a, b) => plainField(a.fields?.[dueField]).localeCompare(plainField(b.fields?.[dueField])));
-          return <>{rows.slice(0, 8).map((task) => {
-            const status = taskStatusField ? plainField(task.fields?.[taskStatusField]) : '';
-            const project = plainField(task.fields?.[projectField]);
-            const day = plainField(task.fields?.[dueField]);
-            return <Row key={task.id} title={<Link className="wa-link" to={noteHref({ nodeId: task.id })}>{task.title}</Link>}
-              note={<>{project && `${project} · `}<span className={day < today ? 'wa-overdue' : ''}>{day < today ? 'overdue since' : 'due'} {dayText(day)}</span></>}>{status && <Pill tone={tone(status)}>{status}</Pill>}</Row>;
-          })}{rows.length > 8 && <Quiet>{counted(data.total - 8, 'more task')} due.</Quiet>}</>;
+          const tasks = data.nodes.map((task) => ({ ...task, day: plainField(task.fields?.[dueField]) })).sort((a, b) => a.day.localeCompare(b.day));
+          return <>{['Overdue', 'Today', 'Tomorrow', 'Next 7 days'].map((group) => {
+            const inGroup = tasks.filter((task) => groupOf(task.day.slice(0, 10)) === group);
+            // One left over is shown, not counted.
+            const listed = whole.includes(group) || inGroup.length === most + 1 ? inGroup : inGroup.slice(0, most);
+            return inGroup.length > 0 && <section key={group} className={`wa-due${group === 'Overdue' ? ' is-late' : ''}`}><h3>{group}</h3>
+              {listed.map((task) => {
+                const status = taskStatusField ? plainField(task.fields?.[taskStatusField]) : '';
+                const project = plainField(task.fields?.[projectField]);
+                if (phone) return <Item key={task.id} title={task.title} to={noteHref({ nodeId: task.id })}>{status && <Pill tone={tone(status)}>{status}</Pill>}<span className="wa-due-day">{dueText(task.day)}</span></Item>;
+                return <div key={task.id} className="wa-due-row"><div><Link className="wa-link" to={noteHref({ nodeId: task.id })}>{task.title}</Link>{project && <div className="wa-note">{project}</div>}</div>
+                  <span className="wa-due-day">{dueText(task.day)}</span><span className="wa-due-state">{status && <Pill tone={tone(status)}>{status}</Pill>}</span></div>;
+              })}
+              {inGroup.length > listed.length && <Button onClick={() => setWhole([...whole, group])}>{count(inGroup.length - listed.length)} more</Button>}</section>;
+          })}</>;
         }}</Shown>
       )}
     </Card>
@@ -47,85 +71,84 @@ function DueSoon() {
 }
 
 /** What waits on the owner, from every service, most pressing first. */
-function NeedsYou({ status, statusError }: { status: CuratorStatus | undefined; statusError: string | null }) {
+function NeedsYou({ status, statusError, fallbacks }: { status: CuratorStatus | undefined; statusError: string | null; fallbacks: readonly Fallback[] }) {
   const report = useTool<CleanupReport>(engine, 'cleanup-report');
-  const wikis = useTool<{ nodes: NodeRow[]; total: number }>(engine, 'query-nodes', { fields: { wiki_status: { one_of: ['behind', 'failed'] } }, include_fields: ['wiki_status'], limit: 20 });
+  const wikis = useTool<{ nodes: NodeRow[]; total: number }>(engine, 'query-nodes', { fields: { wiki_status: { one_of: ['behind', 'failed'] } }, include_fields: ['wiki_status', 'wiki_for'], limit: 100 });
+  const questions = useTool<{ memories: Memory[]; total: number }>(engine, 'list-memories', { owner_word: 'open', limit: 1 });
+  const asking = questions.data?.memories[0];
+  const troubled = fallbacks.filter((group) => group.attention);
+  // A failed wiki isn't "out of date": it needs another try, not a wait for the night (#951).
+  const wikiRow = (state: 'failed' | 'behind', title: (count: number) => string) => {
+    const nodes = homesThatAre(state, wikis.data?.nodes ?? [], status);
+    return nodes.length === 0 ? [] : [<Row key={`wikis-${state}`} icon="book" title={title(nodes.length)} note={nodes.slice(0, 3).map((node) => node.title).join(', ')} to={href('wikis')} action="Review" />];
+  };
   if (report.loading) return <Card title="Needs you" icon="alert"><Loading /></Card>;
   const rows = [
     ...(statusError ? [<Row key="curator" icon="alert" title="The Curator isn't answering" note={statusError} />] : []),
-    ...(status?.fallbacks.needs_attention ? [<Row key="fallbacks" icon="alert" title={`${counted(status.fallbacks.needs_attention, 'quiet fallback')} won't fix ${status.fallbacks.needs_attention === 1 ? 'itself' : 'themselves'}`} note={status.fallbacks.groups.filter((group) => group.attention).map((group) => group.line ?? group.message).filter(Boolean).slice(0, 2).join(' ')}><ButtonLink look="outline" to={href('activity', 'health')}>See them</ButtonLink></Row>] : []),
-    ...(wikis.data && wikis.data.total > 0 ? [<Row key="wikis" icon="book" title={`${counted(wikis.data.total, 'wiki')} ${wikis.data.total === 1 ? 'is' : 'are'} behind`} note={wikis.data.nodes.slice(0, 3).map((node) => node.title).join(', ')}><ButtonLink look="outline" to={href('wikis')}>Review</ButtonLink></Row>] : []),
+    ...(troubled.length ? [<Row key="fallbacks" icon="alert" title={`${counted(troubled.length, 'fallback needs', 'fallbacks need')} your attention`} note={troubled.map((group) => group.line ?? group.message).filter(Boolean).slice(0, 2).join(' ')} to={href('activity', 'health')} action="Review" />] : []),
+    ...(asking ? [<Row key="memories" icon="layers" title={`${counted(questions.data!.total, 'memory has', 'memories have')} a question for you`} note={`${asking.open_question?.ask ?? asking.content}${questions.data!.total > 1 ? ` and ${count(questions.data!.total - 1)} more` : ''}`}
+      to={href('memory', { ask: '1', ...(questions.data!.total === 1 ? { id: String(asking.id) } : {}) })} action="Answer" />] : []),
+    ...wikiRow('failed', (n) => `The last build of ${n === 1 ? 'a wiki' : `${n} wikis`} failed`),
+    ...wikiRow('behind', (n) => `${counted(n, 'wiki')} ${n === 1 ? 'is' : 'are'} out of date`),
     ...(report.data?.rows ?? []).slice(0, 4).map((row) => (
-      <Row key={row.id} icon="sparkles" title={row.title} note={`${counted(row.notes, 'note')}${row.examples?.length ? ` · ${row.examples.slice(0, 3).map((example) => example.value ?? example.title).join(', ')}` : ''}`}>
-        <ButtonLink look="outline" to={href('organize', { row: row.id })}>Organize</ButtonLink></Row>
+      <Row key={row.id} icon="sparkles" title={row.title} note={`${counted(row.notes, 'node')}${row.examples?.length ? ` · ${row.examples.slice(0, 3).map((example) => example.value ?? example.title).join(', ')}` : ''}`} to={href('organize', { row: row.id })} action="Organize" />
     )),
   ];
   return (
     <Card title="Needs you" icon="alert" actions={<span className="wa-dim">{rows.length === 0 ? '' : counted(rows.length, 'item')}</span>}>
       {report.error && <Trouble retry={report.reload}>{report.error}</Trouble>}
-      {rows.length === 0 ? <Quiet>Nothing is waiting on you.</Quiet> : rows}
+      {questions.error && <Trouble retry={questions.reload}>{questions.error}</Trouble>}
+      {rows.length === 0 ? <Quiet>Nothing needs you right now.</Quiet> : rows}
     </Card>
   );
 }
 
+/** How many changes Home reads to find its few: a night's work can put many journal lines on top. */
+const READ = 100, LISTED = 5;
+
 function Changes() {
-  const history = useTool<{ operations: UndoOperation[] }>(engine, 'list-undo-history', { limit: 8 });
+  const history = useTool<{ operations: UndoOperation[] }>(engine, 'list-undo-history', { limit: READ });
   return (
-    <Card title="What changed" icon="clock" actions=<ButtonLink to={href('activity')}>All activity</ButtonLink>>
-      <Shown read={history} empty={(data) => data.operations.length === 0 && 'No changes in the last day.'}>{(data) => (
-        <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>What changed</th><th className="is-num">Notes</th><th>When</th><th><span className="wa-hidden">Undo</span></th></tr></thead>
-          <tbody>{data.operations.map((operation) => (
-            <tr key={operation.operation_id}><td>{changeText(operation.description, operation.source_tool)}</td><td className="is-num">{operation.node_count || ''}</td><td className="wa-dim is-short" title={timeText(operation.timestamp)}>{ago(operation.timestamp)}</td>
-              <td className="is-end">{operation.status === 'active' ? <Button icon="undo" onClick={() => { undoPast([operation]).catch(sayTrouble); }}>Undo</Button> : <span className="wa-dim">{operation.status === 'undone' ? 'Undone' : 'Expired'}</span>}</td></tr>
-          ))}</tbody></table></div>
+    <Card title="Recent changes" icon="clock" actions={<ButtonLink to={href('activity')}>All activity</ButtonLink>}>
+      <Shown read={history} empty={(data) => data.operations.every(isJournal) && 'No recent changes.'}>{(data) => (
+        <>{data.operations.filter((operation) => !isJournal(operation)).slice(0, LISTED).map((operation) => (
+          <Row key={operation.operation_id} title={<ChangeLine operation={operation} />}><span className="wa-dim" title={timeText(operation.timestamp)}>{ago(operation.timestamp)}</span>
+            {operation.status === 'active' ? <Button icon="undo" onClick={() => { undoPast([operation]).catch(sayTrouble); }}>Undo</Button> : <span className="wa-dim">{operation.status === 'undone' ? 'Undone' : 'Expired'}</span>}</Row>
+        ))}</>
       )}</Shown>
     </Card>
   );
 }
 
-function Health({ stats, status }: { stats: VaultStats | undefined; status: CuratorStatus | undefined }) {
-  // The report reads the whole database and compares every memory with every other, so it runs when asked.
-  const [checking, setChecking] = useState(false);
-  const doctor = useTool<DoctorReport>(engine, 'vault-doctor', checking ? {} : null, { quiet: true });
-  const failed = [...(doctor.data?.integrity.ok === false ? ['database integrity'] : []), ...(doctor.data?.invariants ?? []).filter((check) => !check.ok).map((check) => check.name.replaceAll('_', ' '))];
-  return (
-    <Card title="Vault health" icon="activity" actions={<Button icon="refresh" onClick={() => (checking ? doctor.reload() : setChecking(true))} disabled={doctor.busy}>{doctor.busy ? 'Checking…' : checking ? 'Check again' : 'Run checks'}</Button>}>
-      {doctor.error && <Trouble retry={doctor.reload}>{doctor.error}</Trouble>}
-      <dl className="wa-pairs">
-        <Pair name="File watcher">{stats ? <><Pill tone={stats.watcher.state === 'active' ? 'done' : 'todo'}>{stats.watcher.state === 'active' ? 'Active' : 'Idle'}</Pill>{stats.watcher.last_event_at && <span className="wa-dim"> last file read {ago(stats.watcher.last_event_at)}</span>}</> : '…'}</Pair>
-        <Pair name="Database">{stats ? bytes(stats.db_bytes) : '…'}</Pair>
-        {status && <Pair name="Nightly sweep">{status.server.next_sweep_at ? timeText(status.server.next_sweep_at) : 'Not scheduled'}<span className="wa-dim"> · wiki builds {status.server.wiki_reconciliation_mode === 'live' ? 'on' : 'off'}</span></Pair>}
-        {doctor.data && <>
-          <Pair name="Last backup">{doctor.data.backup.last_backup_at ? `${timeText(doctor.data.backup.last_backup_at)}${doctor.data.backup.last_backup_ok ? '' : ' · failed'}` : 'None yet'}</Pair>
-          <Pair name="Checks">{failed.length === 0 ? 'All passed' : `${counted(failed.length, 'check')} to look at: ${failed.join(', ')}`}</Pair>
-        </>}
-      </dl>
-    </Card>
-  );
-}
-
 export default function Home() {
-  const { session } = useVault();
+  const { session, map: { vault } } = useVault();
+  const phone = usePhone();
+  const { find } = useContext(Frame);
+  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const stats = useTool<VaultStats>(engine, 'vault-stats');
   const status = useTool<CuratorStatus>(curator, 'curator-status', session.curator ? {} : null);
   const memories = useTool<{ total: number }>(engine, 'list-memories', { limit: 1 });
-  const month = useTool<{ totals: { cost_usd: number; provider_reported_usd: number } }>(engine, 'usage-report', { since: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString() });
-  const budget = status.data?.daily_budget;
-  const wikis = status.data ? status.data.project_wikis.length + status.data.topics.length : undefined;
+  const month = useTool<{ totals: { cost_usd: number } }>(engine, 'usage-report', { since: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString() });
+  // With no Curator to ask, the Engine's own of the last week, as the Curator counts them: the month above may have begun yesterday.
+  const [weekAgo] = useState(() => new Date(Date.now() - 7 * 86_400_000).toISOString());
+  const week = useTool<{ fallbacks?: Fallback[] }>(engine, 'usage-report', session.curator ? null : { since: weekAgo, limit: 1 });
+  // Every home page, so a dossier counts too, as it does on the Wikis page.
+  const wikis = useTool<{ total: number }>(engine, 'query-nodes', session.curator && vault.wikiType ? { types: [vault.wikiType], fields: { wiki_for: { exists: true }, wiki_parent: { exists: false } }, limit: 1 } : null);
   return (
-    <div className="wa-page">
-      <header className="wa-head"><h1>Home</h1><span className="wa-dim">{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</span></header>
+    <div className="wa-page wa-home">
+      <Head title="Home" note={today}>{phone ? <Button icon="search" label="Find a node" onClick={find} /> : (
+        <nav className="wa-facts" aria-label="Totals">
+          {stats.data && <Link to={href('note')}><strong>{count(stats.data.node_count)}</strong> {stats.data.node_count === 1 ? 'node' : 'nodes'}</Link>}
+          {memories.data && <Link to={href('memory')}><strong>{count(memories.data.total)}</strong> {memories.data.total === 1 ? 'memory' : 'memories'}</Link>}
+          {session.curator && wikis.data && <Link to={href('wikis')}><strong>{count(wikis.data.total)}</strong> {wikis.data.total === 1 ? 'wiki' : 'wikis'}</Link>}
+          {month.data && <Link to={href('usage')}><strong>{money(month.data.totals.cost_usd)}</strong> spent this month</Link>}
+        </nav>
+      )}</Head>
+      {phone && <p className="wa-note">{today}</p>}
       {stats.error && <Trouble retry={stats.reload}>{stats.error}</Trouble>}
-      <div className="wa-stats">
-        <Stat label="Notes" value={stats.data ? count(stats.data.node_count) : '…'} note={stats.data && counted(stats.data.type_counts.length, 'kind')} />
-        <Stat label="Memories" value={memories.data ? count(memories.data.total) : '…'} note="Facts with dates" />
-        {session.curator && <Stat label="Wikis" value={wikis ?? '…'} note={status.data?.queue.running ? 'One building now' : 'Kept by the Curator'} />}
-        {session.curator && <Stat label="Curator today" value={budget ? budget.cap_usd === null ? money(budget.spent_usd) : `${money(budget.spent_usd)} of ${money(budget.cap_usd)}` : '…'} note={budget?.cap_usd === null ? 'No daily cap' : 'Resets at midnight'} />}
-        <Stat label="Spend this month" value={month.data ? money(month.data.totals.cost_usd) : '…'} note={month.data && `${money(month.data.totals.provider_reported_usd)} provider-reported`} />
-      </div>
       <div className="wa-columns">
-        <div className="wa-column is-wide"><NeedsYou status={status.data} statusError={status.error} /><Changes /></div>
-        <div className="wa-column"><DueSoon /><Health stats={stats.data} status={status.data} /></div>
+        <div className="wa-column is-wide"><Due /></div>
+        <div className="wa-column"><NeedsYou status={status.data} statusError={status.error} fallbacks={status.data?.fallbacks.groups ?? week.data?.fallbacks ?? []} /><Changes /></div>
       </div>
     </div>
   );

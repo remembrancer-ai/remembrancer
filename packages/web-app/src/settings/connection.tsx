@@ -24,19 +24,19 @@ export function Connection() {
     <>
       <section className="wa-card"><header className="wa-card-head"><h2>Services</h2></header>
         <dl className="wa-pairs">
-          <Pair name="Engine"><Pill tone={stats.error ? 'blocked' : 'done'}>{stats.error ? 'Not answering' : 'Connected'}</Pill> <span className="wa-dim">It serves this page and holds the vault</span></Pair>
-          <Pair name="Curator">{!session.curator ? <><Pill tone="todo">Not connected</Pill> <span className="wa-dim">Wikis and paid runs need it</span></> : <><Pill tone={status.error ? 'blocked' : 'done'}>{status.error ? 'Not answering' : 'Connected'}</Pill>{status.data && <span className="wa-dim"> running since {timeText(status.data.server.started_at)}</span>}</>}</Pair>
+          <Pair name="Engine"><Pill tone={stats.error ? 'blocked' : 'done'}>{stats.error ? 'Not answering' : 'Connected'}</Pill> <span className="wa-dim">Runs the vault and this page</span></Pair>
+          <Pair name="Curator">{!session.curator ? <><Pill tone="todo">Not connected</Pill> <span className="wa-dim">Needed for wikis and paid runs</span></> : <><Pill tone={status.error ? 'blocked' : 'done'}>{status.error ? 'Not answering' : 'Connected'}</Pill>{status.data && <span className="wa-dim"> running since {timeText(status.data.server.started_at)}</span>}</>}</Pair>
           <Pair name="This address">{location.origin}</Pair>
           <Pair name="Settings folder">{map.settingsDir}/</Pair>
         </dl>
         {stats.error && <Trouble retry={stats.reload}>{stats.error}</Trouble>}{status.error && <Trouble retry={status.reload}>{status.error}</Trouble>}
-        {!session.curator && <Quiet>To connect it, give the Engine a Curator token in WEB_APP_CURATOR_TOKEN and start it again. The Engine’s README says how.</Quiet>}
+        {!session.curator && <Quiet>To connect it, give the Engine a Curator token in WEB_APP_CURATOR_TOKEN and restart it. The Engine’s README explains how.</Quiet>}
       </section>
-      <section className="wa-card"><Section title="Keys the Engine holds">
-        {Object.entries(keys).map(([provider, there]) => <Row key={provider} title={providerName(provider)} note={USED_FOR[provider]}>{there === null ? <span className="wa-dim">Not known while recordings aren’t read</span> : there ? <Pill tone="done">Key set</Pill> : <span className="wa-dim">{isModelProvider(provider) ? PROVIDERS[provider].apiKeyEnv : KEY_NAMES[provider]} is not set</span>}</Row>)}
-        <Quiet>Keys live in the Engine’s environment file on the computer it runs on. This page can neither read nor set them.</Quiet>
+      <section className="wa-card"><Section title="API keys">
+        {Object.entries(keys).map(([provider, there]) => <Row key={provider} title={providerName(provider)} note={USED_FOR[provider]}>{there === null ? <span className="wa-dim">Unknown while reading recordings is turned off</span> : there ? <Pill tone="done">Key set</Pill> : <span className="wa-dim">{isModelProvider(provider) ? PROVIDERS[provider].apiKeyEnv : KEY_NAMES[provider]} is not set</span>}</Row>)}
+        <Quiet>Keys are set in the Engine’s environment file. This page can’t show or change them.</Quiet>
       </Section></section>
-      <section className="wa-card"><Section title="Opening this from elsewhere"><Quiet>It answers only on the computer the Engine runs on, until you name an https address in WEB_APP_ORIGINS. How that address reaches the Engine is up to you: a private network, or a tunnel.</Quiet></Section></section>
+      <section className="wa-card"><Section title="Access from other devices"><Quiet>This page opens only on the computer the Engine runs on. To open it elsewhere, add an https address to WEB_APP_ORIGINS and point that address at the Engine, through a private network or a tunnel.</Quiet></Section></section>
     </>
   );
 }

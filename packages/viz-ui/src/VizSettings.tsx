@@ -61,7 +61,7 @@ export function VizSettingsPanel({
         />
         Version
       </label>
-      <label className="viz-settings-row viz-settings-check" title="How many notes link to each note, how many it links to, and how many it links to that don't exist yet">
+      <label className="viz-settings-row viz-settings-check" title="Links to and from each node, and links to nodes that don't exist yet">
         <input
           type="checkbox"
           aria-label="Link counts"

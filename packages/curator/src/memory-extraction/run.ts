@@ -37,6 +37,7 @@ import {
   type RunEnd,
   type StartedRun,
 } from '../on-demand/run.js';
+import { counted, sampleFailed, sampleStopped } from '../on-demand/words.js';
 import { isUnderPathPrefix } from '../org-sweep.js';
 import { catalogPricing } from '../pricing.js';
 import type { HashedNodeRef, Memory, MemoryProposal } from '../types.js';
@@ -221,7 +222,7 @@ async function scanScope(deps: OnDemandDeps, db: Database.Database, request: Ext
   }
   if (listed.truncated && listed.nodes.length < EXTRACTION_RUN_LIMITS.maxNotes) {
     throw new OnDemandError('SCOPE_TOO_LARGE', `More than ${(EXTRACTION_RUN_LIMITS.maxScanPages * EXTRACTION_RUN_LIMITS.scanPage).toLocaleString('en-US')} notes match. `
-      + 'Narrow the scope: a kind with types, or a folder with path_prefix.');
+      + 'Narrow the scope to one type (types) or one folder (path_prefix).');
   }
   return { notes: listed.nodes, outside, suite, alreadyRead, truncated: listed.truncated };
 }
@@ -446,25 +447,23 @@ function scopeNote(scope: Scope, allow: Allowlist, request: ExtractionRequest): 
   // query-nodes reads several types as "has all of them", so two kinds usually match nothing (#707).
   const types = request.query?.['types'];
   if (Array.isArray(types) && types.length > 1 && scope.notes.length + scope.alreadyRead + scope.outside + scope.suite === 0) {
-    parts.push(`No note has all of the kinds in types (${types.join(', ')}): types means every one of them, not any. `
-      + 'Give one kind per request, or leave types out to take every kind the memory sweep reads.');
+    parts.push(`No node has all of these types: ${types.join(', ')}. `
+      + 'Give one type per request, or leave types out to read every type the nightly memory sweep reads.');
   }
   if (scope.outside > 0 && allow !== null) {
-    const kinds = allow.types.length > 0 ? `kinds ${allow.types.join(', ')}` : null;
+    const kinds = allow.types.length > 0 ? `types ${allow.types.join(', ')}` : null;
     const folders = allow.paths.length > 0 ? `folders ${allow.paths.join(', ')}` : null;
-    parts.push(`${scope.outside} more note(s) match but are outside what the memory sweep reads (${[kinds, folders].filter(Boolean).join('; ')}: `
-      + 'the curator settings memorySweepTypes and memorySweepPaths, which the owner sets), so they are not in scope.');
+    parts.push(`Left out: ${counted(scope.outside, 'node')} the nightly memory sweep doesn't read. It reads ${[kinds, folders].filter(Boolean).join('; ')} `
+      + '(the curator settings memorySweepTypes and memorySweepPaths, which the owner sets).');
   }
   if (scope.suite > 0) {
-    parts.push(`${scope.suite} more note(s) match but are wiki pages, notes in the settings folder or the Curator's journal, which are never read for memories.`);
+    parts.push(`Left out: ${counted(scope.suite, 'node')} never read for memories: wiki pages, settings notes and the Curator's journal.`);
   }
   if (scope.alreadyRead > 0) {
-    parts.push(`${scope.alreadyRead} more note(s) match but were already read for memories at their current text, by the nightly sweep or a run, `
-      + 'so they are not read again until they change.');
+    parts.push(`Left out: ${counted(scope.alreadyRead, 'node')} already read for memories, and unchanged since.`);
   }
   if (scope.truncated) {
-    parts.push(`More than ${EXTRACTION_RUN_LIMITS.maxNotes.toLocaleString('en-US')} notes are left to read; one run takes the newest `
-      + `${EXTRACTION_RUN_LIMITS.maxNotes.toLocaleString('en-US')}, and a run started after it takes the rest.`);
+    parts.push(`One run reads the newest ${counted(EXTRACTION_RUN_LIMITS.maxNotes, 'node')}. Start another run for the rest.`);
   }
   return parts.length > 0 ? parts.join(' ') : null;
 }
@@ -578,12 +577,11 @@ export async function previewExtraction(deps: OnDemandDeps, input: {
       }
     });
     if (stopped !== null) {
-      sampleNote = `The sample stopped early: ${stopped}. The sample is paid from the daily cap; a started run has its own limit.`;
+      sampleNote = sampleStopped(stopped);
     } else if (failed > 0) {
-      sampleNote = `The model call failed for ${failed} of the ${chosen.length} sample notes. `
-        + `The Curator's log has the reason; check the ${spec.modelSetting} setting and its provider.`;
+      sampleNote = sampleFailed(failed, chosen.length, 'nodes', spec.modelSetting);
     } else if (sample.length < chosen.length) {
-      sampleNote = `${chosen.length - sample.length} of the ${chosen.length} sample notes gave no result (changed since the listing, or unreadable).`;
+      sampleNote = `${chosen.length - sample.length} of the ${chosen.length} sampled nodes gave no result (changed in the meantime, or unreadable).`;
     }
   }
 
@@ -696,7 +694,7 @@ export async function startExtraction(deps: OnDemandDeps, input: {
       ? `No note in scope is left to read: ${alreadyRead} were already read for memories at their current text. A note is read again once it changes.`
       : allowlistOf(deps.config) === null
         ? 'No note is in scope. Wiki pages, notes in the settings folder and the Curator\'s journal are never read.'
-        : 'No note is in scope. A run reads only notes of the kinds and folders the memory sweep reads (the curator settings memorySweepTypes and '
+        : 'No note is in scope. A run reads only notes of the types and folders the memory sweep reads (the curator settings memorySweepTypes and '
           + 'memorySweepPaths, which the owner sets), and never wiki pages, settings notes or the Curator\'s journal.',
     execute: runId => runExtraction(deps, runId),
   });

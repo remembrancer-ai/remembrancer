@@ -292,13 +292,13 @@ const KIND_LABELS: Record<MapKind, string> = {
 };
 
 const KIND_OFF: Record<Role, string> = {
-  project: 'No project kind: Curator keeps no project wikis, and no note or memory is filed under a project.',
-  task: 'No task kind: project wikis list no tasks.',
-  meeting: 'No meeting kind: project wikis draw on no meeting notes.',
-  person: 'No person kind: project wikis list no people.',
-  company: 'No company kind: project wikis list no companies.',
+  project: 'No project type: Curator keeps no project wikis, and no note or memory is filed under a project.',
+  task: 'No task type: project wikis list no tasks.',
+  meeting: 'No meeting type: project wikis draw on no meeting notes.',
+  person: 'No person type: project wikis list no people.',
+  company: 'No company type: project wikis list no companies.',
 };
-const DAILY_NOTE_OFF = 'No daily-note kind: search ranks no note as a daily note.';
+const DAILY_NOTE_OFF = 'No daily-note type: search ranks no note as a daily note.';
 const STATUS_OFF: Record<StatusKind, string> = {
   project: 'Projects have no status field: Curator counts every project as active, and wikis show no project status.',
   task: 'Tasks have no status field: wikis cannot tell open tasks from finished ones.',
@@ -466,7 +466,7 @@ export function vaultMapSettings(map: VaultMapSummary): Array<{ setting: string;
 const SOURCE_WORDS: Record<KindSource, string> = {
   vault: '',
   starter: ' (a new type)',
-  curator: ' (a new kind; Curator creates it when it first writes)',
+  curator: ' (a new type; Curator creates it when it first writes)',
 };
 
 /** The map in plain lines, for the review. */

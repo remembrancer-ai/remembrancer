@@ -12,7 +12,7 @@ import { apply, block, difference, lines, wrap } from './commands.js';
 /** A change that came from outside: shown, never sent back as typing. */
 const fromOutside = Annotation.define<boolean>();
 
-const rich = HighlightStyle.define([
+const formatted = HighlightStyle.define([
   { tag: tags.heading1, class: 'cm-h1' }, { tag: tags.heading2, class: 'cm-h2' }, { tag: tags.heading3, class: 'cm-h3' },
   { tag: [tags.heading4, tags.heading5, tags.heading6], class: 'cm-h4' },
   { tag: tags.strong, class: 'cm-strong' }, { tag: tags.emphasis, class: 'cm-em' }, { tag: tags.strikethrough, class: 'cm-strike' },
@@ -130,16 +130,23 @@ export interface EditorProps {
   findTitles: (text: string) => Promise<string[]>;
   /** Files dropped or pasted: what to write for them, or null for none. */
   onFiles: (files: File[]) => Promise<string | null>;
-  onOpenLink: (title: string) => void;
+  onOpenLink: (title: string, inNewTab: boolean) => void;
   /** Markdown as it is in the file, without the styling. */
   plain: boolean;
   /** The live view, for a toolbar. */
   handle: RefObject<EditorView | null>;
 }
 
-const look = (plain: boolean): Extension => (plain ? EditorView.editorAttributes.of({ class: 'is-plain' }) : [syntaxHighlighting(rich), wikilinkMarks, taskBoxes]);
+const look = (plain: boolean): Extension => (plain ? EditorView.editorAttributes.of({ class: 'is-plain' }) : [syntaxHighlighting(formatted), wikilinkMarks, taskBoxes]);
 
 /** The note's text in CodeMirror. The text prop leads: a change made elsewhere is put in where it differs. */
+function linkUnder(event: MouseEvent, view: EditorView): string | null {
+  const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+  if (at === null) return null;
+  const line = view.state.doc.lineAt(at);
+  return wikilinkAt(line.text, at - line.from);
+}
+
 export function MarkdownEditor(props: EditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
@@ -164,9 +171,9 @@ export function MarkdownEditor(props: EditorProps) {
           markdown({ base: markdownLanguage, completeHTMLTags: false }),
           markdownLanguage.data.of({ closeBrackets: { brackets: ['(', '[', '{', '"'] } }),
           autocompletion({ override: [linkCompletion((typed) => latest.current.findTitles(typed)), blockCompletion], icons: false }),
-          placeholder('Start writing. Type [[ to link a note, / for blocks.'),
+          placeholder('Start writing. Type [[ to link a node, / for blocks.'),
           looks.current.of(look(latest.current.plain)),
-          EditorView.contentAttributes.of({ 'aria-label': 'Note text', spellcheck: 'true' }),
+          EditorView.contentAttributes.of({ 'aria-label': 'Node text', spellcheck: 'true' }),
           keymap.of([
             { key: 'Mod-s', preventDefault: true, run: () => { latest.current.onSave(); return true; } },
             { key: 'Mod-b', preventDefault: true, run: (target) => apply(target, wrap('**')) },
@@ -178,14 +185,18 @@ export function MarkdownEditor(props: EditorProps) {
           }),
           EditorView.domEventHandlers({
             mousedown: (event, target) => {
-              if (!(event.metaKey || event.ctrlKey) || event.button !== 0) return false;
-              const at = target.posAtCoords({ x: event.clientX, y: event.clientY });
-              if (at === null) return false;
-              const line = target.state.doc.lineAt(at);
-              const title = wikilinkAt(line.text, at - line.from);
+              const title = event.button === 1 || (event.button === 0 && (event.metaKey || event.ctrlKey)) ? linkUnder(event, target) : null;
               if (!title) return false;
               event.preventDefault();
-              latest.current.onOpenLink(title);
+              if (event.button === 0) latest.current.onOpenLink(title, false);
+              return true;
+            },
+            // On release, and prevented: Linux pastes on a middle click, and would do so in the note that comes up.
+            mouseup: (event, target) => {
+              const title = event.button === 1 ? linkUnder(event, target) : null;
+              if (!title) return false;
+              event.preventDefault();
+              latest.current.onOpenLink(title, true);
               return true;
             },
             paste: (event, target) => {

@@ -122,7 +122,7 @@ function listCall(id: string): CleanupCall {
 }
 
 function noneReason(key: string, what: string): string {
-  return `No ${what} is set in the vault map (${key}); set it with update-settings on the vault domain to check this.`;
+  return `The vault map has no ${what} (${key}).`;
 }
 
 /** Notes with no kind: the same notes `survey-nodes` covers with no arguments. */
@@ -134,13 +134,13 @@ const untyped: Check = {
       state: 'checked',
       finding: {
         id: this.id,
-        title: 'Notes with no kind',
+        title: 'Nodes with no type',
         outOf: total,
-        why: 'A note with no kind has no fields of its own, is checked against nothing, and appears in no view of a kind.',
+        why: 'A node without a type has no fields of its own and is missing from views by type.',
         noteIds: ids(db.prepare(`SELECT n.id FROM nodes n WHERE ${where.join(' AND ')} ${NEWEST_FIRST}`).all(...params)),
         next: [
-          { tool: 'survey-nodes', arguments: {}, purpose: 'Group them by similarity to see the kinds they hold; its members_of then gives the note ids of one group to type.' },
-          { tool: 'list-inline-tags', arguments: { untyped_only: true }, purpose: 'Some apps mark what a note is with a #tag in its text. List the tags these notes carry: a tag such as #meeting names a kind outright, and tag then lists its notes to type.' },
+          { tool: 'survey-nodes', arguments: {}, purpose: 'Group them by similarity to see the types they hold; its members_of then gives the note ids of one group to type.' },
+          { tool: 'list-inline-tags', arguments: { untyped_only: true }, purpose: 'Some apps mark what a note is with a #tag in its text. List the tags these notes carry: a tag such as #meeting names a type outright, and tag then lists its notes to type.' },
           listCall(this.id),
         ],
       },
@@ -157,7 +157,7 @@ function fieldMissing(spec: {
     run({ db, vault }) {
       const kind = vault[spec.kindKey] as string | null;
       const field = vault[spec.fieldKey] as string | null;
-      const fallbackTitle = `Notes of the ${spec.kindWord} with no ${spec.fieldWord}`;
+      const fallbackTitle = `Nodes of the ${spec.kindWord} with no ${spec.fieldWord}`;
       if (kind === null) return { state: 'not_checked', id: spec.id, title: fallbackTitle, reason: noneReason(String(spec.kindKey), spec.kindWord) };
       if (field === null) return { state: 'not_checked', id: spec.id, title: fallbackTitle, reason: noneReason(String(spec.fieldKey), spec.fieldWord) };
 
@@ -172,7 +172,7 @@ function fieldMissing(spec: {
         state: 'checked',
         finding: {
           id: spec.id,
-          title: `${kind} notes with no ${field}`,
+          title: `${kind} nodes with no ${field}`,
           outOf,
           why: spec.why,
           noteIds,
@@ -197,7 +197,7 @@ function statusUnknown(spec: {
     run({ db, vault }) {
       const kind = vault[spec.kindKey];
       const field = vault[spec.fieldKey];
-      const fallbackTitle = `Statuses of the ${spec.kindWord} that the vault map does not know`;
+      const fallbackTitle = `Unrecognized statuses of the ${spec.kindWord}`;
       if (kind === null) return { state: 'not_checked', id: spec.id, title: fallbackTitle, reason: noneReason(spec.kindKey, spec.kindWord) };
       if (field === null) return { state: 'not_checked', id: spec.id, title: fallbackTitle, reason: noneReason(spec.fieldKey, `${spec.kindWord} status field`) };
 
@@ -217,7 +217,7 @@ function statusUnknown(spec: {
         state: 'checked',
         finding: {
           id: spec.id,
-          title: `${kind} ${field} values the vault map does not know`,
+          title: `${kind} nodes with an unrecognized ${field}`,
           outOf,
           why: spec.why,
           noteIds,
@@ -249,7 +249,7 @@ const noDate: Check = {
   run({ db, vault }) {
     const kinds = [...new Set([vault.meetingType, vault.dailyNoteType].filter((kind): kind is string => kind !== null))];
     if (kinds.length === 0) {
-      return { state: 'not_checked', id: this.id, title: 'Meetings and daily notes with no readable date', reason: noneReason('meetingType, dailyNoteType', 'meeting or daily-note kind') };
+      return { state: 'not_checked', id: this.id, title: 'Meetings and daily notes with no readable date', reason: noneReason('meetingType, dailyNoteType', 'meeting or daily-note type') };
     }
     const candidates = ids(db.prepare(
       `SELECT n.id FROM nodes n WHERE EXISTS (SELECT 1 FROM node_types nt WHERE nt.node_id = n.id AND nt.schema_type IN (${placeholders(kinds)})) ${NEWEST_FIRST}`,
@@ -260,9 +260,9 @@ const noDate: Check = {
       state: 'checked',
       finding: {
         id: this.id,
-        title: `${kinds.join(' and ')} notes with no readable date`,
+        title: `${kinds.join(' and ')} nodes with no readable date`,
         outOf: candidates.length,
-        why: 'Remembrancer cannot tell when these were written, so memories drawn from them cannot be ordered against newer ones.',
+        why: 'Without a date, memories collected from these cannot be compared with newer ones.',
         noteIds,
         next: [
           listCall(this.id),
@@ -322,20 +322,20 @@ const unclaimedFields: Check = {
       state: 'checked',
       finding: {
         id: this.id,
-        title: 'Fields that no kind of their note claims',
+        title: 'Fields missing from their node\'s type',
         outOf: total,
-        why: 'These values are kept as written but not checked, typed or defaulted, and their kind does not offer them as a field.',
+        why: 'The values are kept as written, but not checked, and the type does not offer the field.',
         noteIds,
         values,
         next: first === undefined ? [] : [
           listCall(this.id),
           { tool: 'list-field-values', arguments: { field_name: first.value }, purpose: 'See what the field holds.' },
           { tool: 'infer-field-type', arguments: { field_name: first.value }, purpose: 'See what type its values fit.' },
-          { tool: 'describe-schema', arguments: { name: first.mostly_on ?? '<kind>', include: ['orphans'] }, purpose: 'See every unclaimed field on one kind.' },
+          { tool: 'describe-schema', arguments: { name: first.mostly_on ?? '<type>', include: ['orphans'] }, purpose: 'See every unclaimed field on one type.' },
           {
             tool: 'update-schema',
-            arguments: { name: first.mostly_on ?? '<kind>', add_field_claims: [{ field: first.value }], dry_run: true },
-            purpose: 'Have the kind claim the field (create it first with create-global-field if no such field exists).',
+            arguments: { name: first.mostly_on ?? '<type>', add_field_claims: [{ field: first.value }], dry_run: true },
+            purpose: 'Have the type claim the field (create it first with create-global-field if no such field exists).',
           },
         ],
       },
@@ -353,15 +353,15 @@ const missingNotes: Check = {
   run(context, total) {
     const scan = scanMissingNames(context.db, context, { plainText: false });
     const values = rankMissing(scan.entries.values()).map(entry => ({ value: entry.name, notes: entry.sources.size }));
-    const count = values.length === 1 ? '1 missing note' : `${values.length.toLocaleString('en-US')} missing notes`;
+    const count = values.length === 1 ? '1 name' : `${values.length.toLocaleString('en-US')} names`;
     const first = values[0]?.value;
     return {
       state: 'checked',
       finding: {
         id: this.id,
-        title: `Links to notes that do not exist (${count})`,
+        title: `Links to missing nodes (${count})`,
         outOf: total,
-        why: 'Each is a person, company, project or other note that exists only as a name in other notes.',
+        why: 'Names in your links that have no node of their own, such as a person or a company.',
         noteIds: [...scan.sources],
         values,
         next: [
@@ -369,11 +369,11 @@ const missingNotes: Check = {
           {
             tool: 'find-missing-nodes',
             arguments: {},
-            purpose: 'List every missing name, most-named first, with the fields that name it, the kind its note would likely be and create-node arguments. It also lists names written as plain text in the people and company fields, which this row does not count.',
+            purpose: 'List every missing name, most-named first, with the fields that name it, the type its note would likely be and create-node arguments. It also lists names written as plain text in the people and company fields, which this row does not count.',
           },
           {
             tool: 'create-node',
-            arguments: { ...(first === undefined ? { title: '<name>' } : noteForName(first)), types: ['<kind>'] },
+            arguments: { ...(first === undefined ? { title: '<name>' } : noteForName(first)), types: ['<type>'] },
             purpose: 'Create the note a name stands for; links to it then resolve. A name written as a path keeps its folder as directory. batch-mutate creates several at once.',
           },
         ],
@@ -393,9 +393,9 @@ const duplicates: Check = {
       state: 'checked',
       finding: {
         id: this.id,
-        title: 'Notes with the same text as another note',
+        title: 'Nodes with the same text as another node',
         outOf: total,
-        why: 'Copies split a subject\'s links between two notes and turn up twice in search.',
+        why: 'Copies show up twice in search, and links are split between them.',
         noteIds: exactDuplicateIds(db, settingsDir),
         next: [
           { tool: 'find-duplicate-nodes', arguments: {}, purpose: 'List the copies in groups, with what tells them apart (which one other notes link to, length, dates), and the near copies as well: notes whose text is nearly the same. Deciding which copy to keep is the user\'s.' },
@@ -415,8 +415,8 @@ const duplicates: Check = {
 const leftoverWikiPages: Check = {
   id: 'leftover-wiki-pages',
   run({ db, vault }) {
-    const title = 'Wiki pages left over from a second wiki of the same note';
-    if (vault.wikiType === null) return { state: 'not_checked', id: this.id, title, reason: noneReason('wikiType', 'wiki page kind') };
+    const title = 'Wiki pages left over from a second wiki';
+    if (vault.wikiType === null) return { state: 'not_checked', id: this.id, title, reason: noneReason('wikiType', 'wiki page type') };
     const noteIds = ids(db.prepare(LEFTOVER_WIKI_PAGES_SQL).all({ wikiType: vault.wikiType }));
     return {
       state: 'checked',
@@ -424,7 +424,7 @@ const leftoverWikiPages: Check = {
         id: this.id,
         title,
         outOf: (db.prepare('SELECT COUNT(*) AS count FROM node_types WHERE schema_type = ?').get(vault.wikiType) as { count: number }).count,
-        why: 'Their note has another wiki, which is the one kept up to date. Nothing updates these pages, and they still turn up in search.',
+        why: 'Their node has another wiki, which is the one kept up to date. Nothing updates these pages, and they still show up in search.',
         noteIds,
         next: [
           listCall(this.id),
@@ -439,28 +439,28 @@ const leftoverWikiPages: Check = {
 const CHECKS: readonly Check[] = [
   untyped,
   fieldMissing({
-    id: 'task-status-missing', kindKey: 'taskType', kindWord: 'task kind', fieldKey: 'taskStatusField', fieldWord: 'task status field',
+    id: 'task-status-missing', kindKey: 'taskType', kindWord: 'task type', fieldKey: 'taskStatusField', fieldWord: 'task status field',
     why: 'A task with no status counts as neither open nor done.',
   }),
   fieldMissing({
-    id: 'project-status-missing', kindKey: 'projectType', kindWord: 'project kind', fieldKey: 'projectStatusField', fieldWord: 'project status field',
+    id: 'project-status-missing', kindKey: 'projectType', kindWord: 'project type', fieldKey: 'projectStatusField', fieldWord: 'project status field',
     why: 'A project with no status counts as neither active nor done.',
   }),
   fieldMissing({
-    id: 'meeting-people-missing', kindKey: 'meetingType', kindWord: 'meeting kind', fieldKey: 'peopleField', fieldWord: 'people field',
-    why: 'Nothing ties these meetings to the people in them.',
+    id: 'meeting-people-missing', kindKey: 'meetingType', kindWord: 'meeting type', fieldKey: 'peopleField', fieldWord: 'people field',
+    why: 'These meetings are not linked to the people in them.',
   }),
   statusUnknown({
-    id: 'task-status-unknown', kindKey: 'taskType', kindWord: 'task kind', fieldKey: 'taskStatusField',
+    id: 'task-status-unknown', kindKey: 'taskType', kindWord: 'task type', fieldKey: 'taskStatusField',
     listKeys: ['taskActiveStatuses', 'taskDoneStatuses', 'taskBlockedStatuses', 'taskBacklogStatuses', 'taskIgnoredStatuses'],
     activeKey: 'taskActiveStatuses',
-    why: 'A task whose status is in none of the vault map\'s lists counts as neither open nor done.',
+    why: 'The vault map does not say what these statuses mean, so the tasks count as neither open nor done.',
   }),
   statusUnknown({
-    id: 'project-status-unknown', kindKey: 'projectType', kindWord: 'project kind', fieldKey: 'projectStatusField',
+    id: 'project-status-unknown', kindKey: 'projectType', kindWord: 'project type', fieldKey: 'projectStatusField',
     listKeys: ['projectActiveStatuses', 'projectDoneStatuses', 'projectBlockedStatuses', 'projectBacklogStatuses', 'projectIgnoredStatuses'],
     activeKey: 'projectActiveStatuses',
-    why: 'A project whose status is in none of the vault map\'s lists counts as neither active nor done.',
+    why: 'The vault map does not say what these statuses mean, so the projects count as neither active nor done.',
   }),
   noDate,
   unclaimedFields,

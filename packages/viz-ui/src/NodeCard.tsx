@@ -121,7 +121,7 @@ export function NodeCard({ spec, onOpenPreview, onSpecChange, actions }: {
               <TaskChipLinks><VaultMarkdown className="vz-md" text={shown} {...(onOpenPreview ? { onOpenPreview } : {})} /></TaskChipLinks>
               {(snippet.cut || expanded) && (
                 <button type="button" className="vz-nodecard-expand viz-iconbtn" aria-expanded={expanded}
-                  aria-label={expanded ? 'Collapse' : 'Expand'} title={expanded ? 'Show less' : 'Show the whole note'} onClick={toggle}>
+                  aria-label={expanded ? 'Collapse' : 'Expand'} title={expanded ? 'Show less' : 'Show the whole node'} onClick={toggle}>
                   <Icon name="b-chevron-down" />
                 </button>
               )}

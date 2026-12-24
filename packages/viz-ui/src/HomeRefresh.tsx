@@ -20,7 +20,7 @@ export function HomeRefresh(props: HomeRefreshProps) {
   return <section className="vp-dialog" aria-label={isPage || !preview ? 'Rebuild this page' : 'Rebuild the wiki home'}>
     <h2 ref={heading} tabIndex={-1}>{title ? `Rebuild “${title}”?` : 'Rebuild this page'}</h2>
     {!status && <p className="vp-lede">
-      Curator rewrites its own sections of this page from your notes as they are now.
+      Curator writes its sections of this page again from your notes as they are now.
     </p>}
     {state.busy && !status && <p role="status" className="vp-hint">Checking…</p>}
     {state.error && <p role="alert">{state.error}</p>}
@@ -47,8 +47,7 @@ export function HomeRefresh(props: HomeRefreshProps) {
           </div>
         </div>
         {isPage && <p className="vp-hint">
-          It works from this page’s current text, the notes its last build read and notes related to it now.
-          The home isn’t rewritten, so what it says about this page may lag until the home is next rebuilt.
+          The home page isn’t rewritten, so what it says about this page may be out of date until its next build.
         </p>}
         <div className="vp-cost">
           <dl>
@@ -63,17 +62,17 @@ export function HomeRefresh(props: HomeRefreshProps) {
     {status && !isHomeRefreshTerminal(status.phase) && <BuildSent queued={status.phase === 'queued'} />}
     {status && <div role="status">
       <p>{status.message}</p>
-      <p className="vp-hint">{status.usage ? `Used ${status.usage.input} input and ${status.usage.output} output tokens.` : 'Token usage unavailable'}</p>
+      {status.usage && <p className="vp-hint">Used {status.usage.input.toLocaleString()} tokens in and {status.usage.output.toLocaleString()} out.</p>}
       {status.output && <div className="vp-actions">
         <button className="mod-cta" onClick={() => props.onInspect(status.output!.output_revision_id, status.output!.output_node_id)}>Show the new build</button>
         <button onClick={() => props.onInspect(status.replaces_output_revision_id, status.output!.output_node_id)}>Show the previous build</button>
       </div>}
-      <details><summary>Request details</summary><p>Request ID: {status.request_id}</p><p>State: {status.phase}</p></details>
+      <details><summary>Details</summary><p>Request ID: {status.request_id}</p><p>State: {status.phase}</p></details>
     </div>}
-    {(state.submitted || props.resume) && !status && <p className="vp-hint">It runs in Curator, so you can close this.</p>}
+    {(state.submitted || props.resume) && !status && <p className="vp-hint">You can close this; it keeps running.</p>}
     <div className="vp-dialog-buttons">
       {(status || props.resume || state.submitted) && <button disabled={state.busy} onClick={state.retryStatus}>Check status now</button>}
-      {state.error && state.submitted && !status && <button disabled={state.busy} onClick={() => void state.confirm()}>Retry same request</button>}
+      {state.error && state.submitted && !status && <button disabled={state.busy} onClick={() => void state.confirm()}>Try again</button>}
       <button onClick={props.onClose}>{ready && !state.submitted ? 'Cancel' : 'Close'}</button>
       {ready && !state.submitted && <button className="mod-cta" disabled={state.busy} onClick={() => void state.confirm()}>
         <Icon name="b-coins" />{REBUILD}

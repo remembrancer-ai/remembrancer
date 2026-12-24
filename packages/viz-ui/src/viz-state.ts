@@ -123,6 +123,20 @@ export interface SortState {
   dir: 1 | -1;
 }
 
+function sortText(row: VizRow, key: string): string {
+  return (key === 'title' ? row.title : fieldText(row.fields[key])).toLowerCase();
+}
+
+/** What a column's values are put in order by, besides their text or number. When every value is a known
+ *  status, the board's order. When every one is a priority word, what it means (#846), as the task chips
+ *  rank them: "urgent" above "low", not after it by spelling. Engine knows neither order. */
+export function sortMeaning(rows: readonly VizRow[], key: string, scale: StatusScale = DEFAULT_STATUS_SCALE): 'status' | 'priority' | null {
+  const values = rows.map((r) => sortText(r, key)).filter((v) => v !== '');
+  if (values.length === 0) return null;
+  if (values.every((v) => scale.order.includes(v))) return 'status';
+  return values.every((v) => priorityTone(v) !== 'other') ? 'priority' : null;
+}
+
 export function sortRows(rows: readonly VizRow[], sort: SortState, scale: StatusScale = DEFAULT_STATUS_SCALE): VizRow[] {
   if (isLinkCountColumn(sort.key)) {
     // Counts compare as numbers; a row without them (the draft) sorts last either way.
@@ -134,23 +148,22 @@ export function sortRows(rows: readonly VizRow[], sort: SortState, scale: Status
       return av !== bv ? (av - bv) * sort.dir : a.title.toLowerCase().localeCompare(b.title.toLowerCase());
     });
   }
-  const val = (r: VizRow): string =>
-    (sort.key === 'title' ? r.title : fieldText(r.fields[sort.key])).toLowerCase();
-  const filled = rows.some((r) => val(r) !== '');
-  // When every non-empty value is a known status, sort by board order instead of lexically.
-  const statusy = filled && rows.every((r) => { const v = val(r); return v === '' || scale.order.includes(v); });
-  // When every non-empty value is a known priority word, sort by what it means (#846), as the task
-  // chips rank them: "urgent" above "low", not after it by spelling.
-  const priorityish = !statusy && filled && rows.every((r) => { const v = val(r); return v === '' || priorityTone(v) !== 'other'; });
+  const val = (r: VizRow): string => sortText(r, sort.key);
+  const meaning = sortMeaning(rows, sort.key, scale);
+  const statusy = meaning === 'status';
+  const priorityish = meaning === 'priority';
   const rank = (v: string): number => statusy ? statusRank(v, scale) : PRIORITY_RANK[priorityTone(v) as Exclude<PriorityTone, 'other'>];
   return [...rows].sort((a, b) => {
     const av = val(a);
     const bv = val(b);
-    if ((statusy || priorityish) && sort.key !== 'title') {
-      // Empty/missing values always sort last, independent of direction (mirrors groupRows' MISSING_BUCKET).
+    if (sort.key !== 'title') {
+      // Empty/missing values always sort last, independent of direction (mirrors groupRows' MISSING_BUCKET
+      // and Engine's sort by a field): "due soonest first" starts with a date.
       if (av === '' && bv !== '') return 1;
       if (bv === '' && av !== '') return -1;
-      const d = rank(av) - rank(bv);
+      const an = a.fields[sort.key];
+      const bn = b.fields[sort.key];
+      const d = statusy || priorityish ? rank(av) - rank(bv) : typeof an === 'number' && typeof bn === 'number' ? an - bn : 0;
       if (d !== 0) return d * sort.dir;
     }
     return av < bv ? -sort.dir : av > bv ? sort.dir : 0;

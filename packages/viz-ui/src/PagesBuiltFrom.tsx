@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ProvenanceImpactOutput } from '@vault/query-core';
 import { useSourceImpactReview } from './use-source-impact-review.js';
 import { Icon } from './icon.js';
@@ -22,6 +22,8 @@ export type PagesBuiltFromProps = {
   hasImpactTool: boolean;
   /** Open a note in the editor. */
   onOpen: (nodeId: string) => void;
+  /** Whether there is anything to show: pages, a failure or more to check. Null until known. */
+  onKnown?: (something: boolean) => void;
   /** Show the build a page was built from, with this note's inputs highlighted. */
   onReview?: (candidate: ImpactCandidate, namespace: string | null) => void;
 };
@@ -30,8 +32,8 @@ type Comparison = ProvenanceImpactOutput['inputs'][number]['comparison'];
 
 /** How the note's own state compares with the version a page was built from. */
 const noteStatusLabels: Record<Comparison, string> = {
-  changed: 'note changed since',
-  missing: 'note deleted since',
+  changed: 'changed since',
+  missing: 'deleted since',
   unavailable: "can't check",
   comparison_unknown: "can't check",
   expected_self_transition: 'rewritten in that build',
@@ -50,8 +52,8 @@ const listVerbs: Record<string, string> = {
   engine_projection: 'listed',
 };
 const otherUses: Record<string, string> = {
-  generated_context: 'used it as wiki context',
-  human_correction: 'used it as a correction',
+  generated_context: 'used as wiki context',
+  human_correction: 'used as a correction',
 };
 
 function noteStatus(impact: ProvenanceImpactOutput): Comparison {
@@ -62,12 +64,12 @@ function noteStatus(impact: ProvenanceImpactOutput): Comparison {
   );
 }
 
-/** "read and listed this note · used it as a correction" */
+/** "read and listed · used as a correction" */
 function usesText(impact: ProvenanceImpactOutput): string | null {
   const roles = [...new Set(impact.inputs.map((input) => input.role ?? ''))];
   const verbs = roles.map((role) => listVerbs[role]).filter(Boolean);
   const parts = [
-    ...(verbs.length > 0 ? [`${verbs.join(' and ')} this note`] : []),
+    ...(verbs.length > 0 ? [verbs.join(' and ')] : []),
     ...roles.map((role) => otherUses[role]).filter(Boolean),
   ];
   return parts.length > 0 ? parts.join(' · ') : null;
@@ -84,7 +86,7 @@ function pageTitle(candidate: ImpactCandidate): string {
 function PageNotice({ page }: { page: ReadState<ImpactReviewPage> }) {
   return (
     <>
-      {page.loading && <p role="status" className="vp-hint">Checking Curator's build records…</p>}
+      {page.loading && <p role="status" className="vp-hint">Checking…</p>}
       {page.error && <p role="alert">{page.error}</p>}
       {page.warnings.map((warning, index) => (
         <p key={index} role="status" className="vp-hint">
@@ -93,8 +95,7 @@ function PageNotice({ page }: { page: ReadState<ImpactReviewPage> }) {
       ))}
       {page.data?.hydrationError && (
         <p role="alert" className="vp-hint">
-          Page titles are unavailable: {page.data.hydrationError}. You can
-          still open each build's record.
+          The page titles couldn’t be read: {page.data.hydrationError}.
         </p>
       )}
     </>
@@ -128,7 +129,7 @@ function TechnicalDetails({
               </div>
             ))}
             {impact.inputs_truncated && (
-              <p>Some matching source records were left out of this result.</p>
+              <p>Some matching sources are not listed.</p>
             )}
             <p>{dependencyCoverageLabels[impact.dependency_coverage]}</p>
           </div>
@@ -176,14 +177,14 @@ function PageRow({
           <>
             {' · '}
             <button className="vp-text-toggle" onClick={onReview}>
-              See what it was built from
+              Show its sources
             </button>
           </>
         )}
       </div>
       {status === 'expected_self_transition' && (
         <p className="vp-hint">
-          This captured source changed as part of publishing this generation.
+          This build itself changed it.
         </p>
       )}
       <TechnicalDetails impacts={[{ impact, page }]} />
@@ -230,7 +231,7 @@ function OlderBuildRow({
           <>
             {' · '}
             <button className="vp-text-toggle" onClick={() => onReview(newest)}>
-              {sorted.length === 1 ? 'See what it was built from' : 'See the newest one'}
+              {sorted.length === 1 ? 'Show its sources' : 'Show the newest'}
             </button>
           </>
         )}
@@ -308,20 +309,26 @@ export function PagesBuiltFrom(props: PagesBuiltFromProps) {
     ? (candidate: ImpactCandidate) => props.onReview!(candidate, state.namespace)
     : null;
 
+  const something = state.capability === 'loading' ? null
+    : state.capability === 'error' || current.length > 0 || checkedUses > 0 || !!currentMore
+      || state.currentPages.some((page) => page.error) ? true
+      : state.capability === 'unsupported' || currentDone ? false : null;
+  const { onKnown } = props;
+  useEffect(() => {
+    if (something !== null) onKnown?.(something);
+  }, [something, onKnown, props.target.nodeId]);
+
   let callout: ReactNode = null;
   if (current.length > 0)
     callout = (
       <Callout tone="warn">
         <p>
           <strong>
-            {plural(current.length, 'wiki page is', 'wiki pages are')} behind on
-            this note{currentMore ? ' so far' : ''}
+            {plural(current.length, 'page was', 'pages were')} built from an older version of this{currentMore ? ', so far' : ''}
           </strong>
         </p>
         <p>
-          {current.length === 1 ? 'It was' : 'They were'} built from an earlier
-          version, and will reflect your edits after{' '}
-          {current.length === 1 ? 'its' : 'their'} next build.
+          The next build picks up your edits.
         </p>
       </Callout>
     );
@@ -330,32 +337,27 @@ export function PagesBuiltFrom(props: PagesBuiltFromProps) {
       checkedUses === 0 ? (
         <Callout tone="neutral">
           <p>
-            <strong>No recorded build has used this note.</strong>
+            <strong>No wiki page was built from this.</strong>
           </p>
-          <p>Curator hasn't read or listed it for any wiki page since build records began.</p>
         </Callout>
       ) : (
         <Callout tone="ok">
           <p>
-            <strong>No wiki page is behind on this note.</strong>
-          </p>
-          <p>
-            Every current page that used it was built from its latest version.
-            Checked {plural(checkedUses, 'recorded use')}.
+            <strong>Every page built from this is up to date.</strong>
           </p>
         </Callout>
       );
   else if (!currentBusy && currentMore && current.length === 0)
     callout = (
       <Callout tone="neutral">
-        <p>Nothing found yet. There are more build records to check.</p>
+        <p>None found so far. There are more build records to check.</p>
       </Callout>
     );
 
   if (state.capability === 'loading')
-    return <p role="status" className="vp-hint">Checking what Engine supports…</p>;
+    return <p role="status" className="vp-hint">Checking…</p>;
   if (state.capability === 'unsupported')
-    return <p className="vp-hint">This Engine version can't look up the pages built from a note.</p>;
+    return <p className="vp-hint">Update the Engine to see the pages built from this.</p>;
   if (state.capability === 'error')
     return <p role="alert" className="vp-hint">{state.capabilityError}</p>;
 
@@ -405,12 +407,11 @@ export function PagesBuiltFrom(props: PagesBuiltFromProps) {
       >
         <summary>
           <Icon name="b-chevron-down" className="vp-chev" />
-          <span>Older builds that used it</span>
+          <span>Older builds</span>
           {olderByPage.size > 0 && <span className="vp-count">{olderByPage.size}</span>}
         </summary>
         <p className="vp-hint">
-          Builds that are no longer what's on the page (replaced, edited or
-          deleted) and used an earlier version of this note.
+          Builds from an older version of this that a page no longer shows.
         </p>
         {state.historicalPages.map((page, index) => (
           <div key={index}>
@@ -440,13 +441,12 @@ export function PagesBuiltFrom(props: PagesBuiltFromProps) {
           </div>
         )}
         {historicalDone && older.length === 0 && (
-          <p className="vp-hint">No older build used an earlier version of this note.</p>
+          <p className="vp-hint">None.</p>
         )}
       </details>
       {state.currentPages.length > 0 && (
         <p className="vp-hint">
-          Only builds with saved records are checked. Being built from an
-          earlier version doesn't mean a page is wrong.
+          A page built from an older version isn’t necessarily wrong.
         </p>
       )}
     </div>

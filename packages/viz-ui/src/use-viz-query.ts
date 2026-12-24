@@ -57,6 +57,7 @@ export type VizQueryAction =
   | { type: "setChip"; field: string; state: Record<string, unknown> }
   | { type: "removeChip"; field: string }
   | { type: "removeFragment"; id: number }
+  | { type: "clearFilters" }
   | { type: "promoteChips"; added: FilterChip[]; remaining: CallerFragment[] };
 
 // ===========================================================================
@@ -175,6 +176,13 @@ export function reduceVizQuery(state: VizQueryState, action: VizQueryAction): Vi
         callerFragments: state.callerFragments.filter(f => f.id !== action.id),
       };
 
+    case "clearFilters": {
+      // All but the types, which say what the view is of, and the search, sort and limit, which are no filters.
+      const { path_prefix: _folder, link_counts: _links, ...strip } = state.strip;
+      const type = chipKey(state);
+      return { ...state, strip: { ...strip, title_contains: "" }, callerFragments: state.callerFragments.filter(f => f.key === "types" || isAnyTypes(f)), filtersByType: type === null ? state.filtersByType : { ...state.filtersByType, [type]: [] } };
+    }
+
     case "promoteChips": {
       const type = chipKey(state);
       if (type === null) return state;
@@ -237,6 +245,8 @@ export interface VizQueryVM {
   setChip(field: string, state: Record<string, unknown>): void;
   removeChip(field: string): void;
   removeFragment(id: number): void;
+  /** Take every filter off; the view keeps its types, search, sort and limit. */
+  clearFilters(): void;
   addableFields: string[];
 }
 
@@ -426,6 +436,9 @@ export function useVizQuery(
 
     removeFragment(id: number): void {
       dispatch({ type: "removeFragment", id });
+    },
+    clearFilters(): void {
+      dispatch({ type: "clearFilters" });
     },
   };
 }

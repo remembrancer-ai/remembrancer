@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Icon, type IconName } from './icon.js';
 import type { TableSort, VizRow } from './viz-spec.js';
 import { isServerColumn } from './viz-spec.js';
-import { fieldText, filterRows, groupRows, sortRows, statusColorVar, isStatus, MISSING_BUCKET } from './viz-state.js';
+import { fieldText, filterRows, groupRows, sortRows, isStatus, MISSING_BUCKET } from './viz-state.js';
 import type { RowGroup, SortState } from './viz-state.js';
 import type { PreviewRef } from './preview-ref.js';
 import { RefValue } from './RefValue.js';
@@ -20,6 +20,7 @@ import { nodeRowToVizRow, childDisplayFields, childRefFields } from './use-viz-e
 import { useDismissOnOutside } from './use-dismiss-on-outside.js';
 import { clampColumnWidth, startColumnResize } from './column-resize.js';
 import { useStatusScale, useVizTitleClick } from './viz-client-context.js';
+import { StatusPill } from './StatusPill.js';
 
 const HEADER_ICON: Record<string, IconName> = {
   text: 'b-text', textarea: 'b-text', enum: 'b-enum', number: 'b-hash', date: 'b-calendar',
@@ -53,7 +54,7 @@ function holdsSeveralLinks(schema: Schema | null | undefined, field: string, raw
   return linkValues(raw).length > 1;
 }
 
-const SEVERAL_LINKS_HINT = 'Holds several links. Edit them in the note.';
+const SEVERAL_LINKS_HINT = 'Several links. Edit them in the node.';
 
 const BULK_COLUMN_WIDTH = 28;
 const ROW_NUMBER_COLUMN_WIDTH = 48;
@@ -90,15 +91,6 @@ export function SectionHead({ group, folded, onToggle }: { group: RowGroup; fold
       </span>
       <span className="vsection-count">{group.rows.length}</span>
     </div>
-  );
-}
-
-export function StatusPill({ value }: { value: string }) {
-  const cv = statusColorVar(value, useStatusScale());
-  return (
-    <span className="spill" style={{ color: `var(${cv})`, background: `color-mix(in srgb, var(${cv}) 15%, transparent)` }}>
-      <span className="d" />{value}
-    </span>
   );
 }
 

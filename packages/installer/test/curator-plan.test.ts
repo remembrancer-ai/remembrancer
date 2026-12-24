@@ -53,7 +53,7 @@ describe('Curator choices', () => {
     expect(plan.dailyBudgetCents).toBe(250);
   });
 
-  it('designates the journal kind: the detected one by default, any type the notes have, or a new name', async () => {
+  it('designates the journal type: the detected one by default, any type the notes have, or a new name', async () => {
     expect(await chooseJournalType(scripted(undefined), ['meeting'], 'note')).toBe('note');
     expect(await chooseJournalType(scripted(undefined), ['Note', 'meeting'], 'Note')).toBe('Note');
     expect(await chooseJournalType(scripted({ journal_type: 'meeting' }), ['meeting'], 'note')).toBe('meeting');
@@ -65,7 +65,7 @@ describe('Curator choices', () => {
       .rejects.toThrow(/curator\.journal_type: "_log" cannot be a type name/);
   });
 
-  it('asks interactively for another name for the journal kind', async () => {
+  it('asks interactively for another name for the journal type', async () => {
     const { prompter, rejections } = replayPrompter({ 'curator.journal_type': ['\u0000other', 'Note', 'log'] });
 
     expect(await chooseJournalType(prompter, ['note'], 'note')).toBe('log');

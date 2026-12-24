@@ -17,5 +17,5 @@ it('shows the entry of an autosave once the note moves on', async () => {
   await screen.findByText(/No changes through Remembrancer/);
   operations.push({ operation_id: 'op', timestamp: new Date().toISOString(), source_tool: 'update-node', description: 'edit session: Acme', node_count: 1, status: 'active' });
   rerender(rail(2));
-  expect(await screen.findByText('Text edited')).toBeTruthy();
+  expect(await screen.findByText('Edited')).toBeTruthy();
 });

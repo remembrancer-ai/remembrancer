@@ -2,16 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { validateDomainPatch, defaultsFor, descriptorsFor, seedFromEnv, DOMAINS } from '../src/index.js';
 
 describe('chat domain', () => {
-  it('is registered with 8 keys and the config.ts defaults', () => {
+  it('is registered with 6 keys and the config.ts defaults', () => {
     expect(DOMAINS).toContain('chat');
-    expect(descriptorsFor('chat')).toHaveLength(8);
+    expect(descriptorsFor('chat')).toHaveLength(6);
     expect(defaultsFor('chat')).toEqual({
       defaultModel: '[[Qwen 3.7 Plus]]',
       titleModel: '[[GPT-OSS 120B]]',
       vizModel: '[[GPT-OSS 120B]]',
       maxSteps: 10,
-      contextBudget: 32768,
-      responseReserve: 4096,
       chatSystemPrompt: '',
       chatTieringNote: '',
     });
@@ -19,10 +17,14 @@ describe('chat domain', () => {
   it('validates values', () => {
     expect(validateDomainPatch('chat', { maxSteps: 0 }).issues).toHaveLength(1);
     expect(validateDomainPatch('chat', { defaultModel: '' }).issues).toHaveLength(1);
-    expect(validateDomainPatch('chat', { maxSteps: 6, contextBudget: 16384 }).valid)
-      .toEqual({ maxSteps: 6, contextBudget: 16384 });
+    expect(validateDomainPatch('chat', { maxSteps: 6 }).valid).toEqual({ maxSteps: 6 });
     expect(validateDomainPatch('chat', { chatSystemPrompt: 'line 1\nline 2' }).issues).toHaveLength(0);
     expect(validateDomainPatch('chat', { chatSystemPrompt: 12 }).issues).toHaveLength(1);
+  });
+  it('says what became of the two settings nothing ever used', () => {
+    const { valid, issues } = validateDomainPatch('chat', { contextBudget: 16384, responseReserve: 1 });
+    expect(valid).toEqual({});
+    expect(issues.map(i => i.message)).toEqual(['contextBudget is no longer a setting: nothing ever used it', 'responseReserve is no longer a setting: nothing ever used it']);
   });
   it('seeds from the chat env vars', () => {
     expect(seedFromEnv('chat', {

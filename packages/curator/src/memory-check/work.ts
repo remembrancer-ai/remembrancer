@@ -422,7 +422,8 @@ export function changeLine({ memory_id, outcome, before, after, now_id, until, a
     ended: `is over${until === undefined ? '' : ` since ${until}`}: "${before}"${after === undefined ? '' : `; now "${after}"`}`,
     repeat: after === undefined ? `retired, another one says it: "${before}"` : `retired, memory ${now_id} says it: "${after}"; it read "${before}"`,
     removed: after === undefined ? `retired, its source never said it: "${before}"` : `retired, you have said otherwise in memory ${now_id}: "${after}"; it read "${before}"`,
-    answered: `is no longer open, the notes answer it: "${before}"${ask === undefined ? '' : ` (${ask})`}`,
+    // Not the question: it can be the words of the memory this one was held against, which may be erased by the time this is read (#935).
+    answered: `is no longer open, the notes answer it: "${before}"`,
     asked: `left as it is, and marked open: "${before}"${ask === undefined ? '' : ` (${ask})`}`,
     stands: 'stands', unclear: 'left as it is', skipped: 'left as it is',
   }[outcome];

@@ -30,10 +30,10 @@ it('opens the new-note dialog once for ?new=1', async () => {
     return json({ jsonrpc: '2.0', id: message.id, result: message.method === 'tools/call' ? { content: [{ type: 'text', text: JSON.stringify({ ok: true, data: message.params?.name === 'list-schemas' ? [] : { nodes: [], total: 0 } }) }] } : {} });
   });
   render(<App />);
-  expect(await screen.findByText('New note', { selector: 'h2' }, { timeout: 10_000 })).toBeTruthy();
+  expect(await screen.findByText('New node', { selector: 'h2' }, { timeout: 10_000 })).toBeTruthy();
   expect(location.search).not.toContain('new=1');
   fireEvent.click(screen.getByText('Cancel'));
-  await waitFor(() => expect(screen.queryByText('New note', { selector: 'h2' })).toBeNull());
+  await waitFor(() => expect(screen.queryByText('New node', { selector: 'h2' })).toBeNull());
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(screen.queryByText('New note', { selector: 'h2' })).toBeNull();
+  expect(screen.queryByText('New node', { selector: 'h2' })).toBeNull();
 }, 15_000);

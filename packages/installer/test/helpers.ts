@@ -69,6 +69,7 @@ export function fakeHost(overrides: Partial<Host> = {}): Host {
     isPortFree: async () => true,
     canReach: async () => true,
     httpStatus: async () => 200,
+    readJson: async () => null,
     pathExists: async path => path === '/run/systemd/system' || path.endsWith('/dist/analyzer/cli.js'),
     inspectDirectory: async () => ({ exists: true, directory: true, readable: true, writable: true }),
     realPath: async path => path,
@@ -103,6 +104,7 @@ export function realFilesystemHost(overrides: Partial<Host> = {}): Host {
     isPortFree: async () => true,
     canReach: async () => true,
     httpStatus: async () => 200,
+    readJson: async () => null,
     // Tests run the Analyzer from source, so the built CLI counts as present.
     pathExists: async path => path === '/run/systemd/system'
       || path.endsWith('/dist/analyzer/cli.js')
@@ -209,6 +211,8 @@ export function fakeEngineTools(notes: Array<{ file_path: string; types?: string
   /** Each domain's applied settings; `domain.key` names in `rejectSettings` are refused. */
   const settings = new Map<string, Record<string, unknown>>();
   const rejectSettings = new Set<string>();
+  /** Model ids their provider no longer lists, which add-model refuses. */
+  const unlisted = new Set<string>();
   const catalog: Array<{ title: string; provider: string; model: string; enabled: boolean }> = [];
   /** Which providers' keys Engine reports having. */
   const engineKeys: Record<string, boolean> = { anthropic: true, fireworks: true, openrouter: true, gemini: true };
@@ -291,6 +295,7 @@ export function fakeEngineTools(notes: Array<{ file_path: string; types?: string
         return { domains: { engine: domain('engine'), wiki: domain('wiki'), chat: domain('chat'), curator: domain('curator'), models } } as T;
       }
       case 'add-model':
+        if (unlisted.has(args.model as string)) throw new EngineToolError('NOT_FOUND', `add-model failed: model not found in ${String(args.provider)} catalog`);
         catalog.push({ title: args.title as string, provider: args.provider as string, model: args.model as string, enabled: true });
         return { title: args.title } as T;
       case 'update-settings': {
@@ -362,5 +367,5 @@ export function fakeEngineTools(notes: Array<{ file_path: string; types?: string
         return {} as T;
     }
   };
-  return { call, fields, schemas, notes: store, calls, settings, rejectSettings, catalog, extractors, engineKeys, survey };
+  return { call, fields, schemas, notes: store, calls, settings, rejectSettings, unlisted, catalog, extractors, engineKeys, survey };
 }

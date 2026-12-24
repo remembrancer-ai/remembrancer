@@ -165,12 +165,12 @@ describe('runStructureStage', () => {
       .rejects.toThrow(/structure\.status_fields: project: types is the field that holds each note's types/);
   });
 
-  it('refuses two kinds sharing one new type', async () => {
+  it('refuses two types sharing one new type', async () => {
     await expect(headless({ 'Note.md': '# Note\n' }, { source: 'none', roles: { project: { starter: 'item' }, task: { starter: 'Item' } } }))
       .rejects.toThrow(/structure\.roles: task: Item is already the new project type/);
   });
 
-  it('plans every kind none for an empty folder', async () => {
+  it('plans every type none for an empty folder', async () => {
     const { plan } = await headless({});
 
     expect(plan.source).toBe('none');
@@ -247,7 +247,7 @@ describe('runStructureStage', () => {
     expect(plan.starterTypes.find(type => type.name === 'task')?.claims).toEqual(['project', 'blocked by', 'completed']);
     expect(plan.status).toEqual({ project: NO_STATUS, task: NO_STATUS });
     expect(plan.warnings).toEqual(expect.arrayContaining([
-      expect.stringContaining('new task kind does not get a due line'),
+      expect.stringContaining('new task type does not get a due line'),
       expect.stringContaining('use the status line in more than one way'),
     ]));
   });
@@ -385,7 +385,7 @@ describe('runStructureStage', () => {
     expect(plan.source).toBe('none');
     expect(plan.analysis).toBeNull();
     expect(plan.starterTypes).toEqual([]);
-    expect(plan.warnings).toEqual(['No note ends up with a kind.']);
+    expect(plan.warnings).toEqual(['No note ends up with a type.']);
   });
 
   it('lets active statuses go beyond the sampled status values', async () => {
@@ -448,7 +448,7 @@ describe('runStructureStage', () => {
     expect(report.structure).toMatchObject({ typed_notes: 0, untyped_notes: 2 });
   });
 
-  it('keeps a Note type as it is and proposes it as the journal kind', async () => {
+  it('keeps a Note type as it is and proposes it as the journal type', async () => {
     const { plan } = await headless({
       'Projects/Alpha.md': fm({ type: 'project', status: 'open' }),
       'Notes/Idea.md': fm({ type: 'Note' }),
@@ -461,7 +461,7 @@ describe('runStructureStage', () => {
     expect(plan.warnings).toEqual([]);
   });
 
-  it('uses an existing type for a kind instead of a new type that differs only by case', async () => {
+  it('uses an existing type for a type instead of a new type that differs only by case', async () => {
     const { plan } = await headless({
       ...TYPED_VAULT,
       'Tasks/One.md': fm({ type: 'Task' }),
@@ -469,7 +469,7 @@ describe('runStructureStage', () => {
 
     expect(plan.roles.task).toBe('Task');
     expect(plan.starterTypes).toEqual([]);
-    expect(plan.warnings).toEqual(['Your tasks are your Task notes: a new "task" kind would differ from Task only in capital letters.']);
+    expect(plan.warnings).toEqual(['Your tasks are your Task notes: a new "task" type would differ from Task only in capital letters.']);
   });
 
   it.each([
@@ -521,7 +521,7 @@ describe('runStructureStage interactively, after Adjust', () => {
 
     const plan = await stages(prompter, root);
 
-    expect(rejections).toEqual(['No note has a "kind" line at the top, so Remembrancer cannot tell kinds apart by it.']);
+    expect(rejections).toEqual(['No note has a "kind" line at the top, so Remembrancer cannot tell types apart by it.']);
     expect(plan.spec.type_field).toBe('type');
     expect(spinners.stopped).toBe(spinners.started);
   });
@@ -719,10 +719,10 @@ describe('the notes step\'s map screen', () => {
     const screen = notes.find(note => note.title === 'What Remembrancer found in your notes')?.message ?? '';
     expectFits(screen);
     expect(screen).toContain('Remembrancer read your 6 notes without changing them.');
-    expect(screen).toContain('What kind a note is\n  The "types" line at the top of each note, such as types: ');
-    expect(screen).toContain('Kinds found (4), with their number of notes\n  project (2), meeting (1), person (1), task (1).\n  1 note with no kind stays as it is.');
+    expect(screen).toContain('Note types\n  The "types" line at the top of each note, such as types: ');
+    expect(screen).toContain('Types found (4), with their number of notes\n  project (2), meeting (1), person (1), task (1).\n  1 note with no type stays as it is.');
     // The note left without a kind is not the end of it (#650).
-    expect(screen.replace(/\s+/g, ' ')).toContain('1 note with no kind stays as it is. Once Remembrancer is installed, an AI assistant connected to it can sort it with you; the last screen says how.');
+    expect(screen.replace(/\s+/g, ' ')).toContain('1 note with no type stays as it is. Once Remembrancer is installed, an AI assistant connected to it can sort it with you; the last screen says how.');
     expect(screen).toContain('  projects:  project (2 notes)\n             Curator can keep a wiki for each active project.');
     expect(screen).toContain('  companies: none\n             Off: project wikis list no companies.');
     expect(screen).toContain('Status of projects: the "status" line\n  still active: open; done: done; blocked: none; not started: none;\n  dropped: none');
@@ -730,7 +730,7 @@ describe('the notes step\'s map screen', () => {
     expect(screen).toContain('  due date of a task:        due\n');
     expect(screen).toContain('  company a note is about:   none (project wikis list no companies\n');
     expect(screen).toContain('Daily notes: none. Change it later in Settings/Vault.md (dailyNoteType).');
-    expect(screen).toContain('Curator\'s journal, if you install Curator: note, a new kind Curator');
+    expect(screen).toContain('Curator\'s journal, if you install Curator: note, a new type Curator');
     expect(screen).toContain('Folders (chosen in the last step)\n  settings notes: Settings/   wiki pages: Wikis/\n  topic notes, if you install Curator: Topics/');
     expect(screen).toContain('Nothing in your notes changes until you approve the plan at the end.');
   });
@@ -765,12 +765,12 @@ describe('the notes step\'s map screen', () => {
     expect(plan.journalType).toBe('log');
     const again = notes.find(note => note.title === 'Your notes, as you set them')?.message ?? '';
     expectFits(again);
-    expect(again).toContain('  tasks:     action (a new kind, created with no notes yet)');
+    expect(again).toContain('  tasks:     action (a new type, created with no notes yet)');
     expect(again).toContain('  due date of a task:        none (wikis show no due dates)');
-    expect(again).toContain('Curator\'s journal, if you install Curator: log, a new kind Curator');
+    expect(again).toContain('Curator\'s journal, if you install Curator: log, a new type Curator');
   });
 
-  it('adds a starter kind only when asked, under the name the user types', async () => {
+  it('adds a starter type only when asked, under the name the user types', async () => {
     const root = await makeTree({ 'Note.md': '# Note\n' });
     const names: Array<{ placeholder?: string; defaultValue?: string }> = [];
     const { prompter } = replayPrompter({
@@ -792,7 +792,7 @@ describe('the notes step\'s map screen', () => {
     expect(plan.status.project).toMatchObject({ field: 'status', starter: true });
   });
 
-  it('asks only which name kinds that differ by case share, then shows the map', async () => {
+  it('asks only which name types that differ by case share, then shows the map', async () => {
     const root = await makeTree({ 'A.md': fm({ types: 'Meeting' }), 'B.md': fm({ types: 'meeting' }) });
     const { prompter, asked, notes } = replayPrompter({ 'vault.path': [root], 'structure.type_renames': ['Meeting'] });
 
@@ -809,15 +809,15 @@ describe('the notes step\'s map screen', () => {
 
     const plan = await stages(prompter, root);
 
-    expect(rejections).toEqual(['The "type" line holds no value Remembrancer can use as a kind.']);
+    expect(rejections).toEqual(['The "type" line holds no value Remembrancer can use as a type.']);
     // Only the refused question and how notes are typed are asked; the folders take their defaults.
     expect(asked.filter(id => id.startsWith('structure.'))).toEqual(['structure.source']);
     expect(plan.spec.folder_rules).toEqual([{ directory: 'Drafts', type: 'draft' }]);
     expect(notes.find(note => note.title === 'What Remembrancer found in your notes')?.message)
-      .toContain('What kind a note is\n  The folder a note is in: Drafts/ → draft.');
+      .toContain('Note types\n  The folder a note is in: Drafts/ → draft.');
   });
 
-  it('shows none everywhere, with what each none turns off, for notes without kinds', async () => {
+  it('shows none everywhere, with what each none turns off, for notes without types', async () => {
     const root = await makeTree({ 'Note.md': '# Note\n', 'Other.md': '# Other\n' });
     const { prompter, notes } = replayPrompter({ 'vault.path': [root] });
 
@@ -828,19 +828,19 @@ describe('the notes step\'s map screen', () => {
     expect(plan.starterTypes).toEqual([]);
     const screen = notes.find(note => note.title === 'What Remembrancer found in your notes')?.message ?? '';
     expectFits(screen);
-    expect(screen).toContain('What kind a note is\n  Not set: your notes stay as they are, without kinds.');
-    expect(screen).toContain('Kinds found: none, so no note gets a kind.');
-    expect(screen.replace(/\s+/g, ' ')).toContain('no note gets a kind. Once Remembrancer is installed, an AI assistant connected to it can sort them with you; the last screen says how.');
+    expect(screen).toContain('Note types\n  Not set: your notes stay as they are, without a type.');
+    expect(screen).toContain('Types found: none, so no note gets a type.');
+    expect(screen.replace(/\s+/g, ' ')).toContain('no note gets a type. Once Remembrancer is installed, an AI assistant connected to it can sort them with you; the last screen says how.');
     expect(screen).toContain('  projects:  none\n             Off: Curator keeps no project wikis, and nothing is filed\n             under a project.');
     expect(screen).not.toContain('Status of');
     for (const words of ['wikis show no due dates', 'no priority is read', 'no scheduled date is read']) expect(screen).toContain(words);
   });
 
-  it('stays readable for a vault with many kinds', async () => {
+  it('stays readable for a vault with many types', async () => {
     const files: Record<string, string> = {};
     for (let index = 1; index <= 20; index++) {
       const kind = `collection of things number ${String(index).padStart(2, '0')}`;
-      for (let note = 0; note < (index % 3) + 1; note++) files[`Kinds/${index}-${note}.md`] = fm({ types: `"${kind}"` });
+      for (let note = 0; note < (index % 3) + 1; note++) files[`Types/${index}-${note}.md`] = fm({ types: `"${kind}"` });
     }
     const root = await makeTree(files);
     const { prompter, notes } = replayPrompter({ 'vault.path': [root] });
@@ -849,7 +849,7 @@ describe('the notes step\'s map screen', () => {
 
     const screen = notes.find(note => note.title === 'What Remembrancer found in your notes')?.message ?? '';
     expectFits(screen);
-    expect(screen).toContain('Kinds found (20), with their number of notes');
+    expect(screen).toContain('Types found (20), with their number of notes');
     expect(screen).toContain(', and 8 more.');
     expect(screen.split('\n').length).toBeLessThan(60);
   });
@@ -878,7 +878,7 @@ describe('the task tools\' lines in an answers file (#844)', () => {
     expect(parsed.success).toBe(true);
   });
 
-  it('with a task kind, an answer names a line or turns one off', async () => {
+  it('with a task type, an answer names a line or turns one off', async () => {
     const { plan } = await headless({ 'Note.md': '# Note\n' }, {
       source: 'none', roles: { task: { starter: 'task' } },
       fields: { taskBlockedBy: null, taskCompleted: 'due' },
@@ -886,9 +886,9 @@ describe('the task tools\' lines in an answers file (#844)', () => {
     expect(plan.fields).toMatchObject({ taskProject: 'project', taskBlockedBy: null, taskCompleted: 'due' });
   });
 
-  it('with no task kind, naming one is refused', async () => {
+  it('with no task type, naming one is refused', async () => {
     await expect(headless({ 'Note.md': '# Note\n' }, { source: 'none', fields: { taskProject: 'project' } }))
-      .rejects.toThrow(/structure\.fields: taskProject: project names a task line, and there is no task kind to read it/);
+      .rejects.toThrow(/structure\.fields: taskProject: project names a task line, and there is no task type to read it/);
   });
 });
 
@@ -946,7 +946,7 @@ describe('type names', () => {
   });
 });
 
-describe('tags as kinds (#650)', () => {
+describe('tags as types (#650)', () => {
   /** An export from one app: nothing typed, the kind in a #tag, all in one folder. */
   const TAGGED = {
     'Export/Kickoff.md': '# Kickoff\n\nAgenda. #meeting\n',
@@ -957,7 +957,7 @@ describe('tags as kinds (#650)', () => {
     'Export/Loose.md': '# Loose\n\nNothing to say. #todo\n',
   };
 
-  it('types notes by the tags that name usual kinds, with no answer given', async () => {
+  it('types notes by the tags that name usual types, with no answer given', async () => {
     const root = await makeTree(TAGGED);
     const prompter = createScriptedPrompter({ version: 1, vault: { path: root }, structure: { source: 'none' } }, () => {});
     const vault = await runVaultStage({ host: realFilesystemHost(), prompter, analyzer, cwd: '/', dataDir: '/srv/tester/vault-suite-data', repoRoot: REPO_ROOT });
@@ -1023,7 +1023,7 @@ describe('tags as kinds (#650)', () => {
     expect(plan.analysis?.proposal.schemas.map(schema => schema.name)).toEqual(['meeting', 'recipe']);
   });
 
-  it('asks with the usual kinds ticked, and renames a tag\'s kind like any other', async () => {
+  it('asks with the usual types ticked, and renames a tag\'s type like any other', async () => {
     const root = await makeTree(TAGGED);
     const { prompter } = replayPrompter({
       'vault.path': [root],

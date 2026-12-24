@@ -52,3 +52,27 @@ it('goes back to the sign-in when the session ends', async () => {
   fireEvent.click((await screen.findAllByRole('button', { name: 'Try again' }))[0]!);
   await waitFor(() => expect(screen.getByLabelText('Password')).toBeTruthy());
 });
+
+it('closes the phone menu when a note is picked or a search is started from it', async () => {
+  Element.prototype.scrollTo ??= () => {}; // jsdom has none, and opening a page scrolls to its top
+  const note = { id: 'n1', title: 'Garden plan', file_path: 'Garden plan.md', types: [] };
+  api((tool) => (tool === 'query-nodes' ? { ok: true, data: { nodes: [note], total: 1 } } : EMPTY)).signedIn = true;
+  render(<App />);
+  const menu = await screen.findByRole('button', { name: 'Menu' });
+  const find = async (): Promise<void> => {
+    fireEvent.click(menu);
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: /Find a node/ }));
+    fireEvent.change(await screen.findByPlaceholderText('Part of its name'), { target: { value: 'Garden' } });
+  };
+  await find();
+  fireEvent.click(await screen.findByText('Garden plan', { selector: '.wa-menu-item span' }));
+  expect(menu.getAttribute('aria-expanded')).toBe('false');
+  // The same note again: the address doesn't change, and the menu still has to get out of the way.
+  await find();
+  fireEvent.click(await screen.findByText('Garden plan', { selector: '.wa-menu-item span' }));
+  expect(menu.getAttribute('aria-expanded')).toBe('false');
+  await find();
+  fireEvent.click(await screen.findByText(/Search everything/));
+  expect(menu.getAttribute('aria-expanded')).toBe('false');
+});

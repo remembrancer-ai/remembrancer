@@ -4,8 +4,10 @@ import { engineEnvPath } from './configure.js';
 import { EngineToolError, type EngineCall } from './engine-client.js';
 import { engineService, waitUntilAnswering, type EngineStageDeps } from './engine-stage.js';
 import type { Host } from './host.js';
+import { builtInModels, modelPrice, modelRoles, presetChoice, type CatalogModel } from './models.js';
 import type { Prompter } from './prompter.js';
-import type { PlanReport } from './report.js';
+import { providerInfo, type ProviderId } from './providers.js';
+import { summarizeModel, type PlanReport } from './report.js';
 import { dollars } from './review.js';
 import type { ServiceBackend } from './services.js';
 import { saveState, StateError, type InstallState } from './state.js';
@@ -59,7 +61,16 @@ export async function runSettingsStage(deps: SettingsStageDeps, state: InstallSt
   await saveState(path, state);
 
   const call = await deps.engine();
-  const added = await addModels(call, plan.models.models.filter(model => model.add_to_catalog));
+  let added = 0;
+  const gone = new Set<string>();
+  for (;;) {
+    const result = await addModels(call, plan.models.models.filter(model => model.add_to_catalog));
+    added += result.added;
+    if (!result.gone) break;
+    gone.add(result.gone.title);
+    prompter.warn(replaceModel(plan, result.gone, gone));
+    await saveState(path, state);
+  }
   // A setting with a condition (`when`) waits for it: the vision provider for consent.
   const applied = await applySettings(call, plan.review.settings.filter(setting => setting.when === undefined));
   prompter.info(`Applied ${count(applied, 'setting')} through Engine${added > 0 ? `, after adding ${count(added, 'model')} to its catalog` : ''}.`);
@@ -76,9 +87,14 @@ interface CatalogEntry {
   enabled: boolean;
 }
 
-/** Add each model the plan uses that Engine does not seed; one already there is kept. */
-async function addModels(call: EngineCall, models: PlanReport['models']['models']): Promise<number> {
-  if (models.length === 0) return 0;
+type PlannedModel = PlanReport['models']['models'][number];
+
+/**
+ * Add each model the plan uses that Engine does not seed; one already there is kept. Stops
+ * at the first one its provider no longer lists, and returns it as `gone`.
+ */
+async function addModels(call: EngineCall, models: PlannedModel[]): Promise<{ added: number; gone: PlannedModel | null }> {
+  if (models.length === 0) return { added: 0, gone: null };
   const { domains } = await call<{ domains: { models: { catalog: CatalogEntry[] } } }>('get-settings', { domain: 'models' });
   let added = 0;
   for (const model of models) {
@@ -93,11 +109,42 @@ async function addModels(call: EngineCall, models: PlanReport['models']['models'
       await call('add-model', { provider: model.provider, model: model.model, title: model.title });
     } catch (error) {
       if (!(error instanceof EngineToolError)) throw error;
+      if (error.code === 'NOT_FOUND') return { added, gone: model };
       throw new SettingsError(`Engine could not add ${model.title} (${model.model}) to its catalog: ${error.message}`);
     }
     added++;
   }
-  return added;
+  return { added, gone: null };
+}
+
+/**
+ * Give each setting planned on a model its provider dropped the next choice the plan's keys
+ * allow, in the plan itself, so a rerun carries on with it. Returns what to tell the user.
+ */
+function replaceModel(plan: PlanReport, gone: PlannedModel, unavailable: ReadonlySet<string>): string {
+  const usable = builtInModels().filter(model => !unavailable.has(model.title) && plan.providers.some(key => key.provider === model.provider));
+  const preset = plan.models.preset === 'custom' ? 'balanced' : plan.models.preset;
+  const goneText = `${providerInfo(gone.provider as ProviderId).label} no longer offers ${gone.title}`;
+  const chosen = new Map<string, CatalogModel>();
+  for (const planned of plan.models.roles.filter(candidate => candidate.model === gone.title)) {
+    const role = modelRoles().find(candidate => candidate.id === planned.setting);
+    const model = role ? presetChoice(role, preset, usable) : null;
+    // A setting that can follow Curator's writing model does; any other needs a model of its own.
+    if (!model && role?.tier !== 'inherit') {
+      throw new SettingsError(`${goneText}, and no other model your keys allow can do its job (${planned.label}). Uninstall, then install again with a key from another AI service.`);
+    }
+    if (model) chosen.set(model.title, model);
+    planned.model = model?.title ?? null;
+    planned.inherits = model === null;
+    plan.review.settings = plan.review.settings.map(setting => setting.setting !== planned.setting ? setting
+      : model ? { setting: setting.setting, value: `[[${model.title}]]` } : { setting: setting.setting, value: null, inherits: true });
+  }
+  plan.models.models = [
+    ...plan.models.models.filter(model => model.title !== gone.title && !chosen.has(model.title)),
+    ...[...chosen.values()].map(summarizeModel),
+  ];
+  const instead = [...chosen.values()].map(model => `${model.title} at ${modelPrice(model)}`).join(' and ');
+  return `${goneText}, so ${instead || 'Curator\'s writing model'} is used instead.`;
 }
 
 /**

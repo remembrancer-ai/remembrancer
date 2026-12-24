@@ -251,7 +251,7 @@ export class TaskWriter {
     // The schema is asked for either way, so a first connection reads everything at once.
     const schema = this.deps.schema();
     if (!this.deps.ready()) return 'Task tools need one connection to Engine first, to learn your task fields.';
-    if (this.deps.vault().vault.taskType === null) return 'Your vault map names no task kind.';
+    if (this.deps.vault().vault.taskType === null) return 'Your vault map names no task type.';
     if (schema === null) return 'Task tools need one connection to Engine first, to learn your task fields.';
     return null;
   }

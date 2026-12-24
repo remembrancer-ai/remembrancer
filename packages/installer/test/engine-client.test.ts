@@ -31,9 +31,9 @@ describe('engineCallOver (#856)', () => {
     let sends = 0;
     const call = engineCallOver(async () => {
       sends += 1;
-      return JSON.stringify({ ok: false, error: { code: 'INVALID_PARAMS', message: 'no such kind' } });
+      return JSON.stringify({ ok: false, error: { code: 'INVALID_PARAMS', message: 'no such type' } });
     }, async () => { throw new Error('must not wait'); });
-    await expect(call('update-node', {})).rejects.toMatchObject({ code: 'INVALID_PARAMS', message: 'update-node failed: no such kind' });
+    await expect(call('update-node', {})).rejects.toMatchObject({ code: 'INVALID_PARAMS', message: 'update-node failed: no such type' });
     expect(sends).toBe(1);
   });
 });

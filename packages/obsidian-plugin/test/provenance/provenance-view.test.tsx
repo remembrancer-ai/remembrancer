@@ -155,7 +155,7 @@ it('can preview on the current endpoint after dismissing an old-endpoint resume'
   // A restored request doesn't open a dialog at startup; the panel offers its status.
   expect((view as unknown as { modal: unknown }).modal).toBeNull();
   fireEvent.click(await ui.findByRole('button', { name: 'Show status' }));
-  await within(dialogEl(view)).findByText(/Cannot read refresh status/);
+  await within(dialogEl(view)).findByText(/The status couldn't be read/);
   // Esc or × closes it like its Close button.
   act(() => (view as unknown as { modal: { close(): void } }).modal.close());
   expect((view as unknown as { modal: unknown }).modal).toBeNull();
@@ -255,10 +255,10 @@ it.each([
   }
   // The page names no parent page, so it reads as the wiki's home.
   expect((await ui.findByText(/^Home of the wiki for/)).textContent).toMatch(/^Home of the wiki for Tidal Power Topic/);
-  expect(view.contentEl.textContent).toContain('Topic wikis rebuild as a whole');
+  expect(view.contentEl.textContent).toContain('The pages of a topic wiki are always built together');
   fireEvent.click(await ui.findByRole('button', { name: 'Rebuild the whole wiki… (paid)' }));
   await within(dialogEl(view)).findByText('Rebuild wiki');
-  expect(dialogEl(view).textContent).toContain('only be rebuilt whole');
+  expect(dialogEl(view).textContent).toContain('can’t be rebuilt one at a time');
   expect(asked).toContainEqual({ name: 'curate-project-wiki', arguments: { project: 'Tidal Power', dry_run: true, force: true } });
   await act(() => view.onClose());
   expect(close).toHaveBeenCalled();
@@ -334,8 +334,8 @@ it('requires the impact tool in source mode without attempting an impact read', 
   await act(() => view.inspectPath('Source.md', 'source-impact'));
   await waitFor(() => expect(view.contentEl.querySelector('h2')?.textContent).toBe('Source'));
   expect(calls).toContain('get-node');
-  // Without find-affected-outputs the panel has no "Pages built from this note" to open.
-  expect(view.contentEl.querySelector('details[aria-label="Pages built from this note"]')).toBeNull();
+  // Without find-affected-outputs the panel has no "Pages built from this node" to open.
+  expect(view.contentEl.querySelector('details[aria-label="Pages built from this node"]')).toBeNull();
   expect(calls).not.toContain('find-affected-outputs');
 });
 it('reads the pages built from a built page only when that section is opened', async () => {
@@ -368,8 +368,7 @@ it('reads the pages built from a built page only when that section is opened', a
   await act(() => view.inspectPath('Home.md', 'output'));
   const { within } = await import('@testing-library/react');
   await within(view.contentEl).findByText('Up to date');
-  const section = view.contentEl.querySelector('details[aria-label="Pages built from this note"]') as HTMLDetailsElement;
-  expect(section.open).toBe(false);
+  expect(view.contentEl.querySelector('details[aria-label="Pages built from this node"]')).toBeNull();
   expect(calls).not.toContain('find-affected-outputs');
   // The command, or the header's button, opens it.
   await act(() => view.inspectPath('Home.md', 'source-impact'));
@@ -397,12 +396,12 @@ it('shows a note with no build record the pages built from it', async () => {
   const view = setup(Promise.resolve(conn));
   await act(() => view.onOpen());
   await act(() => view.inspectPath('Meeting.md', 'output'));
-  // On a note that isn't part of a wiki, "Pages built from this note" is open from the start.
+  // On a note that isn't part of a wiki, "Pages built from this node" is open from the start.
   await waitFor(() => expect(sources).toEqual([
     { kind: 'node', namespace: 'fixture', native_id: 'meeting' },
   ]));
   expect(view.contentEl.querySelector('h2')?.textContent).toBe('Meeting');
-  expect((view.contentEl.querySelector('details[aria-label="Pages built from this note"]') as HTMLDetailsElement).open).toBe(true);
+  expect((view.contentEl.querySelector('details[aria-label="Pages built from this node"]') as HTMLDetailsElement).open).toBe(true);
 });
 it('ignores a late source-impact page after switching to output mode', async () => {
   const impact = defer<Awaited<ReturnType<EngineConnection['call']>>>();
@@ -713,12 +712,12 @@ it.each([
     return;
   }
   await ui.findByText('Wiki home');
-  expect(view.contentEl.textContent).toContain('The wiki hasn’t been built yet');
+  expect(view.contentEl.textContent).toContain('The wiki isn’t built yet');
   expect((await ui.findByRole('switch', { name: 'Scheduled builds' })).getAttribute('aria-checked')).toBe('false');
   fireEvent.click(ui.getByRole('button', { name: 'Rebuild the whole wiki… (paid)' }));
   await within(dialogEl(view)).findByText('Rebuild wiki');
-  expect(dialogEl(view).textContent).toContain('This rebuild still runs, and scheduled builds stay off afterwards.');
-  expect(dialogEl(view).textContent).not.toContain('only be rebuilt whole');
+  expect(dialogEl(view).textContent).toContain('It is rebuilt this once and stays paused.');
+  expect(dialogEl(view).textContent).not.toContain('can’t be rebuilt one at a time');
   expect(asked).toContainEqual({ name: 'curate-project-wiki', arguments: { project: 'Project Alpha', dry_run: true, force: true } });
   expect(asked.some(c => c.name === 'curate-project-wiki' && c.arguments.dry_run !== true)).toBe(false);
 });
@@ -772,10 +771,9 @@ it('pauses the wiki from its card through Curator, and offers the create command
 
   await act(() => view.inspectPath('Kickoff.md'));
   await ui.findByText('Not part of a wiki');
-  fireEvent.click(ui.getByRole('button', { name: 'Create project wiki…' }));
-  fireEvent.click(ui.getByRole('button', { name: 'Create topic wiki…' }));
+  fireEvent.click(ui.getByRole('button', { name: 'Start a wiki…' }));
   expect(project).toHaveBeenCalledTimes(1);
-  expect(topic).toHaveBeenCalledTimes(1);
+  expect(topic).not.toHaveBeenCalled();
 });
 
 it('follows the active note unless pinned, and catches up when unpinned (#545)', async () => {
@@ -850,7 +848,7 @@ it('does not follow a note the panel opens itself (#545)', async () => {
   expect(view.contentEl.querySelector('h2')?.textContent).toBe('Home');
 });
 
-it('shows a page\'s build from "Pages built from this note", then goes back (#545)', async () => {
+it('shows a page\'s build from "Pages built from this node", then goes back (#545)', async () => {
   const { within, fireEvent } = await import('@testing-library/react');
   const impact = { receipt: { derivation_id: 'd', output_revision_id: 'page-revision', output_node_id: 'page',
     committed_node_version: 1, committed_at: '2026-09-19T00:00:00Z', operation_id: 'op', reconcile_key: 'r', request_digest: 'd' },
@@ -875,15 +873,15 @@ it('shows a page\'s build from "Pages built from this note", then goes back (#54
   await act(() => view.onOpen());
   await act(() => view.inspectPath('Kickoff.md'));
   const ui = within(view.contentEl);
-  expect(await ui.findByText('1 wiki page is behind on this note')).toBeTruthy();
-  fireEvent.click(ui.getByRole('button', { name: 'See what it was built from' }));
+  expect(await ui.findByText('1 page was built from an older version of this')).toBeTruthy();
+  fireEvent.click(ui.getByRole('button', { name: 'Show its sources' }));
   await waitFor(() => expect(view.contentEl.querySelector('h2')?.textContent).toBe('Decisions'));
   // It reads that page's build, in the vault the list came from.
   await waitFor(() => expect(seen).toContainEqual(expect.objectContaining({ name: 'inspect-provenance', select: 'node', node_id: 'page' })));
   fireEvent.click(ui.getByRole('button', { name: 'Back to Kickoff' }));
   await waitFor(() => expect(view.contentEl.querySelector('h2')?.textContent).toBe('Kickoff'));
   expect(ui.queryByRole('button', { name: /^Back to/ })).toBeNull();
-  expect((view.contentEl.querySelector('details[aria-label="Pages built from this note"]') as HTMLDetailsElement).open).toBe(true);
+  expect((view.contentEl.querySelector('details[aria-label="Pages built from this node"]') as HTMLDetailsElement).open).toBe(true);
 });
 
 it('shows the note again after a connection change: the active one, or the pinned one (#545)', async () => {
@@ -1023,7 +1021,7 @@ it('builds a person\'s dossier from the panel, in the rebuild dialog, and reads 
   const ui = within(view.contentEl);
   await act(() => view.inspectPath('People/Jordan Ellis.md'));
   expect(await ui.findByText('No dossier yet')).toBeTruthy();
-  fireEvent.click(ui.getByRole('button', { name: 'Build dossier…' }));
+  fireEvent.click(ui.getByRole('button', { name: 'Build a dossier…' }));
   const dialog = within(dialogEl(view));
   await dialog.findByText('Build a dossier for Jordan Ellis?');
   // The panel names the note by its id: no second lookup by path.
@@ -1031,8 +1029,8 @@ it('builds a person\'s dossier from the panel, in the rebuild dialog, and reads 
   expect(dialogEl(view).textContent).toContain('Who and History');
   const reads = engineCalls.filter(c => c.name === 'get-node').length;
   fireEvent.click(await dialog.findByRole('button', { name: 'Build dossier' }));
-  await dialog.findByText('This usually takes a minute or two, but can take 5–10 minutes or more.');
-  expect(dialog.getByText(/^Queued in Curator\. You can close this/)).toBeTruthy();
+  await dialog.findByText('It usually takes a minute or two, and sometimes 10 or more.');
+  expect(dialog.getByText(/^Queued\. You can close this/)).toBeTruthy();
   // The heading now says what is happening, not the question it was asked under (#744).
   expect(dialog.getByRole('heading', { name: 'Building “Jordan Ellis Dossier”' })).toBeTruthy();
   expect(asked).toContainEqual({ name: 'build-dossier', arguments: { node_id: 'jordan', dry_run: false } });

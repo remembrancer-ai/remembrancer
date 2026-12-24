@@ -7,8 +7,6 @@ export interface UsageEventArgsInput {
   service: 'chat-web' | 'chat-plugin';
   purpose?: 'conversation' | 'title-generation' | 'viz-interpret' | undefined;
   totalUsage: LanguageModelUsage;
-  /** The largest prompt among the calls `totalUsage` adds up, when there were several. */
-  longestPromptTokens?: number | undefined;
   conversationId?: string | undefined;
   latencyMs?: number | undefined;
   /** The provider's own charge and response id for the call(s), when it reported them. */
@@ -59,7 +57,7 @@ export function combineBilling(calls: readonly CallBilling[]): CallBilling {
 }
 
 /**
- * Map one finished conversation turn (AI-SDK totalUsage) to the engine's
+ * Map one model call, or several added up (AI-SDK usage), to the engine's
  * record-usage tool arguments, in the ledger's bucket convention where
  * input_tokens EXCLUDES cached reads. Returns null when the provider reported
  * no usage at all (e.g. an aborted stream) so callers skip the report. The
@@ -90,7 +88,6 @@ export function usageEventArgs(i: UsageEventArgsInput): Record<string, unknown> 
     output_tokens: u.outputTokens ?? 0,
     cache_read_tokens: cacheRead,
     ...(cacheWrite !== undefined ? { cache_write_tokens: cacheWrite } : {}),
-    ...(i.longestPromptTokens !== undefined ? { longest_prompt_tokens: i.longestPromptTokens } : {}),
     ...(i.conversationId !== undefined ? { conversation_id: i.conversationId } : {}),
     ...(i.latencyMs !== undefined ? { latency_ms: Math.round(i.latencyMs) } : {}),
     ...(i.billing?.providerCostUsd !== undefined ? { provider_cost_usd: i.billing.providerCostUsd } : {}),

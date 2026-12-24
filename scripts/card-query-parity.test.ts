@@ -12,7 +12,7 @@ import { registerQueryNodes } from '../packages/engine/src/mcp/tools/query-nodes
 import { PRESENT_VIZ_SCHEMA, QUERY_KEYS, SORT_BY_VALUES } from '../packages/chat-core/src/viz-emit.js';
 import { SERVER_SORT_BYS } from '../packages/query-core/src/link-counts.js';
 
-interface Shape { type?: string; enum?: readonly string[]; items?: Shape; $ref?: string; allOf?: Shape[]; anyOf?: Shape[] }
+interface Shape { type?: string; description?: string; enum?: readonly string[]; items?: Shape; $ref?: string; allOf?: Shape[]; anyOf?: Shape[] }
 
 /** What shapes a result's columns: a card picks its own. */
 const PRESENTATION = ['include_fields', 'select'];
@@ -37,7 +37,8 @@ async function advertised(): Promise<{ properties: Record<string, Shape>; resolv
 test('a view can hold every condition and sort query-nodes takes', async () => {
   const { properties, resolve } = await advertised();
   assert.deepEqual([...QUERY_KEYS].sort(), Object.keys(properties).filter(k => !PRESENTATION.includes(k)).sort());
-  const sorts = [...resolve(properties['sort_by']!).enum!].sort();
+  // Any other name is a field's, so all three have to agree on which are not: Engine's own text lists them.
+  const sorts = properties['sort_by']!.description!.split(', or a field')[0]!.split(', ').sort();
   assert.deepEqual([...SORT_BY_VALUES].sort(), sorts, 'the sorts a model may write');
   assert.deepEqual([...SERVER_SORT_BYS].sort(), sorts, 'the sorts a view reads back when it is edited');
 });

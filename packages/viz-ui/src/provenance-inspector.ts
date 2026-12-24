@@ -29,28 +29,28 @@ export const emptyRead = <T>(): ReadState<T> => ({
   warnings: [],
 });
 export const comparisonLabels: Record<ProvenanceComparison, string> = {
-  unchanged: 'Source unchanged since capture',
-  changed: 'Source changed since capture',
-  missing: 'Source no longer exists',
-  unavailable: 'Source check unavailable',
+  unchanged: 'Source unchanged since this build',
+  changed: 'Source changed since this build',
+  missing: 'Source deleted',
+  unavailable: 'Source could not be checked',
   comparison_unknown: 'Source cannot be compared',
-  expected_self_transition: 'Expected change during publication',
+  expected_self_transition: 'Changed by this build itself',
 };
 export const currentProvenanceLabels = {
-  captured: 'Remembrancer has a saved record of how this note was created.',
-  unknown_legacy: 'This note predates creation tracking, so its full history may not be available.',
-  not_recorded: 'No creation record is available for this note.',
-  unavailable: 'Creation history is temporarily unavailable.',
-  unknown: 'Remembrancer cannot determine whether creation history is available.',
+  captured: 'There is a record of how this was built.',
+  unknown_legacy: 'This was written before build records were kept.',
+  not_recorded: 'There is no build record.',
+  unavailable: 'Build records can\'t be read right now.',
+  unknown: 'It is not known whether there is a build record.',
 } as const;
 export const dependencyCoverageLabels = {
-  complete_direct: 'All recorded direct sources were checked.',
-  direct_with_opaque_components: 'Some recorded inputs cannot be checked individually.',
-  unknown: 'Remembrancer cannot tell how complete this source check is.',
+  complete_direct: 'All of its sources were checked.',
+  direct_with_opaque_components: 'Some of its sources can\'t be checked one by one.',
+  unknown: 'It is not known whether every source was checked.',
 } as const;
 export const inputRoleLabels = {
-  source_material: 'Source material',
-  generated_context: 'Generated context',
-  human_correction: 'Human correction',
+  source_material: 'Source',
+  generated_context: 'Wiki page',
+  human_correction: 'Your correction',
   engine_projection: 'Vault data',
 } as const;

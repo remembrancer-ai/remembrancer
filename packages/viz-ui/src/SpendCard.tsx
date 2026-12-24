@@ -196,7 +196,7 @@ function CapMeter({ spent, capUsd }: { spent: number; capUsd: number }): React.R
   const tone = share >= 1 ? 'over' : share >= 0.8 ? 'near' : 'ok';
   return (
     <div className="vz-spend-meter" role="meter" aria-valuemin={0} aria-valuemax={capUsd} aria-valuenow={spent}
-      aria-label={`Curator today: ${money(spent)} of its ${money(capUsd)} daily cap`}>
+      aria-label={`Curator today: ${money(spent)} of its ${money(capUsd)} daily limit`}>
       <div className={`vz-spend-meter-fill ${tone}`} style={{ width: `${Math.min(share, 1) * 100}%` }} />
     </div>
   );
@@ -207,7 +207,7 @@ function DailyBars({ days }: { days: SpendView['days'] }): React.ReactElement {
   const max = Math.max(...days.map((d) => d.cost), 0);
   const label = (d: SpendView['days'][number]) => {
     const date = new Date(`${d.day}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-    return `${date}: ${money(d.cost)} · ${count(d.calls)} calls`;
+    return `${date}: ${money(d.cost)} · ${count(d.calls)} ${d.calls === 1 ? 'call' : 'calls'}`;
   };
   return (
     <figure className="vz-spend-trend">
@@ -274,13 +274,13 @@ export function SpendCard({ spec, actions, onSpecChange }: {
         <>
           <div className="vz-spend-range-label">{view.range.label}</div>
           <div className="vz-stat-grid">
-            <div className="vz-stat"><b>{money(t.cost_usd)}</b><span>spent · {count(t.events)} calls</span></div>
+            <div className="vz-stat"><b>{money(t.cost_usd)}</b><span>spent · {count(t.events)} {t.events === 1 ? 'call' : 'calls'}</span></div>
             <div className="vz-stat"><b>{money(t.provider_reported_usd)}</b><span>reported by providers</span></div>
             <div className="vz-stat"><b>{money(t.estimated_usd)}</b><span>estimated from prices</span></div>
             {view.curatorToday && (
               <div className="vz-stat vz-spend-cap">
                 <b>{money(view.curatorToday.spent)}</b>
-                <span title={`Curator's day in ${view.curatorToday.zone}`}>{view.curatorToday.capUsd === null ? 'Curator today · no daily cap' : `Curator today · cap ${money(view.curatorToday.capUsd)}`}</span>
+                <span title={`Curator's day in ${view.curatorToday.zone}`}>{view.curatorToday.capUsd === null ? 'Curator today · no daily limit' : `Curator today · limit ${money(view.curatorToday.capUsd)}`}</span>
                 {view.curatorToday.capUsd !== null && <CapMeter spent={view.curatorToday.spent} capUsd={view.curatorToday.capUsd} />}
               </div>
             )}
@@ -301,7 +301,7 @@ export function SpendCard({ spec, actions, onSpecChange }: {
               )}
               {(t.unpriced_events ?? 0) > 0 && (
                 <li>
-                  ⚠ {count(t.unpriced_events)} calls have no price{view.unpricedModels.length > 0 ? ` (${view.unpricedModels.join(', ')})` : ''}, so the total undercounts.
+                  ⚠ {count(t.unpriced_events)} calls have no price{view.unpricedModels.length > 0 ? ` (${view.unpricedModels.join(', ')})` : ''}, so the real total may be higher.
                   {view.unpricedModels.length === 0 || view.unpricedModels.some((m) => !view.providerPricedModels.includes(m))
                     ? ' Add a price to the model\'s note in Settings/Models.' : ''}
                   {view.providerPricedModels.length > 0
@@ -310,7 +310,7 @@ export function SpendCard({ spec, actions, onSpecChange }: {
                 </li>
               )}
               {(t.incomplete_usage_events ?? 0) > 0 && (
-                <li>{count(t.incomplete_usage_events)} calls reported incomplete usage, so their cost may be low.</li>
+                <li>{count(t.incomplete_usage_events)} calls didn't report full usage, so their real cost may be higher.</li>
               )}
             </ul>
           )}

@@ -382,11 +382,11 @@ function kindsByField(db: Database.Database, vault: VaultSettings): (field: stri
  */
 function kindCaveat(db: Database.Database, title: string, kind: string): string | null {
   if (db.prepare('SELECT 1 FROM schemas WHERE name = ?').get(kind) === undefined) {
-    return `No ${kind} kind is defined yet, so create-node would refuse it. Define the kind with create-schema and pass types: ["${kind}"], or create the note without a kind and add it later with update-node add_types.`;
+    return `No ${kind} type is defined yet, so create-node would refuse it. Define the type with create-schema and pass types: ["${kind}"], or create the note without a type and add it later with update-node add_types.`;
   }
   const named = resolveFilename(db, { types: [kind], title, fields: {} });
   if (named.ok && linkKey(named.fileName) === linkKey(title)) return null;
-  return `The ${kind} kind names its files by a template, so a note created as that kind would not answer to this name. Create it without a kind, then add the kind with update-node add_types.`;
+  return `The ${kind} type names its files by a template, so a note created as that type would not answer to this name. Create it without a type, then add the type with update-node add_types.`;
 }
 
 /**

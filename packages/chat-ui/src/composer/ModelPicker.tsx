@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Icon } from '../Icon.js';
 
 /** chat-ui's own item shape — plain props, NO @vault/settings-registry dependency. */
 export interface ModelPickerItem {
@@ -56,12 +57,13 @@ export function ModelPicker({ items, selected, defaultTitle, onSelect }: ModelPi
     <>
       <button
         type="button"
-        className={`ctx-chip model-chip${open ? ' on' : ''}`}
+        className={`model-chip${open ? ' on' : ''}`}
+        title="Model for this chat"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {selected ?? defaultTitle}
+        <span>{selected ?? defaultTitle}</span><Icon name="down" />
       </button>
       {open && (
         <div className="model-menu" role="menu">

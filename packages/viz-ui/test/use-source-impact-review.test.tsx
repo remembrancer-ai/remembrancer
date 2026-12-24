@@ -407,7 +407,7 @@ it('keeps the original vault namespace pinned across repeated refreshes', async 
   vaultNamespace = 'replacement';
   act(() => result.current.refresh());
   await waitFor(() => expect(result.current.capability).toBe('error'));
-  expect(result.current.capabilityError).toMatch(/vault.*changed/i);
+  expect(result.current.capabilityError).toMatch(/serves another vault now/);
   expect(result.current.namespace).toBeNull();
   expect(result.current.currentPages).toEqual([]);
   expect(impactSources).toHaveLength(2);

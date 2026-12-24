@@ -1481,7 +1481,7 @@ describe('questions for the owner', () => {
     t.db.prepare('UPDATE memories SET owner_word_json = ? WHERE id = ?').run(JSON.stringify({ at: daysAgo(30), act: 'stated', via: 'memory note' }), own);
     open(t, own, { says: 'Lee runs the pilot', node_id: 'Reorg', ask: 'Who runs the pilot now?' });
     expect((await asked(t)).map(({ memory_id }) => memory_id)).toEqual([own, shown, rule, recent]);
-    expect((await asked(t, 1))[0]).toEqual({ memory_id: own, content: 'Dana runs the pilot', owner_said: true, ask: 'Who runs the pilot now?', says: 'Lee runs the pilot', title: 'Reorg', day: '2026-06-08' });
+    expect((await asked(t, 1))[0]).toEqual({ memory_id: own, since: NOW, content: 'Dana runs the pilot', owner_said: true, ask: 'Who runs the pilot now?', says: 'Lee runs the pilot', title: 'Reorg', day: '2026-06-08' });
 
     // Recent is when a source told it, not since when it says it has been true (Codex, #931).
     old(t, recent);
@@ -1504,6 +1504,30 @@ describe('questions for the owner', () => {
     expect(first).toEqual([ids[2], ids[1]]);
     await t.pass('asked', { ids: first });
     expect((await asked(t)).map(({ memory_id }) => memory_id)).toEqual([ids[0]]);
+  });
+
+  it('are about one person at a time also where one memory was saved before that person had a note (#934)', async () => {
+    const t = setup();
+    const early = await t.save('Dana runs the pilot', null, { subjects: ['Dana Whitfield'] });
+    t.note('Dana Whitfield', '', { type: getVaultSettings(t.db).personType! });
+    const later = await t.save('Dana leads hiring', null, { subjects: ['Dana Whitfield'] });
+    expect(t.db.prepare('SELECT node_id FROM memory_subjects ORDER BY memory_id').pluck().all()).toEqual([null, 'Dana Whitfield']);
+    for (const id of [early, later]) open(t, id);
+    expect((await asked(t)).map(({ memory_id }) => memory_id)).toEqual([later]);
+  });
+
+  it('stay unasked when they took the place of the one in the entry while it was written (#932)', async () => {
+    const t = setup();
+    const [one, two] = [await t.save('Dana runs the pilot', null), await t.save('The hiring plan covers two roles', null)];
+    for (const id of [one, two]) open(t, id);
+    const put = await asked(t);
+    const since = Object.fromEntries(put.map((question) => [String(question.memory_id), question['since'] as string]));
+    open(t, one, { since: daysAgo(-1), says: 'the pilot moved to Lee' });
+    expect(await t.pass('asked', { ids: put.map(({ memory_id }) => memory_id), since })).toEqual({ marked: 1 });
+    expect(await asked(t)).toMatchObject([{ memory_id: one, says: 'the pilot moved to Lee' }]);
+    // A Curator from before that says only which memories.
+    expect(await t.pass('asked', { ids: [one] })).toEqual({ marked: 1 });
+    expect(await asked(t)).toEqual([]);
   });
 
   it('are one an entry about each of the people and projects a memory names, the owner\'s own company aside', async () => {
@@ -1559,7 +1583,7 @@ describe('questions for the owner', () => {
     t.db.prepare('UPDATE memories SET owner_word_json = ? WHERE id = ?').run(word('stated'), ended);
     open(t, over, { says: 'Dana still runs the pilot', node_id: 'Reorg' });
     open(t, ended);
-    expect(await asked(t)).toEqual([{ memory_id: over, content: 'Dana runs the pilot', owner_said: true, over: true, says: 'Dana still runs the pilot', title: 'Reorg', day: '2026-06-08' }]);
+    expect(await asked(t)).toEqual([{ memory_id: over, since: NOW, content: 'Dana runs the pilot', owner_said: true, over: true, says: 'Dana still runs the pilot', title: 'Reorg', day: '2026-06-08' }]);
   });
 
   it('close when nothing stands behind them any more, and make way for a new one', async () => {

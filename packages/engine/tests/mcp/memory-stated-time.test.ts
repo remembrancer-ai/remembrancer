@@ -135,7 +135,7 @@ describe('memories bearing on a note keep the noted-day order (Codex, #801)', ()
   });
 });
 
-describe('backfill-memory-dates from text (#773)', () => {
+describe('tidying dates by the time a text states (#773)', () => {
   it('dates a memory by the one time its text states, leaves the rest, and undoes', async () => {
     const t = setup();
     const ended = await t.fromNote('Avery worked in pre-sales at Northwind until early 2018.');
@@ -147,23 +147,21 @@ describe('backfill-memory-dates from text (#773)', () => {
     const none = await t.fromNote('Dana prefers short agendas.');
     const count = await t.fromNote('Northwind runs its software in 2000 branches.');
 
-    const preview = await callTool(t.server, 'backfill-memory-dates', { from: 'text' });
-    expect(preview.data).toMatchObject({ dry_run: true, from: 'text', memories: 7, redated: 2, ambiguous: 2, not_earlier: 1, no_time: 2 });
-    expect(preview.data.samples.map((s: { memory_id: number; stated: string }) => [s.memory_id, s.stated])).toEqual([[ended.data.id, 'early 2018'], [asOf.data.id, '2020']]);
+    const tidy = (args: Record<string, unknown> = {}) => callTool(t.server, 'tidy-memories', { groups: ['dates'], ...args });
+    const preview = await tidy();
+    expect(preview.data.groups.dates.samples.map((s: { memory_id: number; stated: string }) => [s.memory_id, s.stated])).toEqual([[ended.data.id, 'early 2018'], [asOf.data.id, '2020']]);
     expect(t.row(ended.data.id).valid_at).toBe('2026-08-18T00:00:00.000Z');
 
-    const written = await callTool(t.server, 'backfill-memory-dates', { from: 'text', dry_run: false });
-    expect(written.data.redated).toBe(2);
+    const written = await tidy({ dry_run: false });
+    expect(written.data.memories).toBe(2);
     expect(t.row(ended.data.id).valid_at).toBe('2018-01-01T00:00:00.000Z');
     expect(t.metadata(asOf.data.id)).toEqual({ kept: 1, true_since: '2020', noted_on: '2026-08-18' });
     for (const id of [two.data.id, range.data.id, sameYear.data.id, none.data.id, count.data.id]) expect(t.row(id).valid_at).toBe('2026-08-18T00:00:00.000Z');
 
     // A second pass finds them dated already.
-    const again = await callTool(t.server, 'backfill-memory-dates', { from: 'text' });
-    expect(again.data).toMatchObject({ redated: 0, already_stated: 2 });
+    expect((await tidy()).data.memories).toBe(0);
 
-    const undone = await callTool(t.server, 'backfill-memory-dates', { from: 'text', undo: true, dry_run: false });
-    expect(undone.data).toMatchObject({ restored: 2, changed_since: 0 });
+    expect((await tidy({ undo: written.data.run, dry_run: false })).data).toMatchObject({ restored: 2, changed_since: 0 });
     expect(t.row(ended.data.id).valid_at).toBe('2026-08-18T00:00:00.000Z');
     expect(t.metadata(ended.data.id)).toBeNull();
     expect(t.metadata(asOf.data.id)).toEqual({ kept: 1 });

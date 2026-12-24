@@ -69,7 +69,7 @@ function taskFieldFrom(raw: unknown): TaskField | null {
  * know is left out. Throws when the payload is no schema (no list of fields).
  */
 export function taskSchemaFrom(type: string, data: unknown): TaskSchema {
-  if (!isRecord(data) || !Array.isArray(data['fields'])) throw new Error('Engine did not describe the task kind');
+  if (!isRecord(data) || !Array.isArray(data['fields'])) throw new Error('Engine did not describe the task type');
   return {
     type,
     directory: textOrNull(data['default_directory']),
@@ -114,7 +114,7 @@ export async function readTaskSchema(call: CallFn, type: string): Promise<TaskSc
   const env = unwrapEnvelope<unknown>(await call({ name: 'describe-schema', arguments: { name: type } }));
   if (!env.ok) {
     if (env.error?.code === 'NOT_FOUND') return null;
-    throw new Error(env.error?.message ?? 'Engine did not describe the task kind');
+    throw new Error(env.error?.message ?? 'Engine did not describe the task type');
   }
   return taskSchemaFrom(type, env.data);
 }

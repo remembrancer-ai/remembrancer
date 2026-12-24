@@ -1,4 +1,4 @@
-import { Component, Suspense, useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Component, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { forgetAnswers, useAction, useTool } from './lib/data.js';
 import { money } from './lib/format.js';
 import { onSignedOut, readSession, signIn, signOut, type Session } from './lib/http.js';
@@ -10,9 +10,11 @@ import type { CuratorStatus, VaultStats } from './lib/types.js';
 import { VaultProvider } from './lib/vault.js';
 import { PAGES } from './pages/index.js';
 import { Icon, Mark } from './ui/icon.js';
+import { tabHref, useTabs } from './note/tabs.js';
+import { Frame } from './ui/head.js';
 import { Link } from './ui/link.js';
 import { Button, ButtonLink, Loading, Menu, Quiet, Trouble } from './ui/parts.js';
-import { QuickOpen } from './ui/quick-open.js';
+import { QuickOpen, QuickOpenButton } from './ui/quick-open.js';
 import { UndoDialog } from './ui/undo-dialog.js';
 
 function SignIn({ onDone }: { onDone: () => void }) {
@@ -83,8 +85,9 @@ function Services({ session }: { session: Session }) {
 
 const THEME_ICONS = { system: 'sliders', light: 'sun', dark: 'moon' } as const;
 
-function Sidebar({ session, current, open, onClose, onSignOut }: { session: Session; current: string; open: boolean; onClose: () => void; onSignOut: () => void }) {
+function Sidebar({ session, current, open, onClose, onFind, onSignOut }: { session: Session; current: string; open: boolean; onClose: () => void; onFind: () => void; onSignOut: () => void }) {
   const [theme, setTheme] = useState<Theme>(readTheme);
+  const { tabs, active } = useTabs();
   const choose = (next: Theme): void => { applyTheme(next); setTheme(next); };
   const shown = PAGES.filter((page) => !page.needsCurator || session.curator);
   const groups = [...new Set(shown.map((page) => page.group))];
@@ -95,12 +98,12 @@ function Sidebar({ session, current, open, onClose, onSignOut }: { session: Sess
           ...(['system', 'light', 'dark'] as const).map((choice) => ({ label: `${choice[0]!.toUpperCase()}${choice.slice(1)} theme`, icon: THEME_ICONS[choice], checked: theme === choice, run: () => choose(choice) })),
           { label: 'Sign out', icon: 'out' as const, run: onSignOut },
         ]} /></div>
-      <QuickOpen />
+      <QuickOpenButton onClick={onFind} />
       <div className="wa-side-pages">
         {groups.map((group) => (
           <div key={group} className="wa-side-group" role="group" aria-label={group}><span>{group}</span>
             {shown.filter((page) => page.group === group).map((page) => (
-              <Link key={page.path} to={href(page.path).replace(/\/$/, '/')} className={`wa-nav${page.path === current ? ' is-on' : ''}`} aria-current={page.path === current ? 'page' : undefined}><Icon name={page.icon} />{page.label}</Link>
+              <Link key={page.path} to={page.path === 'note' ? tabHref(tabs.find((tab) => tab.key === active)) : href(page.path)} className={`wa-nav${page.path === current ? ' is-on' : ''}`} aria-current={page.path === current ? 'page' : undefined}><Icon name={page.icon} />{page.label}</Link>
             ))}</div>
         ))}
       </div>
@@ -112,6 +115,10 @@ function Sidebar({ session, current, open, onClose, onSignOut }: { session: Sess
 function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
   const place = usePlace();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const find = useCallback(() => setFinding(true), []);
+  const toggleMenu = useCallback(() => setMenuOpen((shown) => !shown), []);
+  const frame = useMemo(() => ({ menuOpen, toggleMenu, find }), [menuOpen, toggleMenu, find]);
   const page = PAGES.find((candidate) => candidate.path === (place.parts[0] ?? ''));
   useEffect(() => { document.title = page && page.path !== '' ? `${page.label} · Remembrancer` : 'Remembrancer'; }, [page]);
   const View = page?.view;
@@ -119,16 +126,18 @@ function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void
     <VaultProvider session={session}>
       <div className="wa-shell">
         <a className="wa-skip" href="#main">Skip to the page</a>
-        <div className="wa-topbar"><Button icon="menu" label="Menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)} /><Mark /><strong>{page?.label ?? 'Remembrancer'}</strong></div>
-        <Sidebar session={session} current={page?.path ?? '-'} open={menuOpen} onClose={() => setMenuOpen(false)} onSignOut={onSignOut} />
+        {/* A phone's way to the menu while the page has no bar of its own: it is being read, or can't be shown. */}
+        <div className="wa-topbar"><Button icon="menu" label="Menu" aria-expanded={menuOpen} onClick={toggleMenu} /><strong>{page?.label ?? 'Remembrancer'}</strong></div>
+        <Sidebar session={session} current={page?.path ?? '-'} open={menuOpen} onClose={() => setMenuOpen(false)} onFind={find} onSignOut={onSignOut} />
         {menuOpen && <div className="wa-scrim" onClick={() => setMenuOpen(false)} />}
-        <main className="wa-main" id="main" tabIndex={-1}>
+        <main className="wa-main" id="main" tabIndex={-1}><Frame.Provider value={frame}>
           <PageBoundary key={page?.path ?? '-'}>
             <Suspense fallback={<div className="wa-page"><Loading>Opening…</Loading></div>}>
               {View ? <View /> : <div className="wa-page"><Quiet>There is no page at this address.</Quiet><ButtonLink to={href('')} icon="home">Home</ButtonLink></div>}
             </Suspense>
           </PageBoundary>
-        </main>
+        </Frame.Provider></main>
+        <QuickOpen open={finding} onOpen={find} onClose={() => setFinding(false)} onGo={() => { setFinding(false); setMenuOpen(false); }} />
         <Toasts />
         <UndoDialog />
       </div>

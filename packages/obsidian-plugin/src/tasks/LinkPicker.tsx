@@ -60,7 +60,7 @@ export function LinkPicker({ label, value, many, search, onChange }: {
       {(many || value.length === 0) && (
         <span className="vt-links-box">
           <input ref={input} type="text" className="vt-input" role="combobox" aria-label={label} aria-expanded={options.length > 0}
-            aria-controls={listId} aria-autocomplete="list" value={text} placeholder="Find a note…"
+            aria-controls={listId} aria-autocomplete="list" value={text} placeholder="Find a node…"
             onChange={e => { setText(e.target.value); setOpen(true); setAt(0); }}
             onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKeyDown} />
           {options.length > 0 && (

@@ -195,7 +195,7 @@ export class DiscoverModelsModal extends SuggestModal<DiscoverItem> {
     }
     new Notice(m.pricing || pricing
       ? `Added "${res.title}" to the model catalog`
-      : `Added "${res.title}" to the model catalog. It has no list price: add price_input and price_output (USD per million tokens) to its note in Settings/Models, or Curator's daily budget refuses it.`);
+      : `Added "${res.title}" to the model catalog. It has no list price, and Curator can't use it without one while it has a daily limit. Add price_input and price_output (US dollars per million tokens) to its note in Settings/Models.`);
     return 'done';
   }
 

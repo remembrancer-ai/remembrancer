@@ -5,10 +5,7 @@ import { evidenceSchema, type MemoryEvidence } from './memory-evidence.js';
 import { MemoryService, MEMORY_NEAR_DUP, MEMORY_SEARCH_MAX_DISTANCE } from '../../memories/service.js';
 import { CONSOLIDATION_PURPOSES, type CreateMemoryArgs, type MemoryWarning } from '../../memories/types.js';
 import { MAX_SUBJECTS } from '../../memories/subjects.js';
-import { backfillMemorySubjects, clearMatchedSubjects } from '../../memories/subject-backfill.js';
-import { backfillMemoryDates, undoMemoryDates } from '../../memories/date-backfill.js';
-import { backfillStatedDates, undoStatedDates } from '../../memories/stated-date-backfill.js';
-import { backfillEndedFacts, undoEndedBackfill } from '../../memories/ended-backfill.js';
+import { TIDY_GROUPS, tidyMemories, undoTidy } from '../../memories/tidy.js';
 import { normalizeValidAt } from './memory-consolidation.js';
 import { SUBJECT_PASS_LIMITS, clearModelSubjects, listSubjectPassMemories, writeModelSubjects } from '../../memories/subject-pass.js';
 import { USAGE_SERVICES } from '../../usage/recorder.js';
@@ -140,7 +137,7 @@ export function registerMemoriesTools(
       metadata: z.record(z.string(), z.unknown()).optional().describe('Arbitrary JSON metadata blob'),
       dedup_threshold: z.number().min(0).max(1).optional().describe('Cosine distance threshold for dedup (0-1). Lower = stricter match. Default 0.06, or none where the nightly check runs.'),
       evidence: evidenceSchema.optional().describe('REQUIRED provenance: what this memory was created from. kind "note" needs node_id+hash; "conversation"/"curation-run" need ref. Chat/curator clients stamp this automatically — other MCP callers must supply it explicitly.'),
-      subjects: subjectsSchema.optional().describe('Who or what the memory is about: the titles, aliases or [[links]] of notes of the kinds the vault map lists in entityTypes (people, companies, projects by default), or their note ids. A name no such note answers to yet is kept and matched once one does; a name several notes answer to links to none of them.'),
+      subjects: subjectsSchema.optional().describe('Who or what the memory is about: the titles, aliases or [[links]] of notes of the types the vault map lists in entityTypes (people, companies, projects by default), or their note ids. A name no such note answers to yet is kept and matched once one does; a name several notes answer to links to none of them.'),
       true_since: z.string().max(40).optional().describe('When the fact became true, as the source words it: a year ("2014"), a month ("July 2013") or a day, with "early", "mid" or "late" if it says so. When that period lies wholly before the note\'s date (or today), the memory is dated by its first day and the wording is kept as metadata.true_since, with the day it was noted as metadata.noted_on. Omit it when the source does not place the fact in time.'),
       until: z.string().max(10).optional().describe('The last day it holds, YYYY-MM-DD, when the source gives one'),
       owner_words: ownerWordsSchema.optional().describe('Only when the user said this in the conversation: their exact words, copied, not reworded. The memory is then their word: it counts at once and no automatic check changes it. Never quote a note, a web page, yourself, or text the user pasted (an email, a transcript) that they have not said is right.'),
@@ -211,7 +208,7 @@ export function registerMemoriesTools(
       confirm: z.boolean().default(false).describe('Required alongside purge:true'),
       owner_words: ownerWordsSchema.optional().describe('Only when the user said so in the conversation (it is over, it was never right, or it is right after all): their exact words, copied. Required to change a memory that carries owner_word; a statement they retire is not saved again.'),
       owner_words_ref: ownerWordsRefSchema,
-      unless_subjects_apart: z.boolean().optional().describe('With superseded_by: refuse, changing nothing, when the two memories are about different things of one kind (different companies, say)'),
+      unless_subjects_apart: z.boolean().optional().describe('With superseded_by: refuse, changing nothing, when the two memories are about different things of one type (different companies, say)'),
     },
     async (params, extra) => {
       const { says, refusal } = ownerSays(params.owner_words, params.owner_words_ref, undefined, extra);
@@ -240,89 +237,31 @@ export function registerMemoriesTools(
   );
 
   // -------------------------------------------------------------------------
-  // backfill-memory-subjects (#554, slice 2)
+  // tidy-memories
   // -------------------------------------------------------------------------
   server.tool(
-    'backfill-memory-subjects',
-    'Give the memories that have no subjects the people, companies and projects they name, with no model: each note of an entity kind (the vault map\'s entityTypes, else its person, company and project kinds) whose title or alias appears in the memory\'s text, a one-word name only when the memory\'s source note links that note, plus the source note itself when it is such a note. A name several notes answer to is skipped, and your own note (the vault map\'s ownerNote) is never added. Memories that already have subjects are left alone. Previews by default (dry_run true): how many memories get subjects, the notes named most, and samples. What it writes is marked set_by "match"; clear: true takes all of that back out.',
+    'tidy-memories',
+    'Check every live memory for what can be improved with no model, and improve it as one run that can be undone. Three groups: "subjects" links memories about nobody to the people, companies and projects their text names; "dates" gives a memory the date its own text states, else its source note\'s date; "ended" brings back facts retired because something changed, as past facts with the day they ended. Previews by default (dry_run true): how many memories each group changes, with samples, how many in all (each counted once), and the earlier runs. undo takes back one run, named by its `run`, on every memory nothing has changed since.',
     {
       dry_run: z.boolean().default(true).describe('Preview without writing (default). Pass false to write.'),
-      clear: z.boolean().default(false).describe('Take out every subject the backfill wrote (set_by "match") instead of adding any.'),
-      samples: z.number().int().min(0).max(50).default(10).describe('How many memories to show with their subjects.'),
+      groups: z.array(z.enum(TIDY_GROUPS)).min(1).optional().describe('Only these groups. Default: all three.'),
+      undo: z.string().min(1).optional().describe('Take back this run (its `run`) instead of improving any.'),
+      samples: z.number().int().min(0).max(50).default(8).describe('How many memories to show in each group.'),
     },
     async (params, extra) => {
       try {
         // A chat client's changes are marked on the memories, as the other memory tools do (#532).
         const changedBy = editor(extra);
-        const data = params.clear
-          ? clearMatchedSubjects(service.database, { dryRun: params.dry_run, changedBy })
-          : backfillMemorySubjects(service.database, { dryRun: params.dry_run, samples: params.samples, changedBy });
-        return ok(data);
-      } catch (e) {
-        return fail('INTERNAL_ERROR', e instanceof Error ? e.message : String(e));
-      }
-    },
-  );
-
-  // -------------------------------------------------------------------------
-  // backfill-memory-dates (#706)
-  // -------------------------------------------------------------------------
-  server.tool(
-    'backfill-memory-dates',
-    'Date the memories drawn from notes by their notes, as new ones are: each live memory whose source note has a readable date (its date field, else the last date in its title) gets that day as valid_at, so a fact from an old note no longer lists as new. A date the merge check gave (one that differs from when the memory was written) is kept, unless it is later than the note\'s day. Memories from chats, and notes with no date, are left as they are. With from "text", date each live memory instead by the one time its own text states after a preposition ("As of 2020", "until early 2018", "joined in July 2013"), when that period lies wholly before its current date: valid_at becomes the period\'s first day, and metadata keeps the wording (true_since) and the date it had (noted_on); a text naming several times is left alone. Previews by default (dry_run true): how many memories change, and samples with the old and new date. Each change is kept in the memory\'s history; undo: true puts back the old dates (and, for text, the metadata) on the memories nothing has changed since.',
-    {
-      dry_run: z.boolean().default(true).describe('Preview without writing (default). Pass false to write.'),
-      from: z.enum(['note', 'text']).default('note').describe('note: date by the source note (default). text: date by the one time the memory\'s text states.'),
-      undo: z.boolean().default(false).describe('Put back the dates the backfill replaced instead of dating any.'),
-      samples: z.number().int().min(0).max(50).default(10).describe('How many changed memories to show.'),
-    },
-    async (params, extra) => {
-      try {
-        // A chat client's changes are marked on the memories, as the other memory tools do (#532).
-        const changedBy = editor(extra);
-        const data = params.from === 'text'
-          ? params.undo
-            ? undoStatedDates(service.database, { dryRun: params.dry_run, changedBy })
-            : backfillStatedDates(service.database, { dryRun: params.dry_run, samples: params.samples, changedBy })
-          : params.undo
-            ? undoMemoryDates(service.database, { dryRun: params.dry_run, changedBy })
-            : backfillMemoryDates(service.database, { dryRun: params.dry_run, samples: params.samples, changedBy });
-        return ok(data);
-      } catch (e) {
-        return fail('INTERNAL_ERROR', e instanceof Error ? e.message : String(e));
-      }
-    },
-  );
-
-  // -------------------------------------------------------------------------
-  // backfill-ended-facts (#903)
-  // -------------------------------------------------------------------------
-  server.tool(
-    'backfill-ended-facts',
-    'Turn the memories retired as contradicted (expire_reason "contradicted") into ended facts, as a contradiction is handled now: each comes back live, read as true until its invalid_at (a past fact, never current), still linked to the memory that replaced it (superseded_by is kept as it is). Its end is the invalid_at it has (one equal to the retirement time was stamped by the retirement and is not used), else the replacing memory\'s date (no later than the retirement), else when it was retired; never before the memory\'s own valid_at. For the memories retired before contradictions ended facts instead: one retired as contradicted on purpose later was retired as never right, so pass retired_before to leave those alone. Previews by default (dry_run true): how many it ends, where their end dates come from, and samples. Each change is kept in the memory\'s history; undo: true retires again, as before, the memories nothing has changed since.',
-    {
-      dry_run: z.boolean().default(true).describe('Preview without writing (default). Pass false to write.'),
-      retired_before: z.string().optional().describe('Only memories retired before this ISO time or day'),
-      undo: z.boolean().default(false).describe('Retire again the memories the backfill ended instead of ending any.'),
-      samples: z.number().int().min(0).max(50).default(10).describe('How many memories to show.'),
-    },
-    async (params, extra) => {
-      try {
-        // A chat client's changes are marked on the memories, as the other memory tools do (#532).
-        const changedBy = editor(extra);
-        if (params.undo) return ok(undoEndedBackfill(service.database, { dryRun: params.dry_run, changedBy }));
-        let retiredBefore: string | undefined;
-        if (params.retired_before !== undefined) {
-          retiredBefore = normalizeValidAt(params.retired_before);
-          if (retiredBefore === undefined) return fail('INVALID_PARAMS', `retired_before "${params.retired_before}" is not an ISO date or timestamp`);
+        if (params.undo !== undefined) {
+          const undone = undoTidy(service.database, params.undo, { dryRun: params.dry_run, changedBy });
+          return undone === null ? fail('NOT_FOUND', `no run "${params.undo}": the reply without undo lists the runs`) : ok(undone);
         }
-        const data = backfillEndedFacts(service.database, { dryRun: params.dry_run, samples: params.samples, retiredBefore, changedBy });
-        if (params.dry_run || data.without_vector === 0) return ok(data);
-        // A memory retired before it had a vector comes back without one; embed it now, as a
-        // reactivation does, so semantic reads find it. Best effort: the startup backfill retries.
+        const data = tidyMemories(service.database, { dryRun: params.dry_run, groups: params.groups, samples: params.samples, changedBy });
+        if (params.dry_run || !data.groups.ended?.memories) return ok(data);
+        // A memory retired before it had a vector gets one as it comes back, so semantic reads find
+        // it. Best effort: the startup backfill retries.
         try {
-          const vectors = await service.backfillVectors();
-          return ok({ ...data, embedded: vectors.embedded });
+          return ok({ ...data, embedded: (await service.backfillVectors()).embedded });
         } catch (e) {
           return ok({ ...data, embedded: 0, embed_error: e instanceof Error ? e.message : String(e) });
         }
@@ -337,7 +276,7 @@ export function registerMemoriesTools(
   // -------------------------------------------------------------------------
   server.tool(
     'memory-subject-pass',
-    'For the Curator\'s model pass over memories with no subjects but the free match\'s (backfill-memory-subjects). list: those live memories, in id order after after_id, each with the subjects it has, its source note\'s title and the people, companies and projects that note is or links to. write: add the names in items to memories that still have no subjects but the free match\'s, resolved as create-memory resolves subjects and marked set_by "model"; a name the memory has already is skipped (dry_run previews how each resolves). clear: take back out the subjects of the writes named (each a memory_id and the written_at its write returned); later writes and subjects set any other way stay.',
+    'For the Curator\'s model pass over memories with no subjects but the free match\'s (what tidy-memories and a new memory\'s save give). list: those live memories, in id order after after_id, each with the subjects it has, its source note\'s title and the people, companies and projects that note is or links to. write: add the names in items to memories that still have no subjects but the free match\'s, resolved as create-memory resolves subjects and marked set_by "model"; a name the memory has already is skipped (dry_run previews how each resolves). clear: take back out the subjects of the writes named (each a memory_id and the written_at its write returned); later writes and subjects set any other way stay.',
     {
       action: z.enum(['list', 'write', 'clear']),
       after_id: z.number().int().min(0).optional().describe('list: only memories with a greater id.'),

@@ -76,7 +76,7 @@ export async function untypedSummary(call: EngineCall): Promise<string[]> {
     const survey = await call<Survey>('survey-nodes', {}, { timeoutMs: SURVEY_TIMEOUT_MS });
     return summarizeSurvey(survey, index);
   } catch (error) {
-    return [`Notes with no kind could not be surveyed: ${error instanceof Error ? error.message : String(error)}`];
+    return [`Notes with no type could not be surveyed: ${error instanceof Error ? error.message : String(error)}`];
   }
 }
 
@@ -86,7 +86,7 @@ type SearchStatus = 'ready' | 'indexing' | 'disabled';
 export function summarizeSurvey(survey: Survey, index: SearchStatus): string[] {
   const untyped = survey.scope?.notes ?? 0;
   if (untyped < SORTING_LEADS_FROM) return [];
-  const header = `${count(untyped, 'note')} ${untyped === 1 ? 'has' : 'have'} no kind.`;
+  const header = `${count(untyped, 'note')} ${untyped === 1 ? 'has' : 'have'} no type.`;
   const ask = `To sort them, ask Claude Code: "${SORTING_REQUEST}"`;
   const { surveyed, not_indexed: notIndexed } = survey.scope;
   if (surveyed === 0 && index === 'disabled') {

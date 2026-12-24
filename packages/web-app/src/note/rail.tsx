@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTool } from '../lib/data.js';
-import { ago, changeText, timeText } from '../lib/format.js';
+import { changeText } from '../lib/changes.js';
+import { ago, timeText } from '../lib/format.js';
 import { engine } from '../lib/server.js';
 import { sayTrouble } from '../lib/toasts.js';
 import type { UndoOperation } from '../lib/types.js';
@@ -36,7 +37,7 @@ function History({ note }: { note: FullNote }) {
     <Section title="History" actions={(all || read.data?.truncated) && <Button onClick={() => setAll(!all)}>{all ? 'Fewer' : 'All'}</Button>}>
       <Shown read={read} empty={(data) => data.operations.length === 0 && 'No changes through Remembrancer in the last day. Edits made in the file itself are not listed.'}>{(data) => (
         <>{data.operations.map((operation) => (
-          <Row key={operation.operation_id} title={operation.description.startsWith('edit session') ? 'Text edited' : changeText(operation.description, operation.source_tool)}
+          <Row key={operation.operation_id} title={changeText(operation, note.title)}
             note={<span title={timeText(operation.timestamp)}>{ago(operation.timestamp)}{operation.node_count > 1 ? ` · with ${operation.node_count - 1} more` : ''}</span>}>
             {operation.status === 'active' ? <Button icon="undo" onClick={() => { undoPast([operation]).catch(sayTrouble); }}>Undo</Button> : <span className="wa-dim">{operation.status === 'undone' ? 'Undone' : 'Expired'}</span>}
           </Row>
@@ -50,7 +51,7 @@ function History({ note }: { note: FullNote }) {
 export function NoteRail({ note, headings, onShowHeading, onOpen }: { note: FullNote; headings: Heading[]; onShowHeading: (heading: Heading, index: number) => void; onOpen: OpenRef }) {
   const [adding, setAdding] = useState(false);
   return (
-    <aside className="is-side wa-rail" aria-label="About this note">
+    <aside className="is-side wa-rail" aria-label="About this node">
       <Outline headings={headings} onShow={onShowHeading} />
       <Links note={note} onOpen={onOpen} />
       <Memories note={note} actions={<Button icon="plus" onClick={() => setAdding(true)}>Add</Button>} />

@@ -57,7 +57,7 @@ describe('VizCalendar: the field it plots by (#574)', () => {
   });
   it('points an editable view\'s empty state to the Layout menu\'s picker, and not a read-only one\'s', () => {
     render(createElement(VizCalendar, { rows: [], dateField: null, canPickField: true, ...JUNE }));
-    expect(screen.getByText('No date field — pick one under Layout › Date field.')).toBeDefined();
+    expect(screen.getByText('No date field. Choose one under Layout, Date field.')).toBeDefined();
     cleanup();
     render(createElement(VizCalendar, { rows: [], dateField: null, ...JUNE }));
     expect(screen.getByText('No date field.')).toBeDefined();

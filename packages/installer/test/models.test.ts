@@ -38,7 +38,7 @@ describe('model roles', () => {
 
     expect(models.map(model => model.title)).toEqual(expect.arrayContaining(SEED_MODELS.map(model => model.title)));
     expect(models.filter(model => !model.seeded).map(model => model.title))
-      .toEqual(['DeepSeek V4 Flash', 'Minimax M3', 'GLM 5.2', 'MiMo-V2.5', 'MiMo-V2.5-Pro', 'GPT-6.1 Terra', 'GPT-6 Luna']);
+      .toEqual(['DeepSeek V4 Flash', 'Minimax M3', 'GLM 5.2', 'MiMo-V2.6-Flash', 'MiMo-V2.6-Pro', 'Minimax M3 (OpenRouter)', 'GPT-6.1 Terra', 'GPT-6 Luna']);
     expect(models.every(model => model.pricing.input > 0 && model.pricing.output > 0)).toBe(true);
   });
 });
@@ -89,6 +89,37 @@ describe('runModelsStage', () => {
     expect(balanced.additions.map(model => model.title)).toEqual(['Minimax M3']);
     expect(role(lowCost, 'curator.model').model).toBe('DeepSeek V4 Flash');
     expect(lowCost.additions.map(model => model.title)).toEqual(['Minimax M3', 'DeepSeek V4 Flash']);
+  });
+
+  it('fills every model setting on an OpenRouter-only install and adds its models to the catalog', async () => {
+    const balanced = (await headless(['openrouter'])).plan;
+    const lowCost = (await headless(['openrouter'], { preset: 'low-cost' })).plan;
+
+    expect(role(balanced, 'curator.model')).toEqual({ model: 'GLM 5.2', off: null });
+    expect(role(balanced, 'chat.titleModel')).toEqual({ model: 'MiMo-V2.6-Flash', off: null });
+    expect(role(balanced, 'engine.memoryConsolidationModel')).toEqual({ model: 'MiMo-V2.6-Flash', off: null });
+    expect(role(balanced, 'engine.visionModel')).toEqual({ model: 'MiMo-V2.6-Flash', off: null });
+    expect(balanced.additions.map(model => model.model).sort()).toEqual(['xiaomi/mimo-v2.6-flash', 'z-ai/glm-5.2']);
+    expect(role(lowCost, 'curator.model').model).toBe('MiMo-V2.6-Flash');
+    for (const assignment of balanced.assignments.filter(candidate => !candidate.role.nullable)) {
+      expect(assignment.model !== null || assignment.off !== null).toBe(true);
+    }
+  });
+
+  it('leaves out an OpenRouter default that OpenRouter no longer lists, and takes the next choice', async () => {
+    const plan = async (ids: string[] | null) => runModelsStage({
+      prompter: createScriptedPrompter({ version: 1, vault: { path: '/v' } }, () => {}),
+      keys: [key('openrouter')], curatorInstalled: true, openRouterIds: ids && new Set(ids),
+    });
+    const picks = (models: ModelsPlan) => ['curator.model', 'chat.titleModel', 'engine.visionModel'].map(id => role(models, id).model);
+    const all = ['z-ai/glm-5.2', 'xiaomi/mimo-v2.6-flash', 'xiaomi/mimo-v2.6-pro', 'minimax/minimax-m3'];
+
+    expect(picks(await plan(all))).toEqual(['GLM 5.2', 'MiMo-V2.6-Flash', 'MiMo-V2.6-Flash']);
+    // Another company's model reads images when both of Xiaomi's are gone.
+    expect(picks(await plan(['z-ai/glm-5.2', 'minimax/minimax-m3']))).toEqual(['GLM 5.2', 'Minimax M3 (OpenRouter)', 'Minimax M3 (OpenRouter)']);
+    expect(picks(await plan(all.slice(1)))).toEqual(['Minimax M3 (OpenRouter)', 'MiMo-V2.6-Flash', 'MiMo-V2.6-Flash']);
+    // A list that couldn't be read rules nothing out.
+    expect(picks(await plan(null))).toEqual(['GLM 5.2', 'MiMo-V2.6-Flash', 'MiMo-V2.6-Flash']);
   });
 
   it('never gives Engine an Anthropic model or image vision a model without vision', async () => {

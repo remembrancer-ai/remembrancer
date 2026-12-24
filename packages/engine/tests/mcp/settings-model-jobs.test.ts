@@ -101,14 +101,14 @@ describe('which model each job uses, over MCP (#568)', () => {
     const r = parse(await h['update-settings']({ domain: 'curator', patch: { wikiPageModel: '[[Beta]]' } }));
     expect(r.data.model_jobs_moved).toEqual([{ job: 'wiki-pages', label: 'Wiki pages', from: 'Claude Sonnet 4.6', to: 'Beta' }]);
     const note = read('Settings/Curator/Models.md');
-    expect(note).toContain('## Which model each job uses');
+    expect(note).toContain('## Models by job');
     expect(note).toContain('| Wiki pages | Beta (OpenRouter) | Set in `wikiPageModel`. |');
     expect(note).toContain('| Wiki planning | Claude Sonnet 4.6 (Anthropic) | `wikiPlanningModel` is empty, so it uses `model`. |');
     expect(note).toContain('| Filling fields | GPT-OSS 120B (Fireworks) | `fieldGuessModel`\'s default. |');
-    expect(note.indexOf('## Which model each job uses')).toBeLessThan(note.indexOf('## Keys'));
+    expect(note.indexOf('## Models by job')).toBeLessThan(note.indexOf('## Keys'));
     // Only the Models note carries it.
     if (existsSync(join(vaultPath, 'Settings/Curator/General.md'))) {
-      expect(read('Settings/Curator/General.md')).not.toContain('Which model each job uses');
+      expect(read('Settings/Curator/General.md')).not.toContain('Models by job');
     }
   });
 
@@ -138,6 +138,6 @@ describe('which model each job uses, over MCP (#568)', () => {
   it('shows the chat jobs in Chat.md', async () => {
     const h = handlers();
     await h['update-settings']({ domain: 'chat', patch: { titleModel: '[[Alpha]]' } });
-    expect(read('Settings/Chat.md')).toContain('| Chat titles | Alpha (OpenRouter) | Set in `titleModel`. The chat app runs it only with an OpenRouter key; without one, titles are made from the first message. |');
+    expect(read('Settings/Chat.md')).toContain('| Chat titles | Alpha (OpenRouter) | Set in `titleModel`. Chat needs an OpenRouter key for it; without one, titles are made from the first message. |');
   });
 });

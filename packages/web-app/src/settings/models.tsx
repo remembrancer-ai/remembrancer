@@ -2,33 +2,54 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { descriptorsFor, isModelProvider, MODEL_PROVIDERS, PROVIDERS, type ModelCatalogEntry, type ModelJobRow, type ModelProvider } from '@vault/settings-registry';
 import { applyLabel, formatContextLength, groupHeading, groupOf, OVERWRITE_LABEL, parsePriceForm, priceText, rowLines, SOURCE_LABELS, summaryLine, toggleArgs, type DiscoveredModelRow, type PriceFormValues, type RefreshReport } from '@vault/client-core/models';
 import { useAction, useTool } from '../lib/data.js';
+import { usePhone } from '../lib/phone.js';
 import { counted, dayText } from '../lib/format.js';
 import { engine } from '../lib/server.js';
 import { sayTrouble, wrote } from '../lib/toasts.js';
 import { openNote, useVault } from '../lib/vault.js';
-import { Button, Dialog, Loading, Menu, Pill, Quiet, Row, Section, Shown, Switch, Trouble } from '../ui/parts.js';
+import { Icon } from '../ui/icon.js';
+import { Button, Dialog, Loading, Menu, Pair, Pill, Quiet, Row, Section, Shown, Switch, Trouble } from '../ui/parts.js';
 import { Setting } from './setting.js';
-import { keyLabel, plain, type Overview } from './settings.js';
+import { inheritedModel, plain, type Overview } from './settings.js';
 
 export const providerName = (provider: string): string => (isModelProvider(provider) ? PROVIDERS[provider].label : provider === 'local' ? 'on this computer' : provider.charAt(0).toUpperCase() + provider.slice(1));
 
 /** Why a job runs on what it does. */
 export function whyText(job: ModelJobRow): string {
-  if (job.source === 'fixed') return 'Always this one';
-  if (job.source === 'inherited') return `Its own is empty, so it uses the ${keyLabel(job.inherited_from ?? 'model').toLowerCase()} above`;
-  return job.source === 'default' ? 'As it comes' : 'Set for this job';
+  if (job.source === 'fixed') return 'Can’t be changed';
+  if (job.source === 'inherited') return `Uses ${inheritedModel(job.inherited_from ?? 'model')}, as none is set for this job`;
+  return job.source === 'default' ? 'Default' : 'Set for this job';
 }
 
 function Jobs({ jobs }: { jobs: ModelJobRow[] }) {
   const [open, setOpen] = useState<string | null>(null);
+  const phone = usePhone();
   const ORDER = ['chat', 'curator', 'engine'];
   const settingOf = (job: ModelJobRow) => (job.key ? descriptorsFor(job.domain).filter((descriptor) => [job.key, ...(job.max_tokens ?? []).map((cap) => cap.key), ...(job.reasoning ?? []).map((cap) => cap.key)].includes(descriptor.key)) : []);
+  const sorted = [...jobs].sort((a, b) => ORDER.indexOf(a.domain) - ORDER.indexOf(b.domain));
+  const about = (job: ModelJobRow) => <>{plain(job.does)}{job.inactive && <><br />Not in use: {plain(job.inactive)}.</>}{job.client_dependent && <><br />{plain(job.client_dependent).replace(/^./, (letter) => letter.toUpperCase())}.</>}</>;
+  const trouble = (job: ModelJobRow) => (job.unresolved || job.issue ? <Pill tone="blocked">{plain(job.issue ?? job.unresolved!)}</Pill> : null);
+  if (phone) {
+    const shown = sorted.find((job) => `${job.domain}:${job.job}` === open);
+    return (
+      <section className="wa-card"><header className="wa-card-head"><h2>Model for each job</h2></header>
+        {sorted.map((job) => (
+          <button key={`${job.domain}:${job.job}`} type="button" className="wa-row" onClick={() => setOpen(`${job.domain}:${job.job}`)}>
+            <span className="wa-row-text">{job.label}{(job.unresolved || job.issue) && <span className="wa-dot is-blocked" title="This job has a problem" />}</span><span className="wa-row-value">{job.model?.title ?? 'Nothing'}</span><Icon name="right" className="wa-faint" />
+          </button>
+        ))}
+        {shown && <Dialog title={shown.label} onClose={() => setOpen(null)}><p className="wa-lede">{about(shown)}</p>{trouble(shown)}
+          <p className="wa-lede">{shown.model ? `${shown.model.title}, ${providerName(shown.model.provider)}` : 'Nothing'}. {whyText(shown)}.</p>
+          {shown.key && <div className="wa-settings">{settingOf(shown).map((descriptor) => <Setting key={descriptor.key} descriptor={descriptor} />)}</div>}</Dialog>}
+      </section>
+    );
+  }
   return (
-    <section className="wa-card"><header className="wa-card-head"><h2>Which model each job uses</h2></header>
-      {[...jobs].sort((a, b) => ORDER.indexOf(a.domain) - ORDER.indexOf(b.domain)).map((job) => (
+    <section className="wa-card"><header className="wa-card-head"><h2>Model for each job</h2></header>
+      {sorted.map((job) => (
         <div key={`${job.domain}:${job.job}`} className="wa-job">
-          <Row title={job.label} note={<>{plain(job.does)}{job.inactive && <><br />Not in use: {plain(job.inactive)}.</>}{job.client_dependent && <><br />{plain(job.client_dependent).replace(/^./, (letter) => letter.toUpperCase())}.</>}</>}>
-            {job.unresolved || job.issue ? <Pill tone="blocked">{plain(job.issue ?? job.unresolved!)}</Pill> : null}
+          <Row title={job.label} note={about(job)}>
+            {trouble(job)}
             <span className={job.inactive ? 'wa-dim' : ''} title={whyText(job)}>{job.model ? `${job.model.title}, ${providerName(job.model.provider)}` : 'Nothing'}</span>
             {job.key ? <Button pressed={open === `${job.domain}:${job.job}`} onClick={() => setOpen(open === `${job.domain}:${job.job}` ? null : `${job.domain}:${job.job}`)}>Change</Button> : <span className="wa-dim">fixed</span>}
           </Row>
@@ -70,7 +91,7 @@ function SetPrice({ model, onClose }: { model: ModelCatalogEntry; onClose: () =>
   return (
     <Dialog title={`Price of ${model.title}`} onClose={onClose} keep={busy}>
       <form className="wa-form" onSubmit={save}>
-        <p className="wa-dim">Dollars for a million tokens. A price set by hand is kept when prices are refreshed, unless you say otherwise there.</p>
+        <p className="wa-dim">Dollars per million tokens. Refreshing prices keeps a price you set by hand, unless you choose otherwise.</p>
         <PriceFields value={value} onChange={setValue} />{error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy}>{busy ? 'Saving…' : 'Set price'}</Button></div>
       </form>
@@ -103,14 +124,14 @@ function Discover({ keys, onClose }: { keys: Record<string, boolean>; onClose: (
       <div className="wa-form">
         <div className="wa-bar is-plain"><select className="wa-select" aria-label="Provider" value={provider} onChange={(event) => setProvider(event.target.value as ModelProvider)}>{MODEL_PROVIDERS.map((name) => <option key={name} value={name} disabled={!usable.includes(name)}>{PROVIDERS[name].label}{!usable.includes(name) && ' (no key)'}</option>)}</select>
           <input className="wa-input wa-spring" type="search" aria-label="Name" placeholder="Name or id" value={typed} onChange={(event) => setTyped(event.target.value)} />
-          <label className="wa-check"><input type="checkbox" checked={vision} onChange={(event) => setVision(event.target.checked)} /><span>Reads pictures</span></label>
-          {provider === 'fireworks' && <label className="wa-check" title="Some models work at once though Fireworks doesn’t say so"><input type="checkbox" checked={every} onChange={(event) => setEvery(event.target.checked)} /><span>Not marked ready too</span></label>}</div>
+          <label className="wa-check"><input type="checkbox" checked={vision} onChange={(event) => setVision(event.target.checked)} /><span>Reads images</span></label>
+          {provider === 'fireworks' && <label className="wa-check" title="Some of these work right away"><input type="checkbox" checked={every} onChange={(event) => setEvery(event.target.checked)} /><span>Include models not marked ready</span></label>}</div>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-card wa-choices"><Shown read={read} empty={(data) => data.models.length === 0 && 'No model by that name.'}>{(data) => <>{data.models.map((row) => (
           <div key={row.model}>
-            <Row title={row.displayName} note={[row.model, ...(row.contextLength ? [`${formatContextLength(row.contextLength)} context`] : []), ...(row.vision ? ['reads pictures'] : []), ...(row.tools ? [] : ['can’t use tools']), row.pricing ? `$${row.pricing.input} in, $${row.pricing.output} out` : 'no listed price', ...(row.deprecated ? ['being retired'] : [])].join(' · ')}>
+            <Row title={row.displayName} note={[row.model, ...(row.contextLength ? [`${formatContextLength(row.contextLength)} context`] : []), ...(row.vision ? ['reads images'] : []), ...(row.tools ? [] : ['can’t use tools']), row.pricing ? `$${row.pricing.input} in, $${row.pricing.output} out` : 'no listed price', ...(row.deprecated ? ['being retired'] : [])].join(' · ')}>
               {row.inCatalog ? <span className="wa-dim">In your catalog</span> : <Button look="outline" disabled={busy} onClick={() => (row.pricing ? add(row) : setPricing({ row, value: EMPTY }))}>Add{!row.pricing && '…'}</Button>}</Row>
-            {pricing?.row.model === row.model && <form className="wa-form" onSubmit={(event) => { event.preventDefault(); add(row, pricing.value); }}><p className="wa-dim">{PROVIDERS[row.provider].label} lists no price. While the Curator has a daily cap it refuses a model without one. Dollars for a million tokens:</p><PriceFields value={pricing.value} onChange={(value) => setPricing({ row, value })} /><div className="wa-actions"><Button onClick={() => setPricing(null)}>Cancel</Button><Button submit look="primary" disabled={busy}>{Object.values(pricing.value).some((text) => text.trim()) ? 'Add with this price' : 'Add without a price'}</Button></div></form>}
+            {pricing?.row.model === row.model && <form className="wa-form" onSubmit={(event) => { event.preventDefault(); add(row, pricing.value); }}><p className="wa-dim">{PROVIDERS[row.provider].label} lists no price. The Curator can’t use a model without a price while it has a daily limit. Dollars per million tokens:</p><PriceFields value={pricing.value} onChange={(value) => setPricing({ row, value })} /><div className="wa-actions"><Button onClick={() => setPricing(null)}>Cancel</Button><Button submit look="primary" disabled={busy}>{Object.values(pricing.value).some((text) => text.trim()) ? 'Add with this price' : 'Add without a price'}</Button></div></form>}
           </div>
         ))}{data.total_before_limit > data.models.length && <Quiet>{data.total_before_limit - data.models.length} more. Type more of the name.</Quiet>}</>}</Shown></div>
       </div>
@@ -119,7 +140,7 @@ function Discover({ keys, onClose }: { keys: Record<string, boolean>; onClose: (
 }
 
 /** Looks prices up where each provider lists them, and writes the ones that changed. */
-function RefreshPrices({ onClose }: { onClose: () => void }) {
+export function RefreshPrices({ onClose }: { onClose: () => void }) {
   const [overwrite, setOverwrite] = useState(false);
   const [report, setReport] = useState<RefreshReport | null>(null);
   const { busy, error, run } = useAction();
@@ -146,10 +167,15 @@ function RefreshPrices({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** A model's price and where it came from, which a wide window has in the table. */
+const sourceText = (model: ModelCatalogEntry): string => (model.pricing ? `${SOURCE_LABELS[model.priceSource ?? 'manual'] ?? model.priceSource}${model.priceChecked ? `, ${dayText(model.priceChecked)}` : ''}` : '');
+
 /** The models the suite may use, and which job uses which. */
-export function Models() {
+export function Models({ onRefresh }: { /** Opens "Refresh prices", which a phone has in the page's More menu. */ onRefresh: () => void }) {
   const { settings, map } = useVault();
-  const [dialog, setDialog] = useState<'find' | 'prices' | null>(null);
+  const phone = usePhone();
+  const [finding, setFinding] = useState(false);
+  const [looking, setLooking] = useState<ModelCatalogEntry | null>(null);
   const [pricing, setPricing] = useState<ModelCatalogEntry | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const models = settings.data?.domains.models;
@@ -161,23 +187,32 @@ export function Models() {
     noteOf(model.title, map.settingsDir).then((id) => engine.run<{ operation_id?: string }>('update-node', { node_id: id, set_fields: toggleArgs(model.title, model.enabled, map.settingsDir).setFields }))
       .then(({ data }) => wrote(`${model.title} is ${model.enabled ? 'off' : 'on'}.`, data.operation_id), sayTrouble).finally(() => setBusy(null));
   };
+  const openNode = (model: ModelCatalogEntry): void => { noteOf(model.title, map.settingsDir).then((id) => openNote({ nodeId: id }), sayTrouble); };
+  const switchOf = (model: ModelCatalogEntry) => <Switch on={model.enabled} disabled={busy !== null} label={`Use ${model.title}`} onChange={() => toggle(model)} />;
+  const find = <Button look={phone ? undefined : 'primary'} icon="plus" onClick={() => setFinding(true)}>Find models…</Button>;
   const unpriced = models.catalog.filter((model) => model.enabled && !model.pricing).length;
   return (
     <>
-      <section className="wa-card"><header className="wa-card-head"><h2>Models you can use</h2><Button onClick={() => setDialog('prices')}>Refresh prices…</Button><Button look="primary" icon="plus" onClick={() => setDialog('find')}>Find models…</Button></header>
-        {unpriced > 0 && <div className="wa-strip">{counted(unpriced, 'model has', 'models have')} no price. While the Curator has a daily cap, it refuses to use {unpriced === 1 ? 'it' : 'them'}.</div>}
-        <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Model</th><th>Provider</th><th>On</th><th className="is-num">Context</th><th>For a million tokens</th><th>Price from</th><th /></tr></thead><tbody>
+      <section className="wa-card"><header className="wa-card-head"><h2>Available models</h2>{!phone && <><Button onClick={onRefresh}>Refresh prices…</Button>{find}</>}</header>
+        {unpriced > 0 && <div className="wa-strip">{counted(unpriced, 'model has', 'models have')} no price, so the Curator can’t use {unpriced === 1 ? 'it' : 'them'} while it has a daily limit.</div>}
+        {phone ? <>{models.catalog.map((model) => (
+          <div key={model.title} className="wa-model"><button type="button" className="wa-item" onClick={() => setLooking(model)}><span>{model.title}</span><span className="wa-item-line">{[providerName(model.provider), ...(keys[model.provider] === false ? ['no key'] : []), ...(model.pricing ? [] : ['no price'])].join(' · ')}</span></button>{switchOf(model)}</div>
+        ))}<div className="wa-model-add">{find}</div></> : <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Model</th><th>Provider</th><th>On</th><th className="is-num">Context</th><th>Price per million tokens</th><th>Price source</th><th /></tr></thead><tbody>
           {models.catalog.map((model) => (
-            <tr key={model.title}><td>{model.title}{model.vision && <span className="wa-faint"> · reads pictures</span>}</td><td className="wa-dim">{providerName(model.provider)}{keys[model.provider] === false && ' · no key'}</td>
-              <td><Switch on={model.enabled} disabled={busy !== null} label={`Use ${model.title}`} onChange={() => toggle(model)} /></td><td className="is-num wa-dim">{model.contextLength ? formatContextLength(model.contextLength) : '—'}</td>
+            <tr key={model.title}><td>{model.title}{model.vision && <span className="wa-faint"> · reads images</span>}</td><td className="wa-dim">{providerName(model.provider)}{keys[model.provider] === false && ' · no key'}</td>
+              <td>{switchOf(model)}</td><td className="is-num wa-dim">{model.contextLength ? formatContextLength(model.contextLength) : '—'}</td>
               <td>{model.pricing ? priceText({ input: model.pricing.input, output: model.pricing.output }) : <Button look="outline" onClick={() => setPricing(model)}>Set a price…</Button>}</td>
-              <td className="wa-dim">{model.pricing ? `${SOURCE_LABELS[model.priceSource ?? 'manual'] ?? model.priceSource}${model.priceChecked ? `, ${dayText(model.priceChecked)}` : ''}` : ''}</td>
-              <td className="is-end"><Menu icon="more" label={`${model.title}: more`} align="right" items={[{ label: 'Set the price…', icon: 'coins', run: () => setPricing(model) }, { label: 'Open its note', icon: 'file', run: () => { noteOf(model.title, map.settingsDir).then((id) => openNote({ nodeId: id }), sayTrouble); } }]} /></td></tr>
+              <td className="wa-dim">{sourceText(model)}</td>
+              <td className="is-end"><Menu icon="more" label={`${model.title}: more`} align="right" items={[{ label: 'Set the price…', icon: 'coins', run: () => setPricing(model) }, { label: 'Open its node', icon: 'file', run: () => openNode(model) }]} /></td></tr>
           ))}
-        </tbody></table></div></section>
+        </tbody></table></div>}</section>
       <Jobs jobs={jobs} />
-      {dialog === 'find' && <Discover keys={keys} onClose={() => setDialog(null)} />}
-      {dialog === 'prices' && <RefreshPrices onClose={() => setDialog(null)} />}
+      {finding && <Discover keys={keys} onClose={() => setFinding(false)} />}
+      {looking && <Dialog title={looking.title} onClose={() => setLooking(null)}>
+        <dl className="wa-pairs"><Pair name="Provider">{providerName(looking.provider)}{keys[looking.provider] === false && ' · no key'}</Pair><Pair name="Context">{looking.contextLength ? formatContextLength(looking.contextLength) : 'Not known'}{looking.vision && ' · reads images'}</Pair>
+          <Pair name="Price per million tokens">{looking.pricing ? priceText({ input: looking.pricing.input, output: looking.pricing.output }) : 'None set'}</Pair>{looking.pricing && <Pair name="Price source">{sourceText(looking)}</Pair>}</dl>
+        <div className="wa-form"><div className="wa-actions"><Button onClick={() => { setLooking(null); openNode(looking); }}>Open its node</Button><Button look="primary" onClick={() => { setLooking(null); setPricing(looking); }}>Set the price…</Button></div></div>
+      </Dialog>}
       {pricing && <SetPrice model={pricing} onClose={() => setPricing(null)} />}
     </>
   );

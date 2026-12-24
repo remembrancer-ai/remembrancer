@@ -145,6 +145,10 @@ const ENGINE_GROUPS: readonly SettingsGroup[] = [
  * being kept and reported as unknown.
  */
 export const RETIRED_SETTINGS: Partial<Record<SettingsDomain, Readonly<Record<string, string>>>> = {
+  chat: {
+    contextBudget: 'nothing ever used it',
+    responseReserve: 'nothing ever used it',
+  },
   curator: {
     reverifyEnabled: 'the nightly memory check (memoryCheckEnabled) rereads a memory when its source changes',
     reconcileEnabled: 'the nightly memory check (memoryCheckEnabled) settles repeats and contradictions',

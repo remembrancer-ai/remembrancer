@@ -152,11 +152,11 @@ describe('a dossier page', () => {
       { dossierApi: dossierApi(), onBuildDossier: build, onOpenNode: opened });
     const row = within(await findStatusRow('This dossier'));
     expect(await row.findByText('Up to date')).toBeTruthy();
-    await waitFor(() => expect(row.getByText(/Nothing new has been recorded about Jordan Ellis\.$/)).toBeTruthy());
+    await waitFor(() => expect(row.getByText(/There is nothing new about Jordan Ellis\.$/)).toBeTruthy());
     expect(screen.getByText('Dossier', { selector: '.vp-kicker' })).toBeTruthy();
     expect(screen.getByText(/^Dossier for/).textContent).toBe('Dossier for Jordan Ellis Person');
     // Not the wiki words a dossier's build used to get: its person's note is no wiki.
-    expect(screen.queryByText(/Built by Curator for the/)).toBeNull();
+    expect(screen.queryByText(/^Page in the/)).toBeNull();
     expect(screen.queryByRole('group', { name: 'Wiki status' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'This page status' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Rebuild the whole wiki… (paid)' })).toBeNull();
@@ -164,8 +164,8 @@ describe('a dossier page', () => {
     fireEvent.click(row.getByRole('button', { name: 'Rebuild this dossier… (paid)' }));
     expect(build).toHaveBeenCalledWith({ nodeId: 'jordan', title: 'Jordan Ellis' });
     const section = within(await screen.findByRole('group', { name: 'Dossier' }));
-    expect(section.getByText('Off. It changes only when you rebuild it.')).toBeTruthy();
-    expect(section.getByText('est. $0.090')).toBeTruthy();
+    expect(section.getByText('Off: it changes only when you rebuild it.')).toBeTruthy();
+    expect(section.getByText('$0.09')).toBeTruthy();
     expect(section.getByText('$1.62 of $2.00 left')).toBeTruthy();
     fireEvent.click(section.getByRole('button', { name: 'Open Jordan Ellis' }));
     await waitFor(() => expect(opened).toHaveBeenCalledWith('jordan', expect.any(Function)));
@@ -177,14 +177,14 @@ describe('a dossier page', () => {
     show(engine([page(), jordan()], { built: true }), { dossierApi: dossierApi() });
     await findStatusRow('This dossier');
     const read = within(await waitFor(() => group('Read')));
-    expect(read.getByRole('button', { name: 'Jordan Ellis' }).closest('li')!.textContent).toContain('the note itself');
+    expect(read.getByRole('button', { name: 'Jordan Ellis' }).closest('li')!.textContent).toContain('the node itself');
     expect(read.getByRole('button', { name: '2026-09-02 Intro call' }).closest('li')!.textContent).toContain('read in full');
     const listed = within(group('Listed'));
     expect(listed.getByText('2026-10-07 Quarterly review').closest('li')!.textContent).toContain('meeting list');
-    expect(listed.getByText('Northwind contract terms').closest('li')!.textContent).toContain('note list');
+    expect(listed.getByText('Northwind contract terms').closest('li')!.textContent).toContain('node list');
     expect(within(group('Memoranda')).getByText('Memory #12').closest('li')!.textContent).toContain('rule on what to say');
     expect(within(group('Past facts')).getByText('Memory #13').closest('li')!.textContent).toContain('past fact');
-    expect(within(group('Instructions & format')).getByText('Your name, as the vault’s owner')).toBeTruthy();
+    expect(within(group('Instructions')).getByText('Your name, as the vault’s owner')).toBeTruthy();
   });
 
   it('is behind on memories recorded since its build and on a changed source, and lists them', async () => {
@@ -194,16 +194,16 @@ describe('a dossier page', () => {
       memory(5, 'Met at the trade fair.', '2026-01-01T00:00:00Z'),
     ] }), { dossierApi: dossierApi(), onBuildDossier: vi.fn() });
     const row = within(await findStatusRow('This dossier'));
-    expect(await row.findByText('Behind')).toBeTruthy();
-    await waitFor(() => expect(row.getByText(/^1 new memory about Jordan Ellis and 1 changed source since its .+ build\. Set to rebuild tonight\.$/)).toBeTruthy());
+    expect(await row.findByText('Out of date')).toBeTruthy();
+    await waitFor(() => expect(row.getByText(/^1 new memory about Jordan Ellis and 1 changed source since its .+ build\. It is rebuilt tonight\.$/)).toBeTruthy());
     expect(row.getByRole('button', { name: 'Rebuild this dossier… (paid)' }).className).toContain('mod-cta');
     const changed = within(await screen.findByRole('group', { name: 'Changed since this build' }));
     // Only the memory recorded after the build that it didn't read is new.
     expect(within(changed.getByRole('list', { name: 'New memories' })).getAllByRole('listitem')).toHaveLength(1);
     expect(changed.getByText('Asked for the renewal draft by Dec 5.')).toBeTruthy();
     expect(changed.getByText('2026-09-02 Intro call')).toBeTruthy();
-    expect(changed.getByText(/New memories are ones recorded about Jordan Ellis since this build\./)).toBeTruthy();
-    expect(within(screen.getByRole('group', { name: 'Dossier' })).getByRole('switch', { name: 'Rebuild nightly when behind' })
+    expect(changed.getByText(/The next build picks these up\./)).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: 'Dossier' })).getByRole('switch', { name: 'Rebuild at night' })
       .getAttribute('aria-checked')).toBe('true');
   });
 
@@ -218,8 +218,8 @@ describe('a dossier page', () => {
       dossierApi: dossierApi(curator({ latest_run: run(4, { outcome: 'error', error: 'The model call failed.' }) as WikiRebuildStatus['latest_run'] })) });
     const failed = within(await findStatusRow('This dossier'));
     expect(await failed.findByText('Last build failed')).toBeTruthy();
-    expect(failed.getByRole('alert').textContent).toMatch(/: The model call failed\. The page still shows its .+ build\.$/);
-    expect(failed.getByRole('button', { name: 'Retry the dossier build… (paid)' })).toBeTruthy();
+    expect(failed.getByRole('alert').textContent).toMatch(/: The model call failed\. It cost \$[\d.]+\. The page still shows its .+ build\.$/);
+    expect(failed.getByRole('button', { name: 'Try again: build this dossier (paid)' })).toBeTruthy();
   });
 });
 
@@ -230,14 +230,14 @@ describe('a person\'s note', () => {
     show(engine([page('behind'), jordan()]), { target: { nodeId: 'jordan', title: 'Jordan Ellis', path: 'Jordan Ellis.md' },
       dossierApi: dossierApi(), onBuildDossier: build, onOpenNode: opened, onCreateTopicWiki: vi.fn(), hasImpactTool: true });
     const row = within(await findStatusRow('Dossier'));
-    expect(await row.findByText('Behind')).toBeTruthy();
-    expect(row.getByText(/^Memories or notes it read have changed since its .+ build\.$/)).toBeTruthy();
+    expect(await row.findByText('Out of date')).toBeTruthy();
+    expect(row.getByText(/^Its sources have changed since its .+ build\.$/)).toBeTruthy();
     expect(screen.getByText('Person', { selector: '.vp-kicker' })).toBeTruthy();
     expect(screen.getByText(/^Has a dossier:/).textContent).toBe('Has a dossier: Jordan Ellis Dossier');
     expect(screen.queryByText('Not part of a wiki')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Create topic wiki…' })).toBeNull();
-    expect((screen.getByRole('group', { name: 'Pages built from this note' }) as HTMLDetailsElement).open).toBe(true);
-    fireEvent.click(row.getByRole('button', { name: 'Rebuild the dossier… (paid)' }));
+    expect(screen.queryByRole('button', { name: 'Start a wiki…' })).toBeNull();
+    expect((await screen.findByRole('group', { name: 'Pages built from this node' }) as HTMLDetailsElement).open).toBe(true);
+    fireEvent.click(row.getByRole('button', { name: 'Rebuild this dossier… (paid)' }));
     expect(build).toHaveBeenCalledWith({ nodeId: 'jordan', title: 'Jordan Ellis' });
     fireEvent.click(within(screen.getByRole('group', { name: 'Dossier' })).getByRole('button', { name: 'Open dossier' }));
     await waitFor(() => expect(opened).toHaveBeenCalledWith('page', expect.any(Function)));
@@ -250,9 +250,9 @@ describe('a person\'s note', () => {
     expect(await screen.findByText('No dossier yet')).toBeTruthy();
     expect(screen.getByText('Vendor', { selector: '.vp-kicker' })).toBeTruthy();
     expect(screen.queryByText('Not part of a wiki')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Create topic wiki…' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start a wiki…' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Status' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Build dossier…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Build a dossier…' }));
     expect(build).toHaveBeenCalledWith({ nodeId: 'harbor', title: 'Harbor Print Co.' });
   });
 
@@ -269,7 +269,7 @@ describe('a person\'s note', () => {
       expect(api.status).toHaveBeenCalledWith(PAGE);
       expect(screen.getByText('No dossier yet')).toBeTruthy();
       // Not offered again while it runs.
-      expect(screen.queryByRole('button', { name: 'Build dossier…' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Build a dossier…' })).toBeNull();
       // The build writes the page and ends: the panel reads the note again and finds it.
       nodes.push(page());
       api.status.mockResolvedValue(curator());
@@ -287,16 +287,16 @@ describe('a person\'s note', () => {
       in_progress: { since: '2026-11-22T15:31:00Z' }, queue: { running: true, depth: 2, current: 'Avery Stone Dossier' } })) });
     const queued = within(await findStatusRow('Dossier'));
     expect(await queued.findByText('Queued')).toBeTruthy();
-    expect(queued.getByText('Curator is finishing “Avery Stone Dossier” first. This build starts after it.')).toBeTruthy();
+    expect(queued.getByText('It starts after “Avery Stone Dossier”.')).toBeTruthy();
     cleanup();
     const build = vi.fn();
     show(engine([jordan()]), { target, onBuildDossier: build, dossierApi: dossierApi(curator({ last_written: null,
       latest_run: run(4, { outcome: 'error', error: 'The model call failed.' }) as WikiRebuildStatus['latest_run'] })) });
     const failed = within(await findStatusRow('Dossier'));
     expect(await failed.findByText('Last build failed')).toBeTruthy();
-    expect(failed.getByRole('alert').textContent).toMatch(/: The model call failed\.$/);
-    expect(screen.queryByRole('button', { name: 'Build dossier…' })).toBeNull();
-    fireEvent.click(failed.getByRole('button', { name: 'Retry the dossier build… (paid)' }));
+    expect(failed.getByRole('alert').textContent).toMatch(/: The model call failed\. It cost \$[\d.]+\.$/);
+    expect(screen.queryByRole('button', { name: 'Build a dossier…' })).toBeNull();
+    fireEvent.click(failed.getByRole('button', { name: 'Try again: build this dossier (paid)' }));
     expect(build).toHaveBeenCalledWith({ nodeId: 'jordan', title: 'Jordan Ellis' });
   });
 
@@ -312,7 +312,7 @@ describe('a person\'s note', () => {
     show(engine([page(), jordan()]), { target: { nodeId: 'jordan', title: 'Jordan Ellis', path: 'x.md' } });
     const row = within(await findStatusRow('Dossier'));
     expect(row.getByText('Status unavailable')).toBeTruthy();
-    expect(row.getByText(/^Connect Curator in the plugin settings/)).toBeTruthy();
+    expect(row.getByText(/^Connect the Curator in the plugin settings/)).toBeTruthy();
     expect(screen.queryByRole('group', { name: 'Dossier' })).toBeNull();
   });
 });
@@ -322,7 +322,7 @@ describe('nightly rebuilds', () => {
     const update = vi.fn(() => null);
     show(engine([page(), jordan()], { built: true, update }), { dossierApi: dossierApi() });
     const section = within(await screen.findByRole('group', { name: 'Dossier' }));
-    const toggle = section.getByRole('switch', { name: 'Rebuild nightly when behind' });
+    const toggle = section.getByRole('switch', { name: 'Rebuild at night' });
     expect(section.getByText(/^Saved on Jordan Ellis as/).textContent).toContain('dossier: on-change');
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
@@ -330,7 +330,7 @@ describe('nightly rebuilds', () => {
       { node_id: 'jordan', set_fields: { dossier: 'on-change' }, dry_run: true },
       { node_id: 'jordan', set_fields: { dossier: 'on-change' }, dry_run: false },
     ]);
-    expect(section.getByText(/^On\. Curator rebuilds it in the nightly sweep/)).toBeTruthy();
+    expect(section.getByText(/^When it is out of date, at most 5 dossiers a night/)).toBeTruthy();
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
     expect(update).toHaveBeenLastCalledWith({ node_id: 'jordan', set_fields: { dossier: null }, dry_run: false });
@@ -340,10 +340,10 @@ describe('nightly rebuilds', () => {
     const update = vi.fn(() => new Error('The note is read-only.'));
     show(engine([page(), jordan()], { built: true, update }), { dossierApi: dossierApi() });
     const section = within(await screen.findByRole('group', { name: 'Dossier' }));
-    fireEvent.click(section.getByRole('switch', { name: 'Rebuild nightly when behind' }));
+    fireEvent.click(section.getByRole('switch', { name: 'Rebuild at night' }));
     expect(await section.findByText('Couldn’t change it: The note is read-only.')).toBeTruthy();
     expect(update).toHaveBeenCalledTimes(1);
-    expect(section.getByRole('switch', { name: 'Rebuild nightly when behind' }).getAttribute('aria-checked')).toBe('false');
+    expect(section.getByRole('switch', { name: 'Rebuild at night' }).getAttribute('aria-checked')).toBe('false');
   });
 });
 
@@ -384,7 +384,7 @@ describe('what is new since the build', () => {
     await waitFor(() => expect(call.mock.calls.filter(([req]) => req.name === 'list-memories')).toHaveLength(5));
     expect(await row.findByText('Up to date')).toBeTruthy();
     await act(async () => {});
-    expect(row.queryByText(/Nothing new has been recorded/)).toBeNull();
+    expect(row.queryByText(/There is nothing new/)).toBeNull();
     cleanup();
     show(engine([page(), jordan()], { built: true, total: 5000,
       memories: [memory(40, 'Moved to the Lisbon office.', '2026-11-21T10:00:00Z')] }), { dossierApi: dossierApi() });
@@ -400,9 +400,9 @@ describe('the nightly switch and the inspection', () => {
     await within(statusRow('This dossier')).findByText('Up to date');
     const outputs = () => call.mock.calls.filter(([req]) => req.arguments.select === 'output').length;
     const before = outputs();
-    fireEvent.click(section.getByRole('switch', { name: 'Rebuild nightly when behind' }));
+    fireEvent.click(section.getByRole('switch', { name: 'Rebuild at night' }));
     await waitFor(() => expect(outputs()).toBeGreaterThan(before));
-    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Dossier' })).getByRole('switch', { name: 'Rebuild nightly when behind' })
+    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Dossier' })).getByRole('switch', { name: 'Rebuild at night' })
       .hasAttribute('disabled')).toBe(false));
   });
 
@@ -410,7 +410,7 @@ describe('the nightly switch and the inspection', () => {
     let finish!: () => void;
     const pending = new Promise<null>((resolve) => { finish = () => resolve(null); });
     show(engine([page(), jordan()], { built: true, update: () => pending }), { dossierApi: dossierApi() });
-    const toggle = () => within(screen.getByRole('group', { name: 'Dossier' })).getByRole('switch', { name: 'Rebuild nightly when behind' });
+    const toggle = () => within(screen.getByRole('group', { name: 'Dossier' })).getByRole('switch', { name: 'Rebuild at night' });
     await screen.findByRole('group', { name: 'Dossier' });
     fireEvent.click(toggle());
     await waitFor(() => expect(toggle().hasAttribute('disabled')).toBe(true));
@@ -429,7 +429,7 @@ describe('a dossier page before or during a build (#762)', () => {
     show(engine([page('building'), jordan()]), { dossierApi: dossierApi(curator()), onBuildDossier: vi.fn() });
     const row = within(await findStatusRow('This dossier'));
     expect(await row.findByText('Building now')).toBeTruthy();
-    expect(row.getByText('Curator is building this dossier. This usually takes a minute or two, but can take 5–10 minutes or more.')).toBeTruthy();
+    expect(row.getByText('It usually takes a minute or two, and sometimes 10 or more.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Rebuild this dossier… (paid)' })).toBeNull();
     cleanup();
     show(engine([page('building'), jordan()]), { target: { nodeId: 'jordan', title: 'Jordan Ellis', path: 'Jordan Ellis.md' },
@@ -442,8 +442,8 @@ describe('a dossier page before or during a build (#762)', () => {
     show(engine([page('failed'), jordan()]), { dossierApi: dossierApi(curator({ latest_run: null, last_written: null })), onBuildDossier: vi.fn() });
     const failed = within(await findStatusRow('This dossier'));
     expect(await failed.findByText('Last build failed')).toBeTruthy();
-    expect(failed.getByRole('alert').textContent).toMatch(/Its first build did not finish; the page says what happened\./);
-    expect(failed.getByRole('button', { name: 'Retry the dossier build… (paid)' })).toBeTruthy();
+    expect(failed.getByRole('alert').textContent).toMatch(/The page says what happened\./);
+    expect(failed.getByRole('button', { name: 'Try again: build this dossier (paid)' })).toBeTruthy();
     cleanup();
     show(engine([page('failed'), jordan()]), {});
     expect(await within(await findStatusRow('This dossier')).findByText('Last build failed')).toBeTruthy();

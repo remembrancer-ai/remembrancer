@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { aheadInLane, laneBusyWith, whileItRuns } from '../src/wiki-build-text.js';
+import { startsAfter, laneBusyWith, whileItRuns } from '../src/wiki-build-text.js';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WikiCreateApi, WikiCreateCheck, WikiCreateStart, WikiRebuildRun, WikiRebuildStatus } from '@vault/query-core';
@@ -15,7 +15,7 @@ const status = (over: Partial<WikiRebuildStatus> = {}): WikiRebuildStatus => ({ 
   daily_budget: { cap_usd: 3, spent_usd: 1, remaining_usd: 2 }, queue: { running: false, depth: 0 }, ...over });
 const ready: WikiCreateCheck = { status: 'ready', home_missing: true };
 const building = (current = 'Project') => status({ in_progress: { since: 'now' }, queue: { running: true, depth: 1, current } });
-const CREATE = 'Create project wiki (paid)';
+const CREATE = 'Create wiki';
 
 function api(over: Partial<WikiCreateApi> = {}) {
   return { status: vi.fn(async () => status()), check: vi.fn(async (): Promise<WikiCreateCheck> => ready),
@@ -26,16 +26,19 @@ function show(a: WikiCreateApi, extra: { onRegistered?: () => void; onOpenWiki?:
 }
 const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(3000); });
 
-it('checks for free and starts nothing until confirmed, saying what it costs and uses', async () => {
+it('checks for free and starts nothing until confirmed, saying that it is paid and what is left today', async () => {
   const a = api();
   show(a);
+  // The shared dialogs' own styles hang on this class: without it the icons fill the dialog.
+  expect(screen.getByRole('region', { name: 'Create project wiki' }).className).toBe('vp-dialog');
   await screen.findByRole('button', { name: CREATE });
   expect(a.start).not.toHaveBeenCalled();
   const text = document.body.textContent ?? '';
-  for (const part of ['Nothing has started yet. This check was free; press “Create project wiki (paid)” to start.', 'writes an empty home page', 'plan-model', 'page-model', 'home-model',
-    'counts against today\'s Curator budget', '$2.00 left of $3.00'])
+  for (const part of ['This check was free. Nothing starts until you press “Create wiki”.',
+    'Uses today’s Curator budget ($2.00 left).'])
     expect(text).toContain(part);
-  expect(text).not.toContain('budget is spent');
+  expect(text).not.toMatch(/-model/);
+  expect(text).not.toContain('budget is used up');
 });
 
 it('warns before confirming when today\'s budget is spent or the wiki is paused', async () => {
@@ -43,9 +46,8 @@ it('warns before confirming when today\'s budget is spent or the wiki is paused'
     check: vi.fn(async (): Promise<WikiCreateCheck> => ({ status: 'ready', home_missing: false })) }));
   await screen.findByRole('button', { name: CREATE });
   const text = document.body.textContent ?? '';
-  expect(text).toContain('budget is spent, so the first build wouldn\'t run now');
-  expect(text).toContain('This wiki is paused. Creating it also runs its first build, once, and the wiki stays paused afterwards.');
-  expect(text).not.toContain('writes an empty home page');
+  expect(text).toContain('Today’s budget is used up. The wiki is created empty, and you can build it tomorrow.');
+  expect(text).toContain('This wiki is paused. It is built this once and stays paused.');
   expect(text).not.toMatch(/sweep|until it is resumed/);
 });
 
@@ -58,17 +60,17 @@ it('creates once on confirm, follows queued then building, and shows the cost', 
   a.status.mockResolvedValue(status({ latest_run: run(1, { cost_usd: 0.5 }), last_written: run(1) }));
   show(a, { onRegistered, onOpenWiki });
   fireEvent.click(await screen.findByRole('button', { name: CREATE }));
-  await screen.findByText('This usually takes a few minutes, but can take 5–10 minutes or more.');
-  expect(screen.getByText(/^Queued in Curator\. You can close this: it still runs when its turn comes\.$/)).toBeTruthy();
+  await screen.findByText('It usually takes a few minutes, and sometimes 10 or more.');
+  expect(screen.getByText(/^Queued\. You can close this; it starts when its turn comes\.$/)).toBeTruthy();
   expect(document.body.textContent).toContain(whileItRuns('first wiki'));
   expect(onRegistered).toHaveBeenCalled();
   await tick();
-  await screen.findByText('It starts when “Another project” finishes.');
+  await screen.findByText('It starts after “Another project”.');
   await tick();
-  await screen.findByText(/Building the wiki/);
-  expect(screen.getByText(/^Started\. You can close this: it keeps running in Curator\.$/)).toBeTruthy();
+  await screen.findByText(/It usually takes a few minutes/);
+  expect(screen.getByText(/^Started\. You can close this; it keeps running\.$/)).toBeTruthy();
   await tick();
-  await screen.findByText('The wiki was built, for an estimated $0.500.');
+  await screen.findByText('The wiki was built. It cost $0.50.');
   expect(screen.queryByText(/You can close this/)).toBeNull();
   expect(a.start).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Open the wiki' }));
@@ -81,7 +83,7 @@ it('creates by the note\'s ref and follows the build by its title', async () => 
   const a = api();
   show(a, { projectRef: 'Clients/Project.md' });
   fireEvent.click(await screen.findByRole('button', { name: CREATE }));
-  await screen.findByText(/^Queued in Curator/);
+  await screen.findByText(/^Queued\./);
   expect(a.check).toHaveBeenCalledWith('Clients/Project.md');
   expect(a.start).toHaveBeenCalledWith('Clients/Project.md');
   expect(a.status).toHaveBeenCalledWith('Project');
@@ -93,11 +95,11 @@ it('offers to move a renamed project\'s wiki to its new title, for free', async 
     start: vi.fn(async (): Promise<WikiCreateStart> => ({ status: 'exists' })) });
   show(a, { onRegistered });
   const move = await screen.findByRole('button', { name: 'Move the wiki to this name' });
-  expect(document.body.textContent).toContain('still registered under its old name, "Old Name"');
+  expect(document.body.textContent).toContain('its wiki still has the old name, “Old Name”');
   expect(screen.queryByRole('button', { name: CREATE })).toBeNull();
   expect(onRegistered).not.toHaveBeenCalled();
   fireEvent.click(move);
-  await screen.findByText('The wiki now goes by "Project" instead of "Old Name".');
+  await screen.findByText('The wiki is now called “Project” instead of “Old Name”.');
   expect(a.start).toHaveBeenCalledTimes(1);
   expect(onRegistered).toHaveBeenCalled();
 });
@@ -116,7 +118,7 @@ it('finds a build already running, without checking or starting', async () => {
   a.status.mockResolvedValueOnce(building());
   a.status.mockResolvedValue(status({ latest_run: run(1) }));
   show(a);
-  await screen.findByText(/Building the wiki/);
+  await screen.findByText(/It usually takes a few minutes/);
   await tick();
   await screen.findByText(/The wiki was built/);
   expect(a.check).not.toHaveBeenCalled();
@@ -124,11 +126,11 @@ it('finds a build already running, without checking or starting', async () => {
 });
 
 it.each([
-  ['NOT_A_PROJECT', '"Project" is not a project note', /isn't a project note/],
-  ['UNKNOWN_PROJECT', 'No project note matches "Project": not found', /can't find a project note called "Project"/],
-  ['TITLE_IN_USE', '"Project" is already a topic wiki', /A topic wiki already uses the name "Project"/],
+  ['NOT_A_PROJECT', '"Project" is not a project note', /isn't a project/],
+  ['UNKNOWN_PROJECT', 'No project note matches "Project": not found', /can't find a project called “Project”/],
+  ['TITLE_IN_USE', '"Project" is already a topic wiki', /A topic wiki already uses the name “Project”/],
   ['TITLE_IN_USE', '"Project" is still registered to a renamed project; call create-project-wiki for that project under its new title first',
-    /belongs to the wiki of a project note that was renamed/],
+    /wiki of a renamed project still uses the name/],
   ['FORBIDDEN', 'missing required scope: curate:trigger', /needs the curate:read and curate:trigger scopes/],
 ])('puts the check\'s %s refusal in plain words', async (code, message, expected) => {
   show(api({ check: vi.fn(async (): Promise<WikiCreateCheck> => ({ status: 'refused', code, message })) }));
@@ -149,11 +151,11 @@ it('shows a refusal from the start, and counts a wiki whose home failed as regis
 
 it.each([
   [{ status: 'not_started', outcome: 'skipped', detail: 'paused' } as WikiCreateStart,
-    /a pause set on it earlier still holds, so its first build didn't run\. To build it, open its home page and, in the wiki panel, choose Rebuild… on the Wiki row; the wiki stays paused\.$/],
-  [{ status: 'registered' } as WikiCreateStart, /registered again/],
+    /it is paused, so nothing was built\. To build it, open its home page and choose Rebuild… in the wiki panel\.$/],
+  [{ status: 'registered' } as WikiCreateStart, /The wiki is back/],
   [{ status: 'exists' } as WikiCreateStart, /already has a wiki/],
   [{ status: 'not_started', outcome: 'error', detail: 'NO_WIKI: "Project" has no project wiki; ask the curator to create one (create-project-wiki)' } as WikiCreateStart,
-    /first build didn't run: "Project" has no project wiki yet\. Run Create project wiki on its project note to start one\.$/],
+    /was created, but not built: “Project” has no wiki yet\. Create one from the project\.$/],
 ])('answers a start the Curator settled at once (%o)', async (started, expected) => {
   const a = api({ start: vi.fn(async () => started) });
   show(a);
@@ -165,16 +167,16 @@ it.each([
 
 it.each([
   [run(1, { outcome: 'skipped_budget', cost_usd: null }),
-    /budget is spent, so the first build didn't run\. The wiki is registered with an empty home\. To build it once there's budget, open its home page/],
+    /budget ran out before it was built\. To build it tomorrow, open its home page/],
   [run(1, { outcome: 'error', error: 'NO_WIKI: "Project" has no project wiki; ask the curator to create one (create-project-wiki)', cost_usd: 0.1 }),
-    /failed: "Project" has no project wiki yet\. .* It spent an estimated \$0\.100 first\./],
+    /its first build failed\. This project has no wiki yet\. .* It cost \$0\.10\./],
 ])('says why a first build didn\'t write the wiki (%#)', async (finished, expected) => {
   const a = api();
   a.status.mockResolvedValueOnce(status());
   a.status.mockResolvedValue(status({ latest_run: finished }));
   show(a);
   fireEvent.click(await screen.findByRole('button', { name: CREATE }));
-  await screen.findByText(/^Queued in Curator/);
+  await screen.findByText(/^Queued\./);
   await tick();
   const message = await screen.findByText(expected);
   expect(message.textContent).not.toMatch(/NO_WIKI|skipped_budget/);
@@ -188,18 +190,18 @@ it('never repeats a start with no clear reply, and finds it running from status'
   a.status.mockResolvedValue(building());
   show(a);
   fireEvent.click(await screen.findByRole('button', { name: CREATE }));
-  expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn't confirm it started/);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/No answer came back, so it may have started/);
   fireEvent.click(screen.getByRole('button', { name: 'Check status now' }));
-  await screen.findByText(/No sign of it yet/);
+  await screen.findByText(/It hasn't shown up yet/);
   expect(screen.queryByRole('button', { name: CREATE })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Check status now' }));
-  await screen.findByText(/Building the wiki/);
+  await screen.findByText(/It usually takes a few minutes/);
   expect(a.start).toHaveBeenCalledTimes(1);
 });
 
 it('says so when the check cannot reach Curator', async () => {
   show(api({ status: vi.fn(async () => { throw new Error('down'); }) }));
-  expect((await screen.findByRole('alert')).textContent).toMatch(/Cannot check this project/);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/This project couldn't be checked/);
 });
 
 it('builds a paused wiki on the one start: no second call, no second confirm', async () => {
@@ -209,11 +211,11 @@ it('builds a paused wiki on the one start: no second call, no second confirm', a
   a.status.mockResolvedValue(status({ paused: true, latest_run: run(1, { cost_usd: 0.5 }), last_written: run(1) }));
   show(a);
   fireEvent.click(await screen.findByRole('button', { name: CREATE }));
-  await screen.findByText(/^Queued in Curator\. You can close this/);
+  await screen.findByText(/^Queued\. You can close this/);
   await tick();
   await screen.findByText(/^Started\. You can close this/);
   await tick();
-  await screen.findByText('The wiki was built, for an estimated $0.500.');
+  await screen.findByText('The wiki was built. It cost $0.50.');
   expect(a.start).toHaveBeenCalledTimes(1);
 });
 
@@ -232,19 +234,19 @@ describe('a create that waits its turn behind other work (#874)', () => {
     a.status.mockResolvedValue(status({ kind: 'project', latest_run: run(1), last_written: run(1) }));
     show(a, { onRegistered });
     const create = await screen.findByRole('button', { name: CREATE });
-    expect(document.body.textContent).toContain('Curator is busy with the memory sweep now. The wiki is created, and its first build starts, after it.');
+    expect(document.body.textContent).toContain('It starts after collecting facts from your notes.');
     fireEvent.click(create);
     // At once, from the status read before the start: no need to wait for the first poll.
-    await screen.findByText('It starts when the memory sweep finishes.');
-    expect(screen.getByText(/^Queued in Curator\. You can close this: it still runs when its turn comes\.$/)).toBeTruthy();
+    await screen.findByText('It starts after collecting facts from your notes.');
+    expect(screen.getByText(/^Queued\. You can close this; it starts when its turn comes\.$/)).toBeTruthy();
     await tick();
-    await screen.findByText('It starts when the memory sweep finishes.');
+    await screen.findByText('It starts after collecting facts from your notes.');
     expect(onRegistered).not.toHaveBeenCalled();
     await tick();
-    await screen.findByText(/Building the wiki/);
+    await screen.findByText(/It usually takes a few minutes/);
     expect(onRegistered).toHaveBeenCalledTimes(1);
     await tick();
-    await screen.findByText('The wiki was built, for an estimated $0.250.');
+    await screen.findByText('The wiki was built. It cost $0.25.');
     expect(onRegistered).toHaveBeenCalledTimes(1);
   });
 
@@ -252,7 +254,7 @@ describe('a create that waits its turn behind other work (#874)', () => {
     const onRegistered = vi.fn();
     const a = api({ status: vi.fn(async () => waiting()) });
     show(a, { onRegistered });
-    await screen.findByText('It starts when the memory sweep finishes.');
+    await screen.findByText('It starts after collecting facts from your notes.');
     expect(screen.queryByRole('button', { name: CREATE })).toBeNull();
     expect(a.check).not.toHaveBeenCalled();
     expect(a.start).not.toHaveBeenCalled();
@@ -268,7 +270,7 @@ describe('a create that waits its turn behind other work (#874)', () => {
       error: 'NOT_APPLIED: "Project" is already a topic wiki' }) }));
     show(a, { onRegistered });
     fireEvent.click(await screen.findByRole('button', { name: CREATE }));
-    await screen.findByText('It starts when the memory sweep finishes.');
+    await screen.findByText('It starts after collecting facts from your notes.');
     await tick();
     const message = await screen.findByText('The wiki wasn\'t created: "Project" is already a topic wiki.');
     expect(message.textContent).not.toContain('stays registered');
@@ -276,8 +278,8 @@ describe('a create that waits its turn behind other work (#874)', () => {
   });
 
   it.each([
-    ['registers again', ready, CREATE, /^The wiki is registered again\./],
-    ['moves', { status: 'renamed', from: 'Old Name' } as WikiCreateCheck, 'Move the wiki to this name', 'The wiki now goes by "Project" instead of "Old Name".'],
+    ['registers again', ready, CREATE, /^The wiki is back\./],
+    ['moves', { status: 'renamed', from: 'Old Name' } as WikiCreateCheck, 'Move the wiki to this name', 'The wiki is now called “Project” instead of “Old Name”.'],
   ])('follows a create that only %s a wiki until its turn has come', async (_what, check, button, done) => {
     const a = api({ check: vi.fn(async () => check), start: vi.fn(async (): Promise<WikiCreateStart> => ({ status: 'queued', waiting: true })) });
     a.status.mockResolvedValueOnce(sweeping());
@@ -285,7 +287,7 @@ describe('a create that waits its turn behind other work (#874)', () => {
     a.status.mockResolvedValue(status({ kind: 'project' }));
     show(a);
     fireEvent.click(await screen.findByRole('button', { name: button }));
-    await screen.findByText('It starts when the memory sweep finishes.');
+    await screen.findByText('It starts after collecting facts from your notes.');
     expect(screen.queryByText(done)).toBeNull();
     await tick();
     await tick();
@@ -294,13 +296,13 @@ describe('a create that waits its turn behind other work (#874)', () => {
 });
 
 it.each([
-  ['memory-sweep', 'the memory sweep'],
-  ['reconcile', 'the memory reconciliation'],
+  ['memory-sweep', 'collecting facts from your notes'],
+  ['reconcile', 'checking memories'],
   ['create wiki: Clients/Other.md', 'a change to another wiki'],
-  ['field fill run', 'an on-demand run'],
+  ['field fill run', 'a run you started'],
   ['Northwind', '“Northwind”'],
 ])('says what the lane is busy with in words: %s', (current, words) => {
   const busy = status({ queue: { running: true, depth: 1, current } });
   expect(laneBusyWith(busy, 'Project')).toBe(words);
-  expect(aheadInLane({ ...busy, in_progress: { since: 'now' } }, 'Project')).toBe(words);
+  expect(startsAfter({ ...busy, in_progress: { since: 'now' } }, 'Project')).toBe(`It starts after ${words}.`);
 });

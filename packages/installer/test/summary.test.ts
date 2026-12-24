@@ -120,7 +120,7 @@ describe('renderSummary', () => {
       'Your notes  4 notes get a type in the type key they have (no key is',
       '            added); 1 stays untyped. Engine rewrites the top of each note',
       '            it changes. It also rewrites links that use a note\'s alias.',
-      'Kinds       projects: project, tasks: task, people: person, journal: note',
+      'Types       projects: project, tasks: task, people: person, journal: note',
       '            (Curator creates it).',
       '            None: meetings, companies, so project wikis leave them out.',
       'Fields      project status: status; task status: status.',
@@ -147,7 +147,7 @@ describe('renderSummary', () => {
     expect(text).toContain(`sudo        ${always} commands;`);
   });
 
-  it('says what is off when every kind is none, with no Curator and no backup', async () => {
+  it('says what is off when every type is none, with no Curator and no backup', async () => {
     const report = interactive(await planFor({
       structure: { roles: { project: null, task: null, meeting: null, person: null, company: null } },
       curator: { install: false },
@@ -156,7 +156,7 @@ describe('renderSummary', () => {
     const text = renderSummary(report, { sudo: true });
 
     expect(text).toContain([
-      'Kinds       None: projects, tasks, meetings, people, companies, so there',
+      'Types       None: projects, tasks, meetings, people, companies, so there',
       '            are no project wikis and nothing is filed under a project.',
       'Fields      project status: none; task status: none.',
     ].join('\n'));
@@ -328,7 +328,7 @@ function recorder(details: boolean) {
 function details(report: PlanReport): Array<{ title: string; message: string }> {
   return [
     { title: '1 · Your notes folder', message: renderVault(report.vault!) },
-    { title: '2 · Kinds of notes', message: `${renderStructure(report.structure!)}\n${renderVaultMap(report.vault_map!)}` },
+    { title: '2 · Note types', message: `${renderStructure(report.structure!)}\n${renderVaultMap(report.vault_map!)}` },
     { title: '3 · AI services', message: renderProviders(report.providers) },
     { title: '4 · Curator', message: renderCurator(report.curator, report.vault!.settings_dir) },
     { title: '5 · AI models', message: renderModels(report.models) },

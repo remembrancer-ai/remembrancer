@@ -16,12 +16,12 @@ export function EditSubjects({ value, onChange, disabled }: { value: readonly Su
   return (
     <div className="wa-kinds">
       {value.map((subject, i) => (
-        <span key={`${subject.node_id}:${subject.name}`} className="wa-pill">{subject.title ?? subject.name}{subject.node_id === null && <span className="wa-faint">no note yet</span>}
-          <button type="button" className="wa-pill-x" aria-label={`Not about ${subject.title ?? subject.name}`} disabled={disabled} onClick={() => onChange(value.filter((_, at) => at !== i))}><Icon name="close" size={12} /></button></span>
+        <span key={`${subject.node_id}:${subject.name}`} className="wa-pill">{subject.title ?? subject.name}{subject.node_id === null && <span className="wa-faint">no node yet</span>}
+          <button type="button" className="wa-pill-x" aria-label={`Remove ${subject.title ?? subject.name}`} disabled={disabled} onClick={() => onChange(value.filter((_, at) => at !== i))}><Icon name="close" size={12} /></button></span>
       ))}
-      <Button icon="plus" disabled={disabled} onClick={() => setAdding(true)}>{value.length === 0 ? 'Name someone or something' : 'Add'}</Button>
-      {adding && <NotePicker title="Who or what is it about?" placeholder="A person, company or project" kinds={kinds} leaveOut={(note) => has(note.id, note.title ?? '')}
-        last={{ label: (text) => <>“{text}”, a name with no note yet</>, run: (text) => { if (has(null, text)) setAdding(false); else add({ name: text, node_id: null, title: null }); } }}
+      <Button icon="plus" disabled={disabled} onClick={() => setAdding(true)}>{value.length === 0 ? 'Add a person, company or project' : 'Add'}</Button>
+      {adding && <NotePicker title="Add a person, company or project" placeholder="A person, company or project" kinds={kinds} leaveOut={(note) => has(note.id, note.title ?? '')}
+        last={{ label: (text) => <>“{text}”, a name with no node yet</>, run: (text) => { if (has(null, text)) setAdding(false); else add({ name: text, node_id: null, title: null }); } }}
         onPick={(note) => add({ name: note.title ?? note.file_path, node_id: note.id, title: note.title })} onClose={() => setAdding(false)} />}
     </div>
   );

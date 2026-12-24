@@ -35,7 +35,7 @@ export function VizCalendar({ rows, dateField, endField, timeZone, canPickField,
   if (!dateField) {
     return (
       <div className="viz-body">
-        <div className="cal-empty">{canPickField ? 'No date field — pick one under Layout › Date field.' : 'No date field.'}</div>
+        <div className="cal-empty">{canPickField ? 'No date field. Choose one under Layout, Date field.' : 'No date field.'}</div>
       </div>
     );
   }

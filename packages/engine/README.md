@@ -132,8 +132,8 @@ from `types` values.
 Where a document has a usable type-field value, that value wins over tag and folder
 rules.
 
-Both reports list the tags worth offering as kinds (`tags.candidates`, at most 50, on at
-least two notes, each a name a kind could have): discovery over every note, analysis over
+Both reports list the tags worth offering as types (`tags.candidates`, at most 50, on at
+least two notes, each a name a type could have): discovery over every note, analysis over
 the notes the type field leaves untyped. Tags are read as `list-inline-tags` reads them,
 and only their names appear in a report, never the text around them.
 
@@ -402,8 +402,8 @@ editable vault notes:
 - `Settings/Curator/` — Curator behavior, read by the sibling service: `General`
   (sweep time, daily limits, journal), `Models` (each job's model, token cap and
   reasoning), `Wikis`, `Memories`, `Conversation capture`, `Organization`, and `Prompts`.
-- `Settings/Vault.md` — the vault map: the kinds of notes, fields, status values and
-  folders the suite reads in your notes. Leave a kind or field empty (none) to turn off
+- `Settings/Vault.md` — the vault map: the note types, fields, status values and
+  folders the suite reads in your notes. Leave a type or field empty (none) to turn off
   what depends on it. The wiki and curator keys that held these names (`projectType`,
   `statusField`, `wikiDir`, `topicDir`, `activeStatuses`, ...) still work through
   `update-settings` and are still reported by `get-settings`, but the wiki and curator
@@ -461,7 +461,7 @@ gets the note as data (id, title, path, types, version, content hash, fields, bo
 with no editor changes it with `update-node`. Both the service and the signed-in surfaces offer
 it.
 
-**Which model each job uses (#568).** `get-settings` returns `model_jobs`: for each job
+**Models by job (#568).** `get-settings` returns `model_jobs`: for each job
 that calls a model (the Curator's wiki stages, sweeps and runs, the Engine's memory
 merging, image and scanned-PDF reading, audio and search embeddings, chat replies, titles
 and board requests), the setting it reads, what runs, and why: its own setting, the
@@ -695,7 +695,7 @@ The registered surface spans:
 - **Search and content:** hybrid query, embedded reads, attachment ingest,
   transcripts, materialization, archiving, web search, and URL fetching.
 - **Structure discovery:** `survey-nodes` groups notes by similarity, so a model can
-  see the kinds hiding in notes that declare none (see [Note survey](#note-survey)), and
+  see the types hiding in notes that declare none (see [Note survey](#note-survey)), and
   `cleanup-report` lists what is still unorganized (see [Clean-up report](#clean-up-report)),
   `find-duplicate-nodes` lists copies and near copies (see [Duplicate notes](#duplicate-notes)),
   `find-missing-nodes` lists the names that have no note (see [Names with no note](#names-with-no-note)),
@@ -714,8 +714,8 @@ The registered surface spans:
   ([what a question gets](../../docs/memories-explained.md#what-a-question-gets)). `update-memory` with
   `always_show: true` has a memory shown whatever is asked (at most 20). `get-node` and
   `project-evidence` take `include_memories: true` to return the memories that bear on
-  what is read, each with its source. Two memories about different things of one kind
-  (each with a linked subject of that kind, the vault owner's own companies left out,
+  what is read, each with its source. Two memories about different things of one type
+  (each with a linked subject of that type, the vault owner's own companies left out,
   none shared) never merge: create leaves such a look-alike out of its comparison and says
   so in `kept_apart`, and the nightly check never merges the two (#718). What the user themselves says is final: a create, update or
   expire call with `owner_words` (their exact words) marks the memory `owner_word`, and from
@@ -738,10 +738,10 @@ tools require their normal server context, for example. `web-search` is on every
 server, keyed or not (see [Web search](#web-search)). Clients should use MCP discovery rather than hard-code a tool
 count.
 
-Examples in tool descriptions name the vault's own kinds, fields and statuses from
+Examples in tool descriptions name the vault's own types, fields and statuses from
 `Settings/Vault.md` (`src/mcp/example-names.ts`): the `query-nodes` recipes, the
 `read-rollups` and `summarize-nodes` examples, and the type names `create-node` and
-`create-schema` suggest. A kind or field set to none shows as a placeholder such as
+`create-schema` suggest. A type or field set to none shows as a placeholder such as
 `<task type>` or `<status field>`. Descriptions are built when an MCP session registers
 its tools, so a map change shows from the next session (over stdio, after a restart);
 connected clients are not notified.
@@ -861,11 +861,11 @@ depends on how the note is made:
 
 | How the note is made | Defaults filled in |
 | --- | --- |
-| `create-node`, a `batch-mutate` create | Every default its kinds define for a field the caller left out, required or not (#842) |
-| A kind added to an existing note (`add_types`, `set_types`), schema propagation of a new claim | Required fields only |
+| `create-node`, a `batch-mutate` create | Every default its types define for a field the caller left out, required or not (#842) |
+| A type added to an existing note (`add_types`, `set_types`), schema propagation of a new claim | Required fields only |
 | A file the watcher reads | Required fields only, in the database; the watcher never writes a file |
 
-So a task made with a title and nothing else gets its kind's priority and scheduled day as
+So a task made with a title and nothing else gets its type's priority and scheduled day as
 well as its required status, and the answer's `coerced_state` marks each as `defaulted`.
 A field given as `null` is left empty whatever its default. A dry run shows the note the
 write would make.
@@ -895,7 +895,7 @@ too (#841):
   A dry run shows the day the write would set, and undo takes it back with the status.
 - **Only a change of status.** A write that leaves the status as it was stamps nothing, so an
   old done task with no day is not given today's because something else about it was edited.
-- **Only a task.** A note that is not of the vault map's task kind is left alone, though it may
+- **Only a task.** A note that is not of the vault map's task type is left alone, though it may
   share the status field.
 - **The caller's value stands.** A call that sets the completed-day field itself, to a day or
   to null, is written as given.
@@ -1166,7 +1166,7 @@ The tool changes no stored values or files.
 
 `survey-nodes` is for a vault whose notes mostly say nothing about what they are. It
 groups notes by the similarity of the embeddings search already stores, and describes
-each group so a caller can name a kind and its fields. It reads only; typing the notes
+each group so a caller can name a type and its fields. It reads only; typing the notes
 stays with `update-node`.
 
 - **Scope.** With no arguments, every note that has no type. `types` looks for
@@ -1180,12 +1180,12 @@ stays with `update-node`.
   headings and frontmatter fields, each with the share of the group that has it. Text
   and fields are read from at most 500 notes per group, and only the first 4,000
   characters of each. Group 0 is the rest: notes in clusters too small to report.
-- **One kind, several groups.** It always forms up to `max_groups` groups (default 12;
-  about ten notes a group at least), so a kind is often split, typically by the app it
+- **One type, several groups.** It always forms up to `max_groups` groups (default 12;
+  about ten notes a group at least), so a type is often split, typically by the app it
   was exported from or by how it is written. Groups with the same shared features are
-  one kind, and `nearest` is a hint. Stored embeddings include each note's title and
+  one type, and `nearest` is a hint. Stored embeddings include each note's title and
   folder; measured on a mixed three-app export with the real model, the groups followed
-  kinds, and folders only decided how a kind was split
+  types, and folders only decided how a type was split
   (`tests/survey/mixed-export.model.test.ts`).
 - **Acting on a group.** `members_of` pages a group's note ids, most typical first.
   Pass them as `node_ids` to `query-nodes` or to `update-node` query mode
@@ -1208,27 +1208,27 @@ a row that was fixed is smaller the next time, or has moved to `clear`.
 
 | Row | Counts |
 | --- | --- |
-| `untyped` | Notes with no kind: the notes `survey-nodes` covers with no arguments |
+| `untyped` | Notes with no type: the notes `survey-nodes` covers with no arguments |
 | `task-status-missing`, `project-status-missing` | Tasks and projects with no value in their status field |
 | `meeting-people-missing` | Meetings with no value in the people field |
 | `task-status-unknown`, `project-status-unknown` | Tasks and projects whose status is in none of the vault map's five lists |
 | `no-date` | Meetings and daily notes with neither a readable date field value nor a `YYYY-MM-DD` date in the title, which is how memories date a note. A date field holding something else ("TBD") counts as no date |
-| `unclaimed-fields` | Typed notes with a field none of their kinds claims (Obsidian's own `aliases`, `tags` and `cssclasses` are not counted) |
-| `missing-notes` | Notes with a link, in the text or in a field, to a note that does not exist. A link left unresolved although a note by that name exists (two notes share the name, or it is of another kind than the field takes) is not counted. `find-missing-nodes` lists the names in full, and adds names written as plain text in the people and company fields, which this row does not count |
+| `unclaimed-fields` | Typed notes with a field none of their types claims (Obsidian's own `aliases`, `tags` and `cssclasses` are not counted) |
+| `missing-notes` | Notes with a link, in the text or in a field, to a note that does not exist. A link left unresolved although a note by that name exists (two notes share the name, or it is of another type than the field takes) is not counted. `find-missing-nodes` lists the names in full, and adds names written as plain text in the people and company fields, which this row does not count |
 | `duplicates` | Notes with the same text as another note: the notes `find-duplicate-nodes` puts in its exact groups with no arguments. Near copies are left to that tool. The row reads every note, past the 50,000 the tool reads in one call |
 | `leftover-wiki-pages` | Pages of a second wiki for one note, left when two notes that each had a wiki are merged in Obsidian: the homes that are not the note's wiki, and their sub-pages. This is the one row that counts wiki pages, since nothing updates these |
 
 - **Each row** has `notes` (notes affected) `out_of` (notes the check looked at), `why`,
   `examples` and `next`. An example is a note, or a value with the notes that carry it:
-  a field name (with the kind it is mostly on), a status, a missing note's name.
+  a field name (with the type it is mostly on), a status, a missing note's name.
 - **`guide`** is the organizing session as steps a model follows, in order: tell the user
-  what the report found, take one row at a time, survey the notes with no kind and agree
-  the kinds before creating any, preview every change to more than one note and write only
+  what the report found, take one row at a time, survey the notes with no type and agree
+  the types before creating any, preview every change to more than one note and write only
   after a yes, say how to undo it, then read the report again. It comes with every report
   (`src/cleanup/guide.ts`), so any client gets it from a plain request such as "what is
   still unorganized in my vault?", with nothing installed on its side. A report with no
   rows returns a two-line guide instead. The installer's last screen gives that request
-  when an install leaves notes without a kind.
+  when an install leaves notes without a type.
 - **The `organize-vault` prompt** is the same session started by the user: an MCP prompt
   (`src/mcp/prompts.ts`, the Engine's only one, served to every session) whose one message
   asks for the report and carries the same steps. Claude Code lists it as
@@ -1238,15 +1238,15 @@ a row that was fixed is smaller the next time, or has moved to `clear`.
 - **Listing a row.** `cleanup-report` with `row: "<id>"` returns exactly the notes that
   row counts, newest first, paged with `limit` and `offset`. Their ids go to `query-nodes`
   or `update-node` as `node_ids`.
-- **`next`** holds calls that start on the row, written with the vault's own kinds and
+- **`next`** holds calls that start on the row, written with the vault's own types and
   fields: the row's own listing, and for a row whose notes a filter can express (a missing
   field, an unknown status) the same notes as a `query-nodes` call. A row is never given a
   query that only approximates it: an unreadable date or a link to a truly missing note
   has no filter.
 - **Order.** Most notes affected first. On a vault that is already sorted,
   `unclaimed-fields` and `missing-notes` usually lead.
-- **The vault map decides the names.** Kinds and fields come from `Settings/Vault.md`.
-  A check whose kind or field is set to none is listed under `not_checked` with the
+- **The vault map decides the names.** Types and fields come from `Settings/Vault.md`.
+  A check whose type or field is set to none is listed under `not_checked` with the
   setting that turns it on.
 - **Only the user's notes are counted.** What the suite writes itself is left out: the
   memory note and the Curator Journal, the settings folder, and wiki pages. A gap in one
@@ -1261,7 +1261,7 @@ groups. A vault moved from app to app often holds a note twice: exported twice, 
 copy beside an edited one. It reads only, stores nothing, and decides nothing: what to do
 with a group stays with the caller.
 
-- **Exact groups** hold notes with the same body, whatever their titles and folders.
+- **Exact groups** hold notes with the same body, whatever their folders.
   Line endings, trailing spaces and blank lines at either end are set aside.
 - **Near groups** hold notes whose text is nearly the same. Similarity is the share of
   three-word runs two notes have in common, out of all the runs either has. Words are
@@ -1271,7 +1271,7 @@ with a group stays with the caller.
 - **No model and no embeddings.** A copy is the same words. Embeddings measure the same
   subject, which notes written from one template share without being copies.
 - **`min_similarity`** defaults to 0.7 and goes no lower than 0.5. On the mixed-export
-  fixture (180 fictional notes from three apps, five kinds, heavy with shared labels and
+  fixture (180 fictional notes from three apps, five types, heavy with shared labels and
   stock phrases) no two different notes scored over 0.56, while a copy with one word
   changed scored 0.79 to 0.92 and a copy with a sentence added 0.72 to 0.83.
 - **Each note** comes with its title, path, types, word count, `modified_at` (the file's
@@ -1282,9 +1282,12 @@ with a group stays with the caller.
   suite's notes, the settings folder or wiki pages), and not transcripts or daily notes
   unless `types` names them, since those are alike by design (`scope.left_out_types`).
   `types` and `path_prefix` narrow it.
-- **Too short to compare.** A body under 24 characters is never an exact copy (empty
-  notes and stubs are not duplicates), and a note under 20 words is compared for an exact
-  copy only.
+- **Little text: the titles must match too.** Two notes with under 240 characters of text
+  (about 40 words) are copies, exact or near, only under the same
+  title, or that title plus what an app adds to a second file's name ("Name 1", "Name (1)",
+  "Name copy"). Different people whose notes hold the same unfilled template are not one
+  person (#961). A body under 24 characters is never an exact copy (empty notes and stubs
+  are not duplicates), and a note under 20 words is compared for an exact copy only.
 - **How it stays fast.** Each note is reduced to at most 512 of its three-word runs and a
   96-number signature; notes whose signatures agree on a band are compared in full, so
   the work grows with the notes, not with their pairs. Notes of up to about 500 words are
@@ -1323,23 +1326,23 @@ stores nothing; creating the notes stays with the caller.
     value is one name, and it is a name whatever it ends in (`Northwind.ai`).
 - **Not read:** names in a note's running text (telling a name from other words needs a
   model), and plain text in any other field.
-- **Missing means no note of any kind answers to the name.** A link left unresolved
-  because two notes share its name, or because the note is of another kind than the
+- **Missing means no note of any type answers to the name.** A link left unresolved
+  because two notes share its name, or because the note is of another type than the
   field takes, is not listed: creating a note for it would add a duplicate.
 - **Each name** comes with `notes` (how many notes name it), `body_links` (how many of
   them link to it from their text), `fields` (per field: notes naming it there as a
   link, and as `plain_text`), `other_spellings` (case, separators, `.md`), the three
   newest notes that name it, `likely_type` and `create`.
-- **`likely_type`** is the kind the name's note would be, when the fields that name it
-  say so: a reference field's target kind, else the vault map's person kind for the
-  people field and company kind for the company field. It is null when no field says,
+- **`likely_type`** is the type the name's note would be, when the fields that name it
+  say so: a reference field's target type, else the vault map's person type for the
+  people field and company type for the company field. It is null when no field says,
   or when two fields disagree.
 - **`create`** is `create-node` arguments: the title, the folder when the name was
   written with one, and `types` when `likely_type` is set. `batch-mutate` creates
   several at once. `create` leaves `types` out, and `create_note` says why and what to do,
-  in two cases: the vault has no such kind yet (`create-node` refuses a kind with no
-  schema, and a fresh export names people long before it has a person kind), or the kind
-  names its files by a template (`Contact - {title}.md`), so a note created as that kind
+  in two cases: the vault has no such type yet (`create-node` refuses a type with no
+  schema, and a fresh export names people long before it has a person type), or the type
+  names its files by a template (`Contact - {title}.md`), so a note created as that type
   would not answer to the name.
 - **`existing_note`** is set when a note already answers to the name by an alias or a
   near spelling (`A: B` for the file `A - B`), which no link resolves by. Such a name
@@ -1377,7 +1380,7 @@ the whole merge with `undo-operations`.
     added (`fields.combined`).
   - Where both hold different values, the kept note's stays, and `fields.conflicts`
     shows both. `set_fields` chooses another value, and can set or remove (`null`) any
-    other field. Where the other value holds a link in a field no kind defines, `written`
+    other field. Where the other value holds a link in a field no type defines, `written`
     gives it with its brackets, a link to a merged note already naming the kept one: pass
     that, since the bare `value` would be saved as plain text.
   - Text the kept note's file holds that the Engine did not take (a value that fails
@@ -1388,7 +1391,7 @@ the whole merge with `undo-operations`.
   `## Merged from <title>` heading. Text the note already holds is not added twice, and
   an empty kept note takes the first text as its own. `body` supplies the merged text
   in place of this.
-- **Kinds.** The merged note has every kind its notes had (`types_added`).
+- **Types.** The merged note has every type its notes had (`types_added`).
 - **Names.** Each merged note's title is added to the kept note's `aliases`, so
   Obsidian's link autocomplete and search still find it by the old name, and a link
   later typed with the old name is repaired to point at it.
@@ -1535,11 +1538,11 @@ tagged `#meeting`". It reads only and stores nothing.
 
 - **Each tag** comes with `notes` (how many carry it), `inline` (in their text),
   `in_field` (in the `tags` or `tag` frontmatter field, which is counted as the same
-  tag), `untyped` (with no kind), the three kinds those notes most have, and the three
+  tag), `untyped` (with no type), the three types those notes most have, and the three
   newest notes.
-- **`tag`** lists exactly the notes of one tag, newest first, each with its kinds and
+- **`tag`** lists exactly the notes of one tag, newest first, each with its types and
   where it holds the tag.
-- **Turning a tag into a kind or a field value** uses the tools that already write in
+- **Turning a tag into a type or a field value** uses the tools that already write in
   bulk: the ids go to `update-node` as `query: { node_ids }`, with `add_types` or
   `set_fields`. It previews until `dry_run` is false and takes 500 ids a call.
 - **The tag's text stays in the note.** Nothing here changes a note.
@@ -1558,7 +1561,7 @@ tagged `#meeting`". It reads only and stores nothing.
   `limit` and `offset` page the tags (default 50, at most 200) or one tag's notes
   (default 200, at most 500).
 - **Read:** the user's own notes, as the clean-up report counts them. The report's row
-  for notes with no kind points here with `untyped_only`.
+  for notes with no type points here with `untyped_only`.
 
 ### Project home and subpage provenance
 

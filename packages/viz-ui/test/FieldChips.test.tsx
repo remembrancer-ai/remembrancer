@@ -629,7 +629,7 @@ describe("FieldChips — date chip", () => {
 
   it("makes \"due in the next 7 days\" from the editor: today to 7 days from today (#846)", () => {
     const { onSetChip, rerender } = dateChips({ gte: "", lte: "" });
-    fireEvent.change(screen.getByLabelText("from: kind of day"), { target: { value: "today" } });
+    fireEvent.change(screen.getByLabelText("from: which day"), { target: { value: "today" } });
     expect(onSetChip).toHaveBeenLastCalledWith("due", { gte: "$today", lte: "" });
 
     const next = vi.fn();
@@ -639,15 +639,15 @@ describe("FieldChips — date chip", () => {
     );
     // Today has no date to pick.
     expect(screen.queryByLabelText("from")).toBeNull();
-    fireEvent.change(screen.getByLabelText("to: kind of day"), { target: { value: "ahead" } });
+    fireEvent.change(screen.getByLabelText("to: which day"), { target: { value: "ahead" } });
     expect(next).toHaveBeenLastCalledWith("due", { gte: "$today", lte: "$today+1d" });
   });
 
   it("shows a saved day as its count, and a new count replaces it; an unfinished count waits (#846)", () => {
     const { onSetChip } = dateChips({ gte: "$today-3d", lte: "$today+7d" });
-    expect((screen.getByLabelText("from: kind of day") as HTMLSelectElement).value).toBe("ago");
+    expect((screen.getByLabelText("from: which day") as HTMLSelectElement).value).toBe("ago");
     expect((screen.getByLabelText("from: days") as HTMLInputElement).value).toBe("3");
-    expect((screen.getByLabelText("to: kind of day") as HTMLSelectElement).value).toBe("ahead");
+    expect((screen.getByLabelText("to: which day") as HTMLSelectElement).value).toBe("ahead");
     expect(screen.getByLabelText("to: days").getAttribute("title")).toBe("today + 7 days");
 
     fireEvent.change(screen.getByLabelText("to: days"), { target: { value: "14" } });
@@ -662,7 +662,7 @@ describe("FieldChips — date chip", () => {
   it("goes back to a date, which leaves the bound open until one is picked (#846)", () => {
     const { onSetChip } = dateChips({ gte: "$today", lte: "2026-06-30" });
     expect((screen.getByLabelText("to") as HTMLInputElement).value).toBe("2026-06-30");
-    fireEvent.change(screen.getByLabelText("from: kind of day"), { target: { value: "date" } });
+    fireEvent.change(screen.getByLabelText("from: which day"), { target: { value: "date" } });
     expect(onSetChip).toHaveBeenLastCalledWith("due", { gte: "", lte: "2026-06-30" });
   });
 });
@@ -813,7 +813,7 @@ describe("how a row compares (#890)", () => {
   it("'due before today' keeps its edge when its day changes, and drops it when asked", () => {
     const onSet = row("due", { gte: "", lte: "$today", below: true });
     expect((screen.getByLabelText("to: edge") as HTMLSelectElement).selectedOptions[0]!.text).toBe("before");
-    fireEvent.change(screen.getByLabelText("to: kind of day"), { target: { value: "ahead" } });
+    fireEvent.change(screen.getByLabelText("to: which day"), { target: { value: "ahead" } });
     expect(onSet).toHaveBeenLastCalledWith("due", { gte: "", lte: "$today+1d", below: true });
     fireEvent.change(screen.getByLabelText("to: edge"), { target: { value: "inside" } });
     expect(onSet).toHaveBeenLastCalledWith("due", { gte: "", lte: "$today" });
@@ -821,7 +821,7 @@ describe("how a row compares (#890)", () => {
 
   it("'due today' is one day, not a range", () => {
     const onSet = row("due", { eq: "$today" });
-    expect((screen.getByLabelText("day: kind of day") as HTMLSelectElement).value).toBe("today");
+    expect((screen.getByLabelText("day: which day") as HTMLSelectElement).value).toBe("today");
     fireEvent.change(screen.getByLabelText("due comparison"), { target: { value: "is_not" } });
     expect(onSet).toHaveBeenLastCalledWith("due", { ne: "$today" });
   });

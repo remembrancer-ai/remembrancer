@@ -20,7 +20,7 @@ import { StructuredCallFailure, type BatchAnswer, type BatchTicket, type LlmClie
 import { MemoryNight } from '../src/memory-check/night.js';
 import { checkQuestions, lookQuestion, looksFrom, memoriesPerRequest, verdictsFrom, type Ask } from '../src/memory-check/questions.js';
 import { applyMemoryCheck, finishUndos, memoryCheckStatus, startMemoryCheck, undoMemoryCheck, viewMemoryCheck } from '../src/memory-check/run.js';
-import { pickUpMemoryAnswers } from '../src/memory-check/work.js';
+import { changeLine, pickUpMemoryAnswers } from '../src/memory-check/work.js';
 import { catalogPricing } from '../src/pricing.js';
 import { makeCheckMemoriesHandler } from '../src/tools/check-memories.js';
 import { CurationQueue } from '../src/queue.js';
@@ -233,6 +233,28 @@ describe('the night', () => {
     const empty = setUp(vault(), provider({}), { memoryCheckEnabled: false } as Partial<Config>);
     await MemoryNight.open(empty.deps, { dryRun: false, trigger: 'scheduled' });
     expect(lines(empty.db)).toEqual([]);
+  });
+
+  it('says at once why it does not run when it was turned on since it said it is off (#927)', async () => {
+    vi.useFakeTimers({ now: new Date('2026-07-01T05:00:00Z') });
+    const { deps, db } = setUp(vault({ line: [1, 2] }), provider({}), { memoryCheckEnabled: false } as Partial<Config>);
+    const night = async (day: string, why?: string): Promise<number> => {
+      vi.setSystemTime(new Date(`${day}T05:00:00Z`));
+      await MemoryNight.open({ ...deps, config: { ...deps.config, ...(why === undefined ? {} : { memoryCheckOffWhy: why }) } }, { dryRun: false, trigger: 'scheduled' });
+      return lines(db).length;
+    };
+    expect([await night('2026-07-01'), await night('2026-07-02')]).toEqual([1, 1]);
+    expect([await night('2026-07-03', 'plain-model has no price'), await night('2026-07-04', 'plain-model has no price')]).toEqual([2, 2]);
+    expect(lines(db)[1]).toMatch(/on but does not run: plain-model has no price\. .*\(2 never checked\)\.$/);
+    expect(await night('2026-07-05', 'no key for its provider')).toBe(3);
+    expect(await night('2026-07-06')).toBe(4);
+    // And again a month after it last said so.
+    expect([await night('2026-08-04'), await night('2026-08-06')]).toEqual([4, 5]);
+  });
+
+  it('leaves the closed question out of its line: it can be the words of a memory erased since (#935)', () => {
+    const line = changeLine({ memory_id: 4, outcome: 'answered', category: 'fact', before: 'Dana runs the pilot', ask: 'Lee runs the pilot' });
+    expect(line).toBe('memory 4 is no longer open, the notes answer it: "Dana runs the pilot"');
   });
 
   it('sends nothing before the chats are read, and is alone', async () => {

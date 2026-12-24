@@ -85,3 +85,10 @@ it('shows the link-count columns when the call selected a count (#611)', () => {
   expect(spec.query).toEqual({ link_counts: { incoming: { lte: 1 } } });
   expect(specFromToolInput({ select: ['title'] })).not.toHaveProperty('show_link_counts');
 });
+
+it('a search sorted by a field shows that column, with its arrow', () => {
+  const spec = specFromToolInput({ types: ['task'], include_fields: ['status'], sort_by: 'due', sort_order: 'desc' })!;
+  expect(spec).toMatchObject({ query: { sort_by: 'due', sort_order: 'desc' }, display_fields: ['status', 'due'], column_sort: { field: 'due', order: 'desc' } });
+  expect(specFromToolInput({ types: ['task'], sort_by: 'due' })).toMatchObject({ display_fields: [], column_sort: { field: 'due', order: 'asc' } });
+  expect(specFromToolInput({ types: ['task'], sort_by: 'file_mtime' })).not.toHaveProperty('column_sort');
+});

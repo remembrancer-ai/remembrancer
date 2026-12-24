@@ -64,7 +64,7 @@ export function registerCreateNode(
     'Create a new node and write it to disk. Every type in types must have a defined schema — call list-schemas to see available types. '
       + generalNoteAdvice(exampleNamesFor(db))
       + 'File location is derived from the type\'s schema (default_directory + filename_template). To override the schema directory, pass directory with override_default_directory: true. Use dry_run: true to validate types and fields before generating long body content — this catches errors without wasting work. '
-      + 'A field you leave out gets its kind\'s default when it has one, required or not (coerced_state marks it "defaulted"); pass null for a field to leave it empty. '
+      + 'A field you leave out gets its type\'s default when it has one, required or not (coerced_state marks it "defaulted"); pass null for a field to leave it empty. '
       + `Put the note's types in types, never in fields: "${typeKey()}" is the frontmatter key that holds them.`,
     paramsShape,
     async (params, extra) => {

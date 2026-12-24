@@ -92,7 +92,7 @@ describe('cleanup-report', () => {
     expect(report.data.clear.map((entry: { id: string }) => entry.id)).toEqual(ROW_IDS);
   });
 
-  it('does not count Obsidian\'s own properties as fields a kind should claim', async () => {
+  it('does not count Obsidian\'s own properties as fields a type should claim', async () => {
     seedSchemas();
     // A merged person keeps its old titles as aliases; an export carries tags and styles.
     seed({ id: 'p1', path: 'People/Dana.md', types: ['meeting'], fields: { aliases: 'Dana W', tags: 'people', cssclasses: 'wide', source: 'import' } });
@@ -140,9 +140,9 @@ describe('cleanup-report', () => {
       ['no-date', 1, 5],
     ]);
     expect(report.data.clear).toEqual([
-      { id: 'project-status-unknown', title: 'project status values the vault map does not know' },
-      { id: 'duplicates', title: 'Notes with the same text as another note' },
-      { id: 'leftover-wiki-pages', title: 'Wiki pages left over from a second wiki of the same note' },
+      { id: 'project-status-unknown', title: 'project nodes with an unrecognized status' },
+      { id: 'duplicates', title: 'Nodes with the same text as another node' },
+      { id: 'leftover-wiki-pages', title: 'Wiki pages left over from a second wiki' },
     ]);
     expect(report.data.not_checked).toEqual([]);
 
@@ -154,14 +154,14 @@ describe('cleanup-report', () => {
     ]);
     expect(untyped.next[0]).toMatchObject({ tool: 'survey-nodes', arguments: {} });
 
-    expect(rowOf(report, 'task-status-missing')).toMatchObject({ title: 'task notes with no status', examples: [{ id: 't2' }] });
+    expect(rowOf(report, 'task-status-missing')).toMatchObject({ title: 'task nodes with no status', examples: [{ id: 't2' }] });
     expect(rowOf(report, 'task-status-unknown').examples).toEqual([{ value: 'waiting', notes: 2 }]);
     expect(rowOf(report, 'unclaimed-fields').examples).toEqual([{ value: 'source', notes: 4, mostly_on: 'meeting' }]);
     // "Dana" and "dana.md" name one missing note; the attachment and the resolved link name none.
     const missing = rowOf(report, 'missing-notes');
-    expect(missing.title).toBe('Links to notes that do not exist (2 missing notes)');
+    expect(missing.title).toBe('Links to missing nodes (2 names)');
     expect(missing.examples).toEqual([{ value: 'Dana', notes: 3 }, { value: 'Northwind', notes: 1 }]);
-    expect(rowOf(report, 'no-date')).toMatchObject({ title: 'meeting and daily-note notes with no readable date', examples: [{ id: 'm3' }] });
+    expect(rowOf(report, 'no-date')).toMatchObject({ title: 'meeting and daily-note nodes with no readable date', examples: [{ id: 'm3' }] });
   });
 
   it('lists exactly the notes each row counts, and its queries return the same notes', async () => {
@@ -209,7 +209,7 @@ describe('cleanup-report', () => {
     seedSchemas();
     for (let i = 0; i < 5; i++) seed({ id: `u${i}`, path: `Inbox/Loose ${i}.md` });
     const first = await call('cleanup-report', { row: 'untyped', limit: 2 });
-    expect(first.data).toMatchObject({ row: 'untyped', title: 'Notes with no kind', total: 5, offset: 0 });
+    expect(first.data).toMatchObject({ row: 'untyped', title: 'Nodes with no type', total: 5, offset: 0 });
     expect(first.data.notes).toEqual([
       { id: 'u4', title: 'Loose 4', path: 'Inbox/Loose 4.md' },
       { id: 'u3', title: 'Loose 3', path: 'Inbox/Loose 3.md' },
@@ -260,8 +260,8 @@ describe('cleanup-report', () => {
 
     const report = await call('cleanup-report');
     const missing = rowOf(report, 'missing-notes');
-    expect(missing).toMatchObject({ title: 'Links to notes that do not exist (1 missing note)', notes: 1, examples: [{ value: 'Lee Okafor', notes: 1 }] });
-    expect(missing.next.find(step => step.tool === 'create-node')!.arguments).toEqual({ title: 'Lee Okafor', types: ['<kind>'] });
+    expect(missing).toMatchObject({ title: 'Links to missing nodes (1 name)', notes: 1, examples: [{ value: 'Lee Okafor', notes: 1 }] });
+    expect(missing.next.find(step => step.tool === 'create-node')!.arguments).toEqual({ title: 'Lee Okafor', types: ['<type>'] });
     const listed = await call('cleanup-report', { row: 'missing-notes' });
     expect(listed.data.notes.map((note: { id: string }) => note.id)).toEqual(['m1']);
   });
@@ -274,7 +274,7 @@ describe('cleanup-report', () => {
     expect(missing.examples).toEqual([{ value: 'People/Lee Okafor', notes: 2 }, { value: 'Northwind', notes: 1 }]);
     // Created as a title, "People/Lee Okafor" would lose its slash and the link would stay unresolved.
     expect(missing.next.find(step => step.tool === 'create-node')!.arguments).toEqual({
-      title: 'Lee Okafor', directory: 'People', override_default_directory: true, types: ['<kind>'],
+      title: 'Lee Okafor', directory: 'People', override_default_directory: true, types: ['<type>'],
     });
   });
 
@@ -305,9 +305,9 @@ describe('cleanup-report', () => {
     seed({ id: 't2', path: 'Todo/C.md', types: ['todo'] });
 
     const report = await call('cleanup-report');
-    expect(rowOf(report, 'task-status-missing')).toMatchObject({ title: 'todo notes with no state', notes: 1, out_of: 3 });
+    expect(rowOf(report, 'task-status-missing')).toMatchObject({ title: 'todo nodes with no state', notes: 1, out_of: 3 });
     const unknown = rowOf(report, 'task-status-unknown');
-    expect(unknown).toMatchObject({ title: 'todo state values the vault map does not know', examples: [{ value: 'open', notes: 1 }] });
+    expect(unknown).toMatchObject({ title: 'todo nodes with an unrecognized state', examples: [{ value: 'open', notes: 1 }] });
     expect(unknown.next.find(step => step.tool === 'update-settings')!.arguments).toEqual({ domain: 'vault', patch: { taskActiveStatuses: ['doing', 'open'] } });
 
     expect(report.data.not_checked.map((entry: { id: string }) => entry.id)).toEqual([

@@ -27,7 +27,8 @@ export interface VizQuery extends QueryArgs {
   query?: string;
   fields?: Record<string, Record<string, unknown>>;
   path_prefix?: string;
-  sort_by?: ServerSortBy;
+  /** A column query-nodes sorts by (`ServerSortBy`), or a field, which orders the whole result by it. */
+  sort_by?: string;
   sort_order?: 'asc' | 'desc';
   limit?: number;
 }
@@ -65,9 +66,10 @@ export interface VizSpec {
   show_link_counts?: boolean;
   /** Per-view pixel widths; flat maps are legacy Kanban widths and new writes use kind groups. */
   column_widths?: ColumnWidths;
-  /** Table or list (#846): sort by a field the Engine can't order by, applied on the client to the
-   *  loaded rows. It replaces `query.sort_by` as the order shown; the query's sort still picks which
-   *  rows load when the result is cut off. A toolbar Sort pick of an Engine order or a Name-header
+  /** Table or list (#846): sort by a field, applied on the client to the loaded rows, which puts
+   *  statuses and priorities in the order of what they mean. It replaces `query.sort_by` as the order
+   *  shown; the query's sort still picks which rows load when the result is cut off. A view chat or
+   *  "Describe a view" sorted by a field names it in both, so the rows loaded are the first of all. A toolbar Sort pick of an Engine order or a Name-header
    *  click clears it. A table picks it by its column headers, a list from the Sort menu's
    *  properties. Kanban and calendar ignore it. Absent: rows keep the query's order. */
   column_sort?: ColumnSort;
@@ -201,14 +203,14 @@ export function sortOptionKey(sort_by: string, sort_order: string): string {
   return SORT_OPTIONS.some((o) => o.key === key) ? key : SORT_OPTIONS[0].key;
 }
 
-/** The orders query-nodes can apply to the whole result (`sort_by`). */
+/** The orders the toolbar and the Name header ask query-nodes for (`sort_by`). */
 export type ServerSortKey = SortOption['sort_by'];
 
 /** A query's server sort, with the defaults query-nodes and the toolbar's strip both use. */
-export function serverSortOf(query: QueryArgs): { sort_by: ServerSortKey; sort_order: 'asc' | 'desc' } {
+export function serverSortOf(query: QueryArgs): { sort_by: string; sort_order: 'asc' | 'desc' } {
   const by = query['sort_by'];
   return {
-    sort_by: isServerSortBy(by) ? by : 'title',
+    sort_by: typeof by === 'string' && by !== '' ? by : 'title',
     sort_order: query['sort_order'] === 'desc' ? 'desc' : 'asc',
   };
 }
@@ -219,7 +221,7 @@ export function isSearchQuery(query: QueryArgs): boolean {
 }
 
 /** Whether the view's rows are in relevance order: a search, ranked as far as the last result showed. */
-function ranksByRelevance(spec: VizSpec, ranked: boolean | undefined): boolean {
+export function ranksByRelevance(spec: VizSpec, ranked: boolean | undefined): boolean {
   return isSearchQuery(spec.query) && ranked !== false;
 }
 
@@ -388,7 +390,10 @@ export function specWithTypes(spec: VizSpec, types: readonly string[]): VizSpec 
   const { types: _types, where, ...query } = spec.query;
   const others = where === undefined || anyTypesOf(where) ? {} : { where };
   const limit = types.length > 1 ? { where: anyTypeWhere(types) } : { ...others, ...(types.length === 1 ? { types: [...types] } : {}) };
-  return { ...withoutColumnSort(spec), query: { ...query, ...limit } };
+  // A sort by a field goes too, as a column sort does: the new types may not have the field.
+  const { sort_by, sort_order, ...unsorted } = query;
+  const sorted = sort_by === undefined || isServerSortBy(sort_by) ? query : unsorted;
+  return { ...withoutColumnSort(spec), query: { ...sorted, ...limit } };
 }
 
 export function specForTypeChange(spec: VizSpec, nextType: string): VizSpec {

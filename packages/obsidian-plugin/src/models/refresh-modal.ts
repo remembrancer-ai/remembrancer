@@ -51,15 +51,15 @@ export class RefreshPricesModal extends Modal {
     c.replaceChildren();
     c.classList.add('ve-refresh-prices');
     add(c, 'h3', 'Refresh model prices');
-    add(c, 'p', "Checks each enabled model's price against where its provider lists it: OpenRouter's model list, "
-      + "the Fireworks model page, or, for Anthropic and OpenAI, which list no prices, the suite's price table. "
-      + 'Nothing is written until you press the button below.', 've-refresh-intro');
+    add(c, 'p', "Checks the price of each enabled model against its provider's list. For Anthropic and OpenAI, which "
+      + "publish no list, it uses the price table that comes with Remembrancer. "
+      + 'Nothing changes until you press the button below.', 've-refresh-intro');
     const label = add(c, 'label', undefined, 've-refresh-option');
     this.option = add(label, 'input');
     this.option.type = 'checkbox';
     label.append(` ${OVERWRITE_LABEL}`);
-    add(c, 'p', 'A price with no recorded source counts as hand-set, as every price written before sources were recorded does. '
-      + 'A replaced price then follows its provider: later refreshes update it too.', 've-refresh-hint');
+    add(c, 'p', 'A price without a recorded source counts as set by hand. '
+      + 'Once replaced, a price is updated by later refreshes too.', 've-refresh-hint');
     this.option.addEventListener('change', () => {
       this.overwriteManual = this.option.checked;
       void this.check();
@@ -113,7 +113,7 @@ export class RefreshPricesModal extends Modal {
     if (!res.ok) {
       // The answer is all that failed to arrive, or the Engine stopped partway: either way
       // some notes may hold their new price already, so say so and offer a fresh check.
-      this.body.prepend(this.line('p', `The write's outcome is unknown (${res.message}). Some prices may have been written: `
+      this.body.prepend(this.line('p', `It isn't clear whether this went through (${res.message}). Some prices may have been written: `
         + 'check again to see them as they are now. A run that wrote anything is in the undo history as refresh-model-pricing.',
       've-refresh-error'));
       this.applying = false;
@@ -146,7 +146,7 @@ export class RefreshPricesModal extends Modal {
   private offerUndo(operationId: string): void {
     const box = this.line('div', undefined, 've-refresh-undo');
     this.body.querySelector('.ve-refresh-summary')?.after(box);
-    add(box, 'span', 'Undo puts these notes back as they were. ');
+    add(box, 'span', 'Undo puts these prices back as they were. ');
     const button = add(box, 'button', 'Undo this refresh');
     add(box, 'div', `Undo id: ${operationId} (undo-operations, kept for a day)`, 've-refresh-line');
     button.addEventListener('click', () => {
@@ -155,8 +155,8 @@ export class RefreshPricesModal extends Modal {
         const text = !res.ok
           ? `Could not undo: ${res.message}`
           : res.conflicts > 0
-            ? `Put back ${res.undone} note${res.undone === 1 ? '' : 's'}. ${res.conflicts} changed since and ${res.conflicts === 1 ? 'was' : 'were'} left as ${res.conflicts === 1 ? 'it is' : 'they are'}.`
-            : `Put back ${res.undone} note${res.undone === 1 ? '' : 's'}.`;
+            ? `Put back ${res.undone} price${res.undone === 1 ? '' : 's'}. ${res.conflicts} changed since and ${res.conflicts === 1 ? 'was' : 'were'} left as ${res.conflicts === 1 ? 'it is' : 'they are'}.`
+            : `Put back ${res.undone} price${res.undone === 1 ? '' : 's'}.`;
         add(box, 'div', text, res.ok ? 've-refresh-status' : 've-refresh-error');
       });
     });

@@ -22,8 +22,8 @@ export const extractMemoriesInput = {
     .describe('preview (default): count the notes, estimate the cost and show a sample. start: run it. status: follow a run or list recent ones. undo: take back what a run wrote.'),
   query: z.record(z.string(), z.unknown()).optional()
     .describe('preview, start: query-nodes filters choosing the notes: types, without_types, node_ids, without_node_ids, path_prefix, without_path_prefix, path_dir, '
-      + 'title_eq, title_contains, without_titles, without_title_contains, references, modified_since, created_since. types means a note has every kind listed, '
-      + 'so give one kind, or leave types out to take every kind the memory sweep reads. Omit for every note a run may read.'),
+      + 'title_eq, title_contains, without_titles, without_title_contains, references, modified_since, created_since. types means a note has every type listed, '
+      + 'so give one type, or leave types out to take every type the memory sweep reads. Omit for every note a run may read.'),
   facts_per_note: z.number().int().min(1).max(EXTRACTION_RUN_LIMITS.maxFactsPerNote).optional()
     .describe(`preview, start: most facts kept from one note (default the curator setting memorySweepNoteCap, at most ${EXTRACTION_RUN_LIMITS.maxFactsPerNote}).`),
   sample: z.number().int().min(0).max(EXTRACTION_RUN_LIMITS.maxSample).optional()
@@ -49,7 +49,7 @@ export const EXTRACT_MEMORIES_DESCRIPTION =
   + 'for a vault with more notes to read than the sweep\'s nightly caps reach (a newly organized one, say). '
   + 'Same model and instructions as the sweep: facts worth remembering months from now, each with the people, companies and projects it is about; most notes give none. '
   + 'Each note\'s earlier memories go in line for the memory check (check-memories), which reads them against its text. '
-  + 'When the owner has named the kinds or folders the memory sweep reads (the curator settings memorySweepTypes and memorySweepPaths), a run reads only those notes; with none named, the query decides. '
+  + 'When the owner has named the types or folders the memory sweep reads (the curator settings memorySweepTypes and memorySweepPaths), a run reads only those notes; with none named, the query decides. '
   + 'Wiki pages, notes in the settings folder and the Curator\'s journal are never read. '
   + 'A note already read at its current text, by the sweep or a run, is left out, and a note a run reads is not read again until it changes. '
   + 'Always preview first: it returns the notes in scope, the model and its provider, the facts the model would keep from a few notes spread through the set (real calls, paid from today\'s cap; nothing is written), '

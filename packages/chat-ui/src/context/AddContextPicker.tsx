@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { NodeCandidate } from '../node-candidate.js';
 
 export function AddContextRows({ candidates, onPick }: { candidates: NodeCandidate[]; onPick: (c: NodeCandidate) => void }) {
-  if (!candidates.length) return <div className="ctx-add-empty">no matches</div>;
+  if (!candidates.length) return <div className="ctx-add-empty">No matches</div>;
   return (
     <div className="ctx-add-rows">
       {candidates.map((c) => (
@@ -40,7 +40,7 @@ export function AddContextPicker({ searchNodes, onPick, onClose }: {
       <input
         autoFocus
         className="ctx-add-input"
-        placeholder="add node to context…"
+        placeholder="Find a node by name…"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}

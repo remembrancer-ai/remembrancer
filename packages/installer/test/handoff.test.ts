@@ -193,11 +193,11 @@ describe('runHandoffStage', () => {
       return lines.join('\n');
     }
     const ready = await finish('pass');
-    expect(ready).toContain('30 of your 40 notes have no kind yet, so start by sorting them. Ask Claude Code: "What is still unorganized in my vault?"');
+    expect(ready).toContain('30 of your 40 notes have no type yet, so start by sorting them. Ask Claude Code: "What is still unorganized in my vault?"');
     expect(ready).not.toContain('search index');
     // Still embedding, or never checked: the index is not known to be ready.
     for (const text of [await finish('warn'), await finish(null)]) {
-      expect(text).toMatch(/Grouping similar notes needs the search index, which was not ready when this install was checked: `.* status .*` shows when it is, and then what the notes with no kind have in common\./);
+      expect(text).toMatch(/Grouping similar notes needs the search index, which was not ready when this install was checked: `.* status .*` shows when it is, and then what the notes with no type have in common\./);
     }
   });
 
@@ -386,7 +386,7 @@ describe('firstThingToTry', () => {
     return firstThingToTry(state.plan, plugin).join('\n');
   }
 
-  it('suggests a project wiki only when a project kind holds notes, and Curator is installed', async () => {
+  it('suggests a project wiki only when a project type holds notes, and Curator is installed', async () => {
     const initiative = vaultMap({ project: { type: 'initiative', from: 'vault' }, task: { type: 'task', from: 'vault' } });
     const text = await suggestion({ curator: true, map: initiative }, true);
     expect(text).toContain('Start a wiki for one of your projects. Ask Claude Code: "Create a project wiki for <one of your initiative notes>."');
@@ -396,7 +396,7 @@ describe('firstThingToTry', () => {
     expect(text).not.toContain('task views');
   });
 
-  it('suggests a topic wiki when no project kind holds notes', async () => {
+  it('suggests a topic wiki when no project type holds notes', async () => {
     for (const project of [NONE, { type: 'project', from: 'starter' as const }]) {
       const text = await suggestion({ curator: true, map: vaultMap({ project }) }, true);
       expect(text).toContain('Start a wiki about a topic. Ask Claude Code: "Make a topic wiki about <a subject your notes cover>."');
@@ -427,7 +427,7 @@ describe('firstThingToTry', () => {
     expect(await suggestion({ curator: false, map: vaultMap() }, true)).toContain('Or, in Obsidian, run "Remembrancer: Search vault" from the command palette.');
   });
 
-  describe('with notes that got no kind (#650)', () => {
+  describe('with notes that got no type (#650)', () => {
     const SEARCH = { status: 'vault-installer status', searchReady: true };
     async function sorted(counts: { typed: number; untyped: number }, options: { curator?: boolean; searchReady?: boolean } = {}) {
       const { state } = await setup({ curator: options.curator ?? false, map: vaultMap() });
@@ -435,18 +435,18 @@ describe('firstThingToTry', () => {
       return firstThingToTry(state.plan, false, { ...SEARCH, searchReady: options.searchReady ?? true });
     }
 
-    it('leads with sorting when a quarter of the notes or more have no kind', async () => {
+    it('leads with sorting when a quarter of the notes or more have no type', async () => {
       const lines = await sorted({ typed: 460, untyped: 1840 });
       expect(lines.slice(0, 4)).toEqual([
-        '1840 of your 2300 notes have no kind yet, so start by sorting them. Ask Claude Code: "What is still unorganized in my vault?"',
+        '1840 of your 2300 notes have no type yet, so start by sorting them. Ask Claude Code: "What is still unorganized in my vault?"',
         'Or type /mcp__vault-engine__organize-vault there, which starts the same session.',
-        'It lists what is left to sort, largest first, and works through it with you: it groups similar notes, proposes a kind for each group, and changes nothing until you agree.',
+        'It lists what is left to sort, largest first, and works through it with you: it groups similar notes, proposes a type for each group, and changes nothing until you agree.',
         'Remembrancer makes no paid calls for this, and each change can be undone for a day.',
       ]);
       // The suggestion that led before comes second.
       expect(lines.slice(4, 6)).toEqual(['', 'Then search your notes. Ask Claude Code: "Search my notes for <something you wrote about>."']);
-      expect((await sorted({ typed: 75, untyped: 25 }))[0]).toContain('25 of your 100 notes have no kind yet');
-      expect((await sorted({ typed: 0, untyped: 40 }))[0]).toContain('None of your 40 notes has a kind yet, so start by sorting them.');
+      expect((await sorted({ typed: 75, untyped: 25 }))[0]).toContain('25 of your 100 notes have no type yet');
+      expect((await sorted({ typed: 0, untyped: 40 }))[0]).toContain('None of your 40 notes has a type yet, so start by sorting them.');
       expect((await sorted({ typed: 0, untyped: 1840 }, { curator: true })).join('\n'))
         .toContain('\n\nThen start a wiki about a topic. Ask Claude Code: "Make a topic wiki about <a subject your notes cover>."\nIts first build is a paid call');
     });
@@ -457,9 +457,9 @@ describe('firstThingToTry', () => {
         expect(lines[0]).toBe('Search your notes. Ask Claude Code: "Search my notes for <something you wrote about>."');
         expect(lines.join('\n')).not.toContain('start by sorting');
       }
-      expect((await sorted({ typed: 1, untyped: 1 })).join('\n')).toContain('1 of your 2 notes has no kind. To sort it, ask Claude Code: "What is still unorganized in my vault?"');
-      expect((await sorted({ typed: 0, untyped: 9 })).join('\n')).toContain('None of your 9 notes has a kind. To sort them, ask Claude Code:');
-      expect((await sorted({ typed: 0, untyped: 10 }))[0]).toContain('None of your 10 notes has a kind yet, so start by sorting them.');
+      expect((await sorted({ typed: 1, untyped: 1 })).join('\n')).toContain('1 of your 2 notes has no type. To sort it, ask Claude Code: "What is still unorganized in my vault?"');
+      expect((await sorted({ typed: 0, untyped: 9 })).join('\n')).toContain('None of your 9 notes has a type. To sort them, ask Claude Code:');
+      expect((await sorted({ typed: 0, untyped: 10 }))[0]).toContain('None of your 10 notes has a type yet, so start by sorting them.');
     });
 
     it('names the Engine\'s own prompt, under the server name the connect step registers', async () => {
@@ -480,12 +480,12 @@ describe('firstThingToTry', () => {
     it('keeps the wiki or search suggestion first below a quarter, and adds one line on sorting', async () => {
       const lines = await sorted({ typed: 76, untyped: 24 });
       expect(lines[0]).toBe('Search your notes. Ask Claude Code: "Search my notes for <something you wrote about>."');
-      expect(lines.slice(1, 3)).toEqual(['', '24 of your 100 notes have no kind. To sort them, ask Claude Code: "What is still unorganized in my vault?"']);
-      expect((await sorted({ typed: 99, untyped: 1 })).join('\n')).toContain('1 of your 100 notes has no kind. To sort it, ask Claude Code:');
+      expect(lines.slice(1, 3)).toEqual(['', '24 of your 100 notes have no type. To sort them, ask Claude Code: "What is still unorganized in my vault?"']);
+      expect((await sorted({ typed: 99, untyped: 1 })).join('\n')).toContain('1 of your 100 notes has no type. To sort it, ask Claude Code:');
     });
 
-    it('says nothing about sorting when every note has a kind, or the plan did not read the notes', async () => {
-      expect((await sorted({ typed: 100, untyped: 0 })).join('\n')).not.toContain('no kind');
+    it('says nothing about sorting when every note has a type, or the plan did not read the notes', async () => {
+      expect((await sorted({ typed: 100, untyped: 0 })).join('\n')).not.toContain('no type');
       const { state } = await setup({ curator: false, map: vaultMap() });
       expect(state.plan.structure).toBeNull();
       expect(firstThingToTry(state.plan, false, SEARCH).join('\n')).not.toContain('unorganized');
@@ -493,16 +493,16 @@ describe('firstThingToTry', () => {
 
     it('says the search index is needed for grouping only while it is not ready', async () => {
       const waiting = (await sorted({ typed: 0, untyped: 40 }, { searchReady: false })).join('\n');
-      expect(waiting).toContain('Grouping similar notes needs the search index, which was not ready when this install was checked: `vault-installer status` shows when it is, and then what the notes with no kind have in common.');
+      expect(waiting).toContain('Grouping similar notes needs the search index, which was not ready when this install was checked: `vault-installer status` shows when it is, and then what the notes with no type have in common.');
       expect((await sorted({ typed: 0, untyped: 40 })).join('\n')).not.toContain('search index');
       // Below a quarter the one line asks for the list, which needs no index.
       expect((await sorted({ typed: 99, untyped: 1 }, { searchReady: false })).join('\n')).not.toContain('search index');
     });
   });
 
-  it('says the plugin hides its task views when no task kind is set', async () => {
+  it('says the plugin hides its task views when no task type is set', async () => {
     expect(await suggestion({ curator: true, map: vaultMap() })).toContain(
-      'No task kind is set, so the Remembrancer plugin hides its task views (the Kanban and List presets in Boards). To set one later, give taskType (and taskStatusField) a value in Settings/Vault.md.',
+      'No task type is set, so the Remembrancer plugin hides its task views (the Kanban and List presets in Boards). To set one later, give taskType (and taskStatusField) a value in Settings/Vault.md.',
     );
     expect(await suggestion({ curator: true, map: vaultMap(), obsidian: false })).not.toContain('task views');
   });

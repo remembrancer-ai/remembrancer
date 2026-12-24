@@ -57,7 +57,7 @@ it('closes its connection with the dialog, and stays open while a merge is on it
   document.body.append(modal.contentEl);
   await act(async () => { modal.open(); });
   const button = (name: string) => [...modal.contentEl.querySelectorAll('button')].find(el => el.textContent === name)!;
-  await act(async () => { button('Merge notes').click(); });
+  await act(async () => { button('Merge nodes').click(); });
   modal.close();
   expect(modal.contentEl.textContent).toContain('Merging…');
   expect(close).not.toHaveBeenCalled();

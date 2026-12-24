@@ -1491,7 +1491,7 @@ export async function wikiPageTitleOwner(deps: CoreDeps, topic: string): Promise
 /** The refusal code and message for a new topic wiki when the vault map's topic kind is none. */
 export const TOPIC_WIKIS_OFF = 'TOPIC_WIKIS_OFF';
 export const TOPIC_WIKIS_OFF_MESSAGE = 'Topic wikis are off: topicType is none in Settings/Vault.md. '
-  + 'Name the kind topic notes take to create a topic wiki; topic wikis that already exist keep working.';
+  + 'Name the type topic notes take to create a topic wiki; topic wikis that already exist keep working.';
 
 /**
  * Stand up — or update — a vault-grounded topic wiki, idempotent on the topic

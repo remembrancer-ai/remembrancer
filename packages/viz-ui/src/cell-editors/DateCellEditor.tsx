@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { CellEditorProps } from "./types.js";
+import { useFloatingMenu } from "../use-floating-menu.js";
 
 function toStr(v: unknown): string {
   if (v == null) return "";
@@ -9,7 +10,8 @@ function toStr(v: unknown): string {
 type Mode = "picker" | "nl";
 
 /**
- * DateCellEditor — picker mode (<input type="date">) with a toggle to NL-text mode.
+ * DateCellEditor — the date being changed, where it was, with its input floating under it, so a table
+ * keeps its columns. Picker mode (<input type="date">) with a toggle to NL-text mode.
  * Enter→submit (engine accepts fuzzy dates), Escape→cancel.
  *
  * Value-preservation on toggle: switching picker→NL seeds the NL input with the
@@ -27,14 +29,17 @@ export function DateCellEditor({ initial, field: _field, onSubmit, onCancel }: C
   const [nlVal, setNlVal] = useState("");
   const pickerRef = useRef<HTMLInputElement>(null);
   const nlRef = useRef<HTMLInputElement>(null);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const done = useRef(false);
+  useFloatingMenu(wrapRef, menuRef);
 
   // Autofocus whichever input is active
   useEffect(() => {
     if (mode === "picker") {
-      pickerRef.current?.focus();
+      pickerRef.current?.focus({ preventScroll: true });
     } else {
-      nlRef.current?.focus();
+      nlRef.current?.focus({ preventScroll: true });
     }
   }, [mode]);
 
@@ -79,8 +84,9 @@ export function DateCellEditor({ initial, field: _field, onSubmit, onCancel }: C
   };
 
   return (
-    <span className="cell-edit-wrap">
-      <span className="cell-edit-date-input">
+    <span ref={wrapRef} className="cell-enum-edit">
+      {raw === "" ? <span className="cell-enum-none">Choose…</span> : raw}
+      <div ref={menuRef} className="cell-popover cell-popover-float" popover="manual">
         {mode === "picker" ? (
           <input
             ref={pickerRef}
@@ -103,10 +109,8 @@ export function DateCellEditor({ initial, field: _field, onSubmit, onCancel }: C
             onBlur={() => submit(nlVal)}
           />
         )}
-      </span>
-      <div className="cell-popover">
         <div className="opt" onMouseDown={toggleMode}>
-          {mode === "nl" ? "◷ Use date picker" : "✎ Type natural language"}
+          {mode === "nl" ? "Pick a date instead" : "Type it in words instead"}
         </div>
       </div>
     </span>

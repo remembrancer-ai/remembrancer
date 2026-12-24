@@ -6,7 +6,7 @@ import { wrote } from '../lib/toasts.js';
 import { useVault } from '../lib/vault.js';
 import { Button, Switch, Trouble } from '../ui/parts.js';
 import { useTypes } from '../note/types.js';
-import { fromText, keyLabel, movedWords, plain, same, save, toText } from './settings.js';
+import { fromText, inheritedModel, keyLabel, movedWords, plain, same, save, toText } from './settings.js';
 
 const NONE = '\u0000none';
 
@@ -44,7 +44,7 @@ export function Setting({ descriptor, names: namesOf = null, label }: { descript
   else if (type.kind === 'model-ref') {
     const catalog = settings.data?.domains.models?.catalog ?? [];
     const now = value === null || value === undefined ? NONE : normalizeModelRef(value);
-    control = <select id={id} className="wa-select" disabled={waiting} value={now} onChange={(event) => store(event.target.value === NONE ? null : `[[${event.target.value}]]`)}>{type.nullable && <option value={NONE}>{descriptor.inheritsFrom ? `Same as ${keyLabel(descriptor.inheritsFrom).toLowerCase()}` : 'None'}</option>}{now !== NONE && !catalog.some((model) => model.title === now) && <option>{now}</option>}{catalog.map((model) => <option key={model.title} value={model.title} disabled={!model.enabled}>{model.title}{!model.enabled && ' (off)'}</option>)}</select>;
+    control = <select id={id} className="wa-select" disabled={waiting} value={now} onChange={(event) => store(event.target.value === NONE ? null : `[[${event.target.value}]]`)}>{type.nullable && <option value={NONE}>{descriptor.inheritsFrom ? `Same as ${inheritedModel(descriptor.inheritsFrom)}` : 'None'}</option>}{now !== NONE && !catalog.some((model) => model.title === now) && <option>{now}</option>}{catalog.map((model) => <option key={model.title} value={model.title} disabled={!model.enabled}>{model.title}{!model.enabled && ' (off)'}</option>)}</select>;
   } else if (names) control = <select id={id} className="wa-select" disabled={waiting} value={value === null || value === undefined || value === '' ? NONE : String(value)} onChange={(event) => store(event.target.value === NONE ? null : event.target.value)}><option value={NONE}>None</option>{typeof value === 'string' && value !== '' && !names.includes(value) && <option>{value}</option>}{names.map((name) => <option key={name}>{name}</option>)}</select>;
   else {
     const long = type.kind === 'text' || type.kind === 'string-list';
@@ -53,7 +53,7 @@ export function Setting({ descriptor, names: namesOf = null, label }: { descript
     const dirty = text !== held;
     control = (
       <form className={`wa-set-text${long ? ' is-long' : ''}`} onSubmit={(event) => { event.preventDefault(); confirm(); }}>
-        {long ? <textarea id={id} className="wa-area" rows={type.kind === 'text' ? 6 : Math.min(8, Math.max(2, text.split('\n').length))} value={text} disabled={waiting} placeholder={type.kind === 'text' ? 'The built-in text is used' : type.nullable && none ? 'None at all' : 'One on each line'} onChange={(event) => setText(event.target.value)} />
+        {long ? <textarea id={id} className="wa-area" rows={type.kind === 'text' ? 6 : Math.min(8, Math.max(2, text.split('\n').length))} value={text} disabled={waiting} placeholder={type.kind === 'text' ? 'Built-in text' : type.nullable && none ? 'None at all' : 'One on each line'} onChange={(event) => setText(event.target.value)} />
           : <input id={id} className="wa-input" value={text} disabled={waiting} inputMode={type.kind === 'int' ? 'decimal' : undefined} placeholder={type.kind === 'timezone' ? 'This computer’s' : type.kind === 'cron-or-empty' ? 'Off' : type.kind === 'int' && type.nullable && (value === null || descriptor.default === null) ? 'No limit' : ''} onChange={(event) => setText(event.target.value)} />}
         {type.kind === 'string-list' && type.nullable && <label className="wa-check"><input type="checkbox" checked={none} disabled={waiting || dirty} onChange={(event) => store(event.target.checked ? [] : null)} /><span>None at all</span></label>}
         {key.endsWith('Cents') && <span className="wa-dim">dollars</span>}
@@ -63,8 +63,9 @@ export function Setting({ descriptor, names: namesOf = null, label }: { descript
   }
   return (
     <div className="wa-setting">
-      <div className="wa-setting-about"><label htmlFor={id}>{label ?? keyLabel(key)}</label><p>{plain(descriptor.description)}{descriptor.reload === 'restart' && ' Takes hold when the service is started again.'}</p>
-        {changed && <button type="button" className="wa-link" disabled={waiting} onClick={reset}>Put back the default{type.kind !== 'text' && toText(descriptor, descriptor.default) !== '' && `, ${toText(descriptor, descriptor.default).split('\n').join(', ')}`}</button>}</div>
+      <div className="wa-setting-about"><label htmlFor={id}>{label ?? keyLabel(key)}</label><p>{plain(descriptor.description)}{descriptor.reload === 'restart' && ' Takes effect when the Engine restarts.'}</p>
+        {descriptor.details && <details className="wa-more"><summary>More</summary><p>{plain(descriptor.details)}</p></details>}
+        {changed && <button type="button" className="wa-link" disabled={waiting} onClick={reset}>Reset to default{type.kind !== 'text' && toText(descriptor, descriptor.default) !== '' && ` (${toText(descriptor, descriptor.default).split('\n').join(', ').replace(/^\[\[(.+)\]\]$/, '$1')})`}</button>}</div>
       <div className="wa-setting-control">{control}</div>
       {(problem ?? error ?? (typeof issue === 'object' ? issue.message : null)) && <Trouble>{problem ?? error ?? plain((issue as { message?: string }).message ?? '')}</Trouble>}
     </div>

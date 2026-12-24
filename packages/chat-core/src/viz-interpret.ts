@@ -2,7 +2,7 @@ import type { LanguageModel, LanguageModelUsage } from 'ai';
 import { interpretToolArgs, DEFAULT_INTERPRET_TIMEOUT_MS } from './interpret-core.js';
 import type { CallBilling } from './usage.js';
 import { MAX_VIEW_TYPES, anyTypesOf, anyTypesQuery, viewTypes } from './any-types.js';
-import { MAX_DISPLAY_FIELDS, sanitizeQueryArgs, sanitizeVizInput, presentVizSchema, type VizSpec } from './viz-emit.js';
+import { fieldSortOf, sanitizeQueryArgs, sanitizeVizInput, presentVizSchema, withFieldSort, type FieldSort, type VizSpec } from './viz-emit.js';
 import { currentDateLine } from './compose.js';
 import { FILTER_OPS, filterKind, renderVocabulary, vizExampleNames, type SchemaFieldVocab, type VizVaultNames, type VizVocabulary } from './viz-vocab.js';
 
@@ -12,12 +12,12 @@ export type InterpretOutcome =
   | { ok: true; spec: VizSpec; usage: LanguageModelUsage; billing: CallBilling }
   | { ok: false; error: string };
 
-/** The present-viz schema minus `pin` (the interpreter never pins; the board hosts the card), and with
- *  `sort_by` open to a field's name, which the rules allow and `withFieldSort` reads. A provider that
+/** The present-viz schema minus `pin` and `replace` (the board hosts the one card), and with
+ *  `sort_by` open to a field's name, which the rules allow and `takeFieldSort` reads. A provider that
  *  holds the model to the schema would otherwise never let it write one (Codex, #895). */
 export function interpretSchema(vault?: VizVaultNames) {
   const schema = presentVizSchema(vault);
-  const { pin: _pin, query, ...properties } = schema.properties;
+  const { pin: _pin, replace: _replace, query, ...properties } = schema.properties;
   const sort_by = { type: 'string', description: 'title, file_mtime, indexed_at, or a field of the type.' };
   return { ...schema, properties: { ...properties, query: { ...query, properties: { ...query.properties, sort_by } } } };
 }
@@ -39,7 +39,7 @@ export function vizSpecRules(vault?: VizVaultNames): string {
   const groupBy = n.status !== null ? `kanban defaults to ${n.status}` : 'set it for kanban';
   return `- kind: table (compare fields in columns), kanban (cards grouped by a field), list (simple checkbox view), calendar (month grid plotted by a date field). Default to table; use kanban when the request implies grouping, calendar when it centers on dates.
 - title: short human label for the card header, e.g. ${title}.
-- query: query-nodes arguments. types (array) scopes to node types, spelled as in the vocabulary; several show the notes of any of them. Leave it out only when the request names no kind of note. fields holds per-field filters (${filter}); query is free-text hybrid search — topical text ONLY, never a substitute for a field filter (names, dates and times such as "this week" or "upcoming" are field filters); a request for a topic that names no kind of note is the topic in query, with no types; also available: path_prefix (a folder, e.g. "Projects/"), title_contains, sort_by (title|file_mtime|indexed_at, or a field of the type), sort_order, limit.
+- query: query-nodes arguments. types (array) scopes to node types, spelled as in the vocabulary; several show the notes of any of them. Leave it out only when the request names no type of note. fields holds per-field filters (${filter}); query is free-text hybrid search — topical text ONLY, never a substitute for a field filter (names, dates and times such as "this week" or "upcoming" are field filters); a request for a topic that names no type of note is the topic in query, with no types; also available: path_prefix (a folder, e.g. "Projects/"), title_contains, sort_by (title|file_mtime|indexed_at, or a field of the type), sort_order, limit.
 - How a field is filtered depends on its kind, given after its name in the vocabulary. Any other operator finds nothing:
   - enum: eq, ne, one_of.
   - string: contains, eq, ne, one_of.
@@ -155,20 +155,16 @@ function whereError(query: Record<string, unknown>, current?: VizSpec): { error:
 }
 
 /**
- * A sort by one of the type's fields, which `query-nodes` has no key for, as the view's own column sort
- * (a table or a list sorts its rows by it, #846). Anything else is left for the checks to judge.
+ * A sort by one of the type's fields, taken out of the query for the checks, which know only the note
+ * columns, and given back to the checked view (`withFieldSort`). A name the type has no field for is left
+ * for the checks to refuse, so the model gets its one chance to correct it.
  */
-function withFieldSort(raw: unknown, vocab: VizVocabulary): { raw: unknown; column_sort?: { field: string; order: 'asc' | 'desc' } } {
-  const spec = raw as { kind?: unknown; query?: Record<string, unknown> } | null;
-  const query = spec?.query;
-  if (typeof query !== 'object' || query === null || typeof query.sort_by !== 'string') return { raw };
-  const field = viewTypes(query).flatMap((name) => knownType(vocab, name)?.fields ?? []).find((f) => f.name === query.sort_by);
-  if (!field || (spec!.kind !== 'table' && spec!.kind !== 'list')) return { raw };
-  const { sort_by: _by, sort_order, ...rest } = query;
-  // A table keeps this sort only while the field's column is shown (Codex, #895).
-  const shown = Array.isArray((spec as Record<string, unknown>).display_fields) ? (spec as { display_fields: unknown[] }).display_fields : [];
-  const display_fields = shown.includes(field.name) ? shown : [...shown.slice(0, MAX_DISPLAY_FIELDS - 1), field.name];
-  return { raw: { ...spec, query: rest, display_fields }, column_sort: { field: field.name, order: sort_order === 'desc' ? 'desc' : 'asc' } };
+function takeFieldSort(raw: unknown, vocab: VizVocabulary): { raw: unknown; sort?: FieldSort } {
+  const spec = raw as { query?: Record<string, unknown> } | null;
+  const sort = fieldSortOf(spec?.query);
+  if (!sort || !viewTypes(spec!.query!).some((name) => knownType(vocab, name)?.fields.some((f) => f.name === sort.field))) return { raw };
+  const { sort_by: _by, sort_order: _order, ...query } = spec!.query!;
+  return { raw: { ...spec, query }, sort };
 }
 
 /**
@@ -225,15 +221,17 @@ export function checkVizSpec(spec: VizSpec, vocab: VizVocabulary, current?: VizS
  * the board-plan interpreters, so a rule the prompt gives holds in both (Codex, #895).
  */
 export function interpretedSpec(raw: unknown, vocab: VizVocabulary, current?: VizSpec): { value: VizSpec } | { error: string } {
-  const sorted = withFieldSort(raw, vocab);
-  const s = sanitizeVizInput(sorted.raw);
+  const { raw: unsorted, sort } = takeFieldSort(raw, vocab);
+  const s = sanitizeVizInput(unsorted);
   if ('error' in s) return { error: s.error };
   // "Any of these types" written out is the list it means, and is checked as one (Codex, #897).
   const query = withTypeList(s.spec.query);
   const wrong = whereError(query, current);
   if (wrong) return wrong;
-  const checked = checkVizSpec({ ...s.spec, query, ...(sorted.column_sort ? { column_sort: sorted.column_sort } : {}) }, vocab, current);
-  return 'error' in checked ? checked : { value: { ...checked.value, query: withAnyTypes(checked.value.query, current) } };
+  const checked = checkVizSpec({ ...s.spec, query }, vocab, current);
+  if ('error' in checked) return checked;
+  const spec = { ...checked.value, query: withAnyTypes(checked.value.query, current) };
+  return { value: sort ? withFieldSort(spec, sort) : spec };
 }
 
 /** The same for a query on its own, such as the notes a board plan pins: held to every rule a view's is. */

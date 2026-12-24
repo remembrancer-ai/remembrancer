@@ -85,14 +85,14 @@ describe('SpendCard (#281)', () => {
     expect(byDay.utc_offset_minutes).toBe(-new Date().getTimezoneOffset());
   });
 
-  it("shows Curator's spend today against its daily cap, or says there is no cap", async () => {
+  it("shows Curator's spend today against its daily limit, or says there is no cap", async () => {
     renderSpend(SPEC);
-    await waitFor(() => expect(screen.getByText('Curator today · cap $1.00')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Curator today · limit $1.00')).toBeTruthy());
     expect(screen.getByText('$0.85')).toBeTruthy();
-    expect(screen.getByRole('meter').getAttribute('aria-label')).toBe('Curator today: $0.85 of its $1.00 daily cap');
+    expect(screen.getByRole('meter').getAttribute('aria-label')).toBe('Curator today: $0.85 of its $1.00 daily limit');
     cleanup();
     renderSpend(SPEC, engine({ capCents: null }));
-    await waitFor(() => expect(screen.getByText('Curator today · no daily cap')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Curator today · no daily limit')).toBeTruthy());
     expect(screen.queryByRole('meter')).toBeNull();
   });
 
@@ -120,8 +120,8 @@ describe('SpendCard (#281)', () => {
       totals: { unpriced_events: 165, incomplete_usage_events: 460 },
       warnings: [{ code: 'UNPRICED_MODELS', message: 'm', details: { unpriced: [{ model: 'openrouter/auto', events: 165 }] } }],
     }));
-    await waitFor(() => expect(screen.getByText(/165 calls have no price \(openrouter\/auto\), so the total undercounts/)).toBeTruthy());
-    expect(screen.getByText(/460 calls reported incomplete usage/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/165 calls have no price \(openrouter\/auto\), so the real total may be higher/)).toBeTruthy());
+    expect(screen.getByText(/460 calls didn't report full usage/)).toBeTruthy();
   });
 
   it("doesn't tell the owner to price Auto Router, which has no rate of its own (#340)", async () => {

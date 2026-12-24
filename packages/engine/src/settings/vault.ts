@@ -54,7 +54,7 @@ export function vaultNameIssues(db: Database.Database, vault: VaultSettings): Se
   if (missing.length > 0) {
     issues.push({
       key: 'entityTypes', code: 'SETTINGS_NOT_IN_VAULT',
-      message: `entityTypes names ${missing.map(type => `"${type}"`).join(', ')}, but no note in the vault has ${missing.length === 1 ? 'that type' : 'those types'}. A memory can't link to a note of a kind no note has; remove ${missing.length === 1 ? 'it' : 'them'}, or keep ${missing.length === 1 ? 'it' : 'them'} for notes you will add.`,
+      message: `entityTypes names ${missing.map(type => `"${type}"`).join(', ')}, but no note in the vault has ${missing.length === 1 ? 'that type' : 'those types'}. A memory can't link to a note of a type no note has; remove ${missing.length === 1 ? 'it' : 'them'}, or keep ${missing.length === 1 ? 'it' : 'them'} for notes you will add.`,
     });
   }
   return issues;

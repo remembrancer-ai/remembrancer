@@ -83,7 +83,7 @@ export function groupOf(row: RefreshModelRow): RefreshGroup {
 }
 
 /** The window's checkbox, as the hand-set rows name it. */
-export const OVERWRITE_LABEL = 'Also replace hand-set prices';
+export const OVERWRITE_LABEL = 'Also replace prices set by hand';
 
 /** A group's heading. After a write, the first group is what was written. */
 export function groupHeading(group: RefreshGroup, rows: readonly RefreshModelRow[], dryRun: boolean): string {
@@ -98,9 +98,9 @@ export function groupHeading(group: RefreshGroup, rows: readonly RefreshModelRow
 /** Why a hand-set price was kept, in the window's words: the Engine's reason names its
  *  `overwrite_manual` argument, which is the checkbox here. */
 function keptReason(row: RefreshModelRow): string {
-  if (!row.price) return `Its price fields don't read as a price. Tick “${OVERWRITE_LABEL}” to replace them.`;
-  if (row.status === 'unchanged') return `Matches the listed price. Tick “${OVERWRITE_LABEL}” to record where it came from.`;
-  return `Kept because it's hand-set. Tick “${OVERWRITE_LABEL}” to replace it.`;
+  if (!row.price) return `Its price fields don't hold a valid price. Select “${OVERWRITE_LABEL}” to replace them.`;
+  if (row.status === 'unchanged') return `Matches the listed price. Select “${OVERWRITE_LABEL}” to record where it came from.`;
+  return `Kept because it was set by hand. Select “${OVERWRITE_LABEL}” to replace it.`;
 }
 
 /** The lines shown under a model's title: its price now, the listed one, what changes, and
@@ -112,7 +112,7 @@ export function rowLines(row: RefreshModelRow): string[] {
   if (row.difference.length > 0) lines.push(`Changes: ${differenceText(row.difference)}`);
   if (row.written === true) lines.push('Written.');
   else if (row.written === false) lines.push(`Not written: ${row.skipped ?? 'unknown reason'}`);
-  else if (row.action === 'update') lines.push(row.price ? 'Will write the listed price.' : 'Will write the listed price into a note with none.');
+  else if (row.action === 'update') lines.push(row.price ? 'Will write the listed price.' : 'Will add the listed price.');
   else if (row.action === 'mark_checked') lines.push("Already the listed price: will record today's check.");
   if (row.action === 'keep_manual') lines.push(keptReason(row));
   else if (row.reason) lines.push(row.reason);
@@ -125,14 +125,14 @@ export function summaryLine(report: RefreshReport): string {
   const of = (g: RefreshGroup): number => report.models.filter(r => groupOf(r) === g).length;
   if (report.dry_run) {
     const parts = [`${of('write')} to write`];
-    if (of('kept') > 0) parts.push(`${of('kept')} hand-set kept`);
+    if (of('kept') > 0) parts.push(`${of('kept')} set by hand and kept`);
     if (of('none') > 0) parts.push(`${of('none')} with no listed price or a failed lookup`);
     return `${n} model${n === 1 ? '' : 's'} checked: ${parts.join(', ')}.`;
   }
   const written = report.written ?? 0;
   const skipped = report.skipped_count ?? 0;
-  return `Wrote ${written} model note${written === 1 ? '' : 's'}`
-    + (skipped > 0 ? `; ${skipped} could not be written (see below).` : '.');
+  return `Updated the price of ${written} model${written === 1 ? '' : 's'}`
+    + (skipped > 0 ? `; ${skipped} could not be updated (see below).` : '.');
 }
 
 /** How many notes an apply would write, as the button says it. */

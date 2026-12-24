@@ -63,7 +63,7 @@ export async function undoOperations(ids: string[], warning?: string): Promise<b
   // A note that changed between the preview and the undo was left out without being asked about.
   const late = new Set(done.conflicts.map((conflict) => conflict.node_id).filter((id) => !asked.has(id)));
   const left = notes.length - putBack.size + late.size;
-  say(left === 0 ? 'Undone.' : `Undone, but ${left === 1 ? 'one note was' : `${left} notes were`} left as ${left === 1 ? 'it is' : 'they are'}.`);
+  say(left === 0 ? 'Undone.' : `Undone, but ${left === 1 ? 'one node was' : `${left} nodes were`} left as ${left === 1 ? 'it is' : 'they are'}.`);
   dataChanged();
   return true;
 }
@@ -79,8 +79,8 @@ export function madeWarning(operations: ReadonlyArray<Pick<UndoOperation, 'sourc
   const made = operations.reduce((sum, operation) => sum + madeBy(operation), 0);
   // A write to a wiki makes the page if there was none, and the history doesn't say which it was.
   const pages = operations.some(({ source_tool: tool }) => tool === 'wiki-write' || tool === 'wiki-reconcile');
-  if (made === 0) return pages ? 'A wiki page that was new then is removed, with everything written in it since. That can’t be undone.' : undefined;
-  return `This removes ${made === 1 ? 'the note' : `the ${count(made)} notes`} ${operations.length === 1 ? 'it' : 'they'} made${pages ? ' and any new wiki page' : ''}, with everything written in ${made === 1 && !pages ? 'it' : 'them'} since. That can’t be undone.`;
+  if (made === 0) return pages ? 'This also removes a wiki page if the change created it, with everything written in it since. That can’t be undone.' : undefined;
+  return `This removes ${made === 1 ? 'the node' : `the ${count(made)} nodes`} ${operations.length === 1 ? 'it' : 'they'} made${pages ? ' and any new wiki page' : ''}, with everything written in ${made === 1 && !pages ? 'it' : 'them'} since. That can’t be undone.`;
 }
 
 /** Undoing what made a note removes it, with whatever was written in it since, and the Engine sees no

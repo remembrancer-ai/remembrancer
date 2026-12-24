@@ -75,7 +75,7 @@ export class MergeModal extends Modal {
     this.root = createRoot(this.contentEl);
     this.root.render(createElement(MergeNotes, {
       api: this.api, gone: gone.basename, kept: kept.basename, project,
-      undoLater: 'After you close this, you can still ask for an undo in Vault Chat, within a day unless you changed how long Engine keeps undo records.',
+      undoLater: 'After you close this, you can still ask Vault Chat to undo it, for one day unless you changed how long undo records are kept.',
       onClose: () => this.close(),
       onOpenKept: () => { this.close(); void this.app.workspace.getLeaf(false).openFile(kept); },
       onBusy: busy => { this.busy = busy; },

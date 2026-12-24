@@ -226,7 +226,7 @@ describe("BulkBar link ops", () => {
   it("labels the plan and says how many rows already have the link", () => {
     render(<BulkBar bulk={api({ plan: ADD_PLAN, pending: { wouldApply: 3, unchanged: 2, warnings: [] } })} schema={SCHEMA} />);
     expect(screen.getByText("company + Acme")).toBeTruthy();
-    expect(screen.getByText("3 row(s) would change")).toBeTruthy();
+    expect(screen.getByText("3 would change")).toBeTruthy();
     expect(screen.getByText("2 already have that link")).toBeTruthy();
     cleanup();
     render(<BulkBar bulk={api({ plan: { ...ADD_PLAN, kind: "removeLink" }, pending: { wouldApply: 1, unchanged: 4, warnings: [] } })} schema={SCHEMA} />);
@@ -236,16 +236,16 @@ describe("BulkBar link ops", () => {
 
   it("says which row was uncertain and how many weren't attempted after a failed request", () => {
     render(<BulkBar bulk={api({ outcome: { applied: 1, stale: 0, unchanged: 0, failed: 0, uncertain: 1, notAttempted: 2, error: "Engine unreachable" } })} schema={SCHEMA} />);
-    expect(screen.getByText(/1 applied, 1 uncertain \(the request failed: Engine unreachable\), 2 not attempted/)).toBeTruthy();
+    expect(screen.getByText(/1 changed, 1 not confirmed \(the request failed: Engine unreachable\), 2 not tried/)).toBeTruthy();
   });
 
   it("reports unchanged and failed rows after the commit", () => {
     render(<BulkBar bulk={api({ outcome: { applied: 2, stale: 1, unchanged: 3, failed: 1 } })} schema={SCHEMA} />);
-    expect(screen.getByText(/2 applied, 1 skipped \(changed elsewhere\), 3 unchanged, 1 failed/)).toBeTruthy();
+    expect(screen.getByText(/2 changed, 1 skipped \(changed elsewhere\), 3 unchanged, 1 failed/)).toBeTruthy();
   });
 
   it("names the rows it could not change (#857)", () => {
     render(<BulkBar bulk={api({ outcome: { applied: 2, stale: 0, unchanged: 0, failed: 1, failedTitles: ["Project p4"] } })} schema={SCHEMA} />);
-    expect(screen.getByText(/2 applied, 1 failed \(“Project p4”\)/)).toBeTruthy();
+    expect(screen.getByText(/2 changed, 1 failed \(“Project p4”\)/)).toBeTruthy();
   });
 });

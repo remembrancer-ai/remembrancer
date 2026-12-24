@@ -117,7 +117,7 @@ export function BulkBar({ bulk, schema }: BulkBarProps) {
       <div className="bulk-bar">
         <span className="bulk-count">{selectedCount} selected</span>
         <span className="bulk-failed-msg">
-          Batch failed — nothing was changed. {failed.message}
+          Nothing was changed. {failed.message}
         </span>
         <button
           className="bulk-btn"
@@ -135,7 +135,7 @@ export function BulkBar({ bulk, schema }: BulkBarProps) {
       <div className="bulk-bar">
         <span className="bulk-count">{selectedCount} selected</span>
         {plan && <span className="bulk-summary">{planLabel(plan)}</span>}
-        <span className="bulk-would">{pending.wouldApply} row(s) would change</span>
+        <span className="bulk-would">{pending.wouldApply} would change</span>
         {pending.unchanged != null && pending.unchanged > 0 && (
           <span className="bulk-skipped">
             {pending.unchanged} {plan?.kind === "removeLink" ? "don't have that link" : "already have that link"}
@@ -143,7 +143,7 @@ export function BulkBar({ bulk, schema }: BulkBarProps) {
         )}
         {pending.skippedNoVersion != null && pending.skippedNoVersion > 0 && (
           <span className="bulk-skipped">
-            {pending.skippedNoVersion} skipped (no version)
+            {pending.skippedNoVersion} can't be changed here
           </span>
         )}
         {pending.warnings.map((w, i) => (
@@ -181,16 +181,16 @@ export function BulkBar({ bulk, schema }: BulkBarProps) {
       {/* Outcome banner (transient, shown alongside the reset bar) */}
       {outcome && (
         <span className="bulk-outcome">
-          {outcome.applied} applied
+          {outcome.applied} changed
           {outcome.stale > 0 && (
             <>, {outcome.stale} skipped (changed elsewhere)</>
           )}
           {outcome.unchanged != null && outcome.unchanged > 0 && <>, {outcome.unchanged} unchanged</>}
           {outcome.failed != null && outcome.failed > 0 && <>, {outcome.failed} failed{failedRows(outcome.failedTitles)}</>}
           {outcome.uncertain != null && outcome.uncertain > 0 && (
-            <>, {outcome.uncertain} uncertain (the request failed{outcome.error ? `: ${outcome.error}` : ""})</>
+            <>, {outcome.uncertain} not confirmed (the request failed{outcome.error ? `: ${outcome.error}` : ""})</>
           )}
-          {outcome.notAttempted != null && outcome.notAttempted > 0 && <>, {outcome.notAttempted} not attempted</>}
+          {outcome.notAttempted != null && outcome.notAttempted > 0 && <>, {outcome.notAttempted} not tried</>}
         </span>
       )}
 

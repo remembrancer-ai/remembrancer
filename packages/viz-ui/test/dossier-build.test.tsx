@@ -41,13 +41,13 @@ it('previews for free what it reads and costs, and builds nothing until confirme
   expect(screen.getByRole('heading', { name: 'Build a dossier for Dana Whitfield?' })).toBeTruthy();
   const text = document.body.textContent ?? '';
   for (const part of ['A new page, “Dana Whitfield Dossier”', 'Who, Relationships, Preferences, History and Open items', 'Rules on what to say',
-    '60 of the 74 memories about it', '2 past facts', 'the 4 notes and 3 meetings that link to it, the newest 5 in full',
-    'Nothing has started yet. This check was free; press “Build dossier” to start.', '2 paid model calls', 'Dana Whitfield’s 3 rules on what may be said', 'home-model',
-    'about $0.006, at most $0.050', '$2.00 of $3.00 left', 'rebuilt only when you ask', 'Dana Whitfield and your other notes'])
+    '60 of the 74 memories (rules', '2 past facts', 'the 4 nodes and 3 meetings that link to Dana Whitfield, the newest 5 in full',
+    'This check was free. Nothing starts until you press “Build dossier”.', '2 paid model calls', 'one checks it against Dana Whitfield’s 3 rules on what may be said', 'home-model',
+    'about $0.006, at most $0.05', '$2.00 of $3.00 left', 'Rebuilt only when you ask', 'Dana Whitfield and your other nodes'])
     expect(text).toContain(part);
   // A first build leaves no text of the user's on a page that doesn't exist yet.
   expect(text).not.toContain('Your own text on this page');
-  expect((screen.getByRole('checkbox', { name: 'Rebuild it nightly when it falls behind' }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByRole('checkbox', { name: 'Rebuild it at night when it is out of date' }) as HTMLInputElement).checked).toBe(false);
 });
 
 it('builds on confirm, follows it by the page\'s status, and offers the page once written', async () => {
@@ -58,21 +58,21 @@ it('builds on confirm, follows it by the page\'s status, and offers the page onc
   const onOpenPage = vi.fn();
   show(a, { onOpenPage });
   fireEvent.click(await screen.findByRole('button', { name: BUILD }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(a.start).toHaveBeenCalledWith('dana');
   expect(screen.queryByRole('button', { name: BUILD })).toBeNull();
   // Once sent, the heading says what is happening, not the question that was answered (#715).
   expect(screen.getByRole('heading', { name: 'Building “Dana Whitfield Dossier”' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Build a dossier for Dana Whitfield?' })).toBeNull();
   // One voice for every build dialog (#764): an honest time, then closing, where to look and what a failure leaves.
-  expect(screen.getByText(/^Queued in Curator\. You can close this: it still runs when its turn comes\.$/)).toBeTruthy();
-  expect(document.body.textContent).toContain('This usually takes a minute or two, but can take 5–10 minutes or more.');
+  expect(screen.getByText(/^Queued\. You can close this; it starts when its turn comes\.$/)).toBeTruthy();
+  expect(document.body.textContent).toContain('It usually takes a minute or two, and sometimes 10 or more.');
   expect(document.body.textContent).toContain(whileItRuns('first dossier'));
   await tick();
-  await screen.findByText(/^Curator is writing it now\./);
-  expect(screen.getByText(/^Started\. You can close this: it keeps running in Curator\.$/)).toBeTruthy();
+  await screen.findByText(/^It usually takes a minute or two/);
+  expect(screen.getByText(/^Started\. You can close this; it keeps running\.$/)).toBeTruthy();
   await tick();
-  await screen.findByText('"Dana Whitfield Dossier" was written, for an estimated $0.006.');
+  await screen.findByText('“Dana Whitfield Dossier” was written. It cost $0.006.');
   expect(screen.queryByText(/You can close this/)).toBeNull();
   expect(screen.getByRole('heading', { name: '“Dana Whitfield Dossier” is ready' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Open the dossier' }));
@@ -86,12 +86,12 @@ it('names the build it waits behind in the Curator\'s lane', async () => {
   a.status.mockImplementation(async () => statuses.shift() ?? status({ latest_run: run(5) }));
   show(a);
   fireEvent.click(await screen.findByRole('button', { name: BUILD }));
-  await screen.findByText(/^Queued in Curator/);
+  await screen.findByText(/^Queued\./);
   await tick();
-  await screen.findByText('Curator is finishing “Avery Stone Dossier” first. This build starts after it.');
+  await screen.findByText('It starts after “Avery Stone Dossier”.');
   expect(screen.getByRole('heading', { name: '“Dana Whitfield Dossier” is queued' })).toBeTruthy();
   await tick();
-  await screen.findByText(/^Curator is writing it now\./);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(screen.getByRole('heading', { name: 'Building “Dana Whitfield Dossier”' })).toBeTruthy();
 });
 
@@ -104,8 +104,8 @@ it('says a rebuild, the nightly mode, and a build that does not fit today\'s cap
   expect(screen.getByRole('heading', { name: 'Rebuild “Dana Whitfield Dossier”?' })).toBeTruthy();
   const text = document.body.textContent ?? '';
   expect(text).toContain('Your own text on this page');
-  expect(text).toContain('The nightly sweep rebuilds it when it falls behind');
-  expect((screen.getByRole('checkbox', { name: 'Rebuild it nightly when it falls behind' }) as HTMLInputElement).checked).toBe(true);
+  expect(text).toContain('Rebuilt at night when something about Dana Whitfield changes, at most 5 dossiers a night.');
+  expect((screen.getByRole('checkbox', { name: 'Rebuild it at night when it is out of date' }) as HTMLInputElement).checked).toBe(true);
   expect(text).toContain('daily budget: $3.0000 spent');
 });
 
@@ -120,48 +120,53 @@ it('shows a refusal in the Curator\'s words, and a failed build\'s reason', asyn
     error: 'The model call failed (provider_error); nothing was written.' }) })) });
   show(failed);
   fireEvent.click(await screen.findByRole('button', { name: BUILD }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   await tick();
-  await screen.findByText('The build failed: The model call failed (provider_error); nothing was written.');
+  await screen.findByText(/^The model call failed \(provider_error\); nothing was written\. It cost \$/);
   expect(screen.getByRole('heading', { name: '“Dana Whitfield Dossier” wasn’t written' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Open the dossier' })).toBeNull();
+  // Trying again starts over at the free check: it never repeats the paid build by itself (#951).
+  fireEvent.click(screen.getByRole('button', { name: 'Try again…' }));
+  await screen.findByRole('button', { name: BUILD });
+  expect(failed.check).toHaveBeenCalledTimes(2);
+  expect(failed.start).toHaveBeenCalledTimes(1);
 });
 
 it('settles a build request with no clear reply by reading status, never starting it again', async () => {
   const a = api({ start: vi.fn(async () => { throw new Error('lost'); }) });
   show(a);
   fireEvent.click(await screen.findByRole('button', { name: BUILD }));
-  await screen.findByText(/Couldn't confirm it started/);
+  await screen.findByText(/No answer came back, so it may have started/);
   expect(screen.getByRole('heading', { name: 'Did the build start?' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Check status now' }));
-  await screen.findByText(/No sign of it yet/);
+  await screen.findByText(/It hasn't shown up yet/);
   expect(a.start).toHaveBeenCalledTimes(1);
 });
 
 it('sets nightly rebuilds as part of the build, only when the choice differs from the note\'s', async () => {
   const a = api();
   show(a);
-  const box = await screen.findByRole('checkbox', { name: 'Rebuild it nightly when it falls behind' });
+  const box = await screen.findByRole('checkbox', { name: 'Rebuild it at night when it is out of date' });
   fireEvent.click(box);
-  expect(document.body.textContent).toContain('Saved on Dana Whitfield as dossier: on-change when the build starts');
+  expect(document.body.textContent).toContain('saved on Dana Whitfield as dossier: on-change when the build starts');
   fireEvent.click(screen.getByRole('button', { name: BUILD }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(a.start).toHaveBeenCalledWith('dana', 'on-change');
   cleanup();
   const kept = api({ check: vi.fn(async (): Promise<DossierCheck> => preview({ action: 'rebuild', rebuild: 'on-change' })) });
   show(kept);
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild dossier' }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(kept.start).toHaveBeenCalledWith('dana');
 });
 
 it('turns nightly rebuilds off with the build when the box is cleared', async () => {
   const a = api({ check: vi.fn(async (): Promise<DossierCheck> => preview({ action: 'rebuild', rebuild: 'on-change' })) });
   show(a);
-  fireEvent.click(await screen.findByRole('checkbox', { name: 'Rebuild it nightly when it falls behind' }));
-  expect(document.body.textContent).toContain('Taken off Dana Whitfield when the build starts');
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Rebuild it at night when it is out of date' }));
+  expect(document.body.textContent).toContain('Rebuilt only when you ask, from this build on.');
   fireEvent.click(screen.getByRole('button', { name: 'Rebuild dossier' }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(a.start).toHaveBeenCalledWith('dana', 'manual');
 });
 
@@ -181,16 +186,16 @@ it('ticking the web box shows the cost with the search and sets it with the buil
   show(a);
   const box = await screen.findByRole('checkbox', { name: WEB_BOX }) as HTMLInputElement;
   expect(box.checked).toBe(false);
-  expect(document.body.textContent).toContain('about $0.006, at most $0.050');
-  expect(document.body.textContent).toContain('It is built from the vault alone.');
+  expect(document.body.textContent).toContain('about $0.006, at most $0.05');
+  expect(document.body.textContent).toContain('Built from your notes only.');
   fireEvent.click(box);
   const text = document.body.textContent ?? '';
-  expect(text).toContain('about $0.008, at most $0.090');
+  expect(text).toContain('about $0.008, at most $0.09');
   expect(text).toContain('2 paid model calls, after one web search');
-  expect(text).toContain('Saved on Dana Whitfield as dossier_web: true when the build starts');
-  expect(text).toContain('One web search for “Dana Whitfield Northwind”');
+  expect(text).toContain('saved on Dana Whitfield as dossier_web: true when the build starts');
+  expect(text).toContain('Searches the web once for “Dana Whitfield Northwind”');
   fireEvent.click(screen.getByRole('button', { name: BUILD }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(a.start).toHaveBeenCalledWith('dana', undefined, true);
 });
 
@@ -200,15 +205,15 @@ it('turns the web search off with the build when the box is cleared, and leaves 
   const box = await screen.findByRole('checkbox', { name: WEB_BOX }) as HTMLInputElement;
   expect(box.checked).toBe(true);
   fireEvent.click(box);
-  expect(document.body.textContent).toContain('Taken off Dana Whitfield when the build starts');
+  expect(document.body.textContent).toContain('Built from your notes only, from this build on.');
   fireEvent.click(screen.getByRole('button', { name: BUILD }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(a.start).toHaveBeenCalledWith('dana', undefined, false);
   cleanup();
   const kept = api({ check: vi.fn(async (): Promise<DossierCheck> => webPreview({ on: true, with_web: null })) });
   show(kept);
   fireEvent.click(await screen.findByRole('button', { name: BUILD }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(kept.start).toHaveBeenCalledWith('dana');
 });
 
@@ -221,10 +226,10 @@ it('clearing a search the note asks for shows the cost without it, so a build th
   expect((screen.getByRole('button', { name: BUILD }) as HTMLButtonElement).disabled).toBe(true);
   expect(document.body.textContent).toContain('daily budget: this build could cost up to $0.0900');
   fireEvent.click(screen.getByRole('checkbox', { name: WEB_BOX }));
-  expect(document.body.textContent).toContain('about $0.004, at most $0.030');
+  expect(document.body.textContent).toContain('about $0.004, at most $0.03');
   expect(document.body.textContent).not.toContain('daily budget: this build could cost up to');
   fireEvent.click(screen.getByRole('button', { name: BUILD }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(a.start).toHaveBeenCalledWith('dana', undefined, false);
 });
 
@@ -235,9 +240,9 @@ it('a person with no company gets a disabled box with the reason, and the note\'
   const box = await screen.findByRole('checkbox', { name: WEB_BOX }) as HTMLInputElement;
   expect(box.disabled).toBe(true);
   expect(box.checked).toBe(false);
-  expect(document.body.textContent).toContain('names none in company. It is built from the vault alone.');
+  expect(document.body.textContent).toContain('names none in company. It is built from your notes only.');
   fireEvent.click(screen.getByRole('button', { name: BUILD }));
-  await screen.findByText(/^This usually takes a minute or two/);
+  await screen.findByText(/^It usually takes a minute or two/);
   expect(a.start).toHaveBeenCalledWith('dana');
 });
 

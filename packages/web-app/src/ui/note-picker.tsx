@@ -40,14 +40,14 @@ export function NotePicker({ title, placeholder, leaveOut, kinds, only, last, on
         <input className="wa-input" aria-label={title} placeholder={placeholder} autoComplete="off" value={text} role="combobox" aria-expanded aria-controls="wa-found" aria-activedescendant={choices > 0 ? `wa-found-${at}` : undefined}
           onChange={(event) => { setText(event.target.value); setAt(0); setEntered(false); }} />
         {read.error && <Trouble retry={read.reload}>{read.error}</Trouble>}
-        <div className="wa-choices" id="wa-found" role="listbox" aria-label="Notes" ref={list}>
+        <div className="wa-choices" id="wa-found" role="listbox" aria-label="Nodes" ref={list}>
           {notes.map((note, i) => (
             <button key={note.id} id={`wa-found-${i}`} type="button" role="option" aria-selected={i === at} className={`wa-menu-item${i === at ? ' is-on' : ''}`} onMouseMove={() => setAt(i)} onClick={() => onPick(note)}>
               <Icon name="file" /><span>{note.title ?? note.file_path}</span><span className="wa-faint">{note.types.join(', ') || note.file_path.split('/').slice(0, -1).join('/')}</span></button>
           ))}
           {last && text.trim() && <button type="button" id={`wa-found-${notes.length}`} role="option" aria-selected={at === notes.length} className={`wa-menu-item${at === notes.length ? ' is-on' : ''}`} onMouseMove={() => setAt(notes.length)} onClick={() => last.run(text.trim())}><Icon name="search" /><span>{last.label(text.trim())}</span></button>}
         </div>
-        {read.data && notes.length === 0 && <Quiet>No note’s name has that in it.</Quiet>}
+        {read.data && notes.length === 0 && <Quiet>No nodes match.</Quiet>}
       </form>
     </Dialog>
   );

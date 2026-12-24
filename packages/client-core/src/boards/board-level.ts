@@ -23,7 +23,7 @@ export function instantiateTemplateCards(cards: TemplateCard[], hit?: { id: stri
     if (t.kind === 'stats') return { kind: 'stats', title: t.title ?? 'Vault stats' };
     // chat-core's structural VizSpec mirrors viz-ui's (chat-core cannot depend on viz-ui) — cast across the mirror boundary.
     if (t.kind === 'viz') return (hit ? substitute(t.spec, hit) : t.spec) as unknown as VizSpec;
-    if (!hit) throw new Error(`${t.kind} template card needs a target note`);
+    if (!hit) throw new Error(`${t.kind} template card needs a target node`);
     return { kind: 'node', title: hit.title, node_id: hit.id };
   });
 }

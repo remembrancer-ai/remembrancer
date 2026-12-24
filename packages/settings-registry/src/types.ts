@@ -20,7 +20,11 @@ export interface SettingDescriptor {
   type: SettingType;
   default: unknown;
   reload: ReloadClass;
+  /** One plain sentence: what the setting does (docs/words.md). */
   description: string;
+  /** What a settings screen calls it, and what else is worth knowing (`words.ts`). */
+  label?: string;
+  details?: string;
   /** Env var this key seeds from on first boot; parse converts the raw string. */
   envSeed?: { var: string; parse?: (raw: string) => unknown };
   /** A nullable model-ref: the key of the same domain whose model a null value uses (#568).

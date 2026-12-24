@@ -233,6 +233,14 @@ describe('emitVizParts', () => {
   });
 });
 
+describe('a card that takes the last one\'s place', () => {
+  it('says so on its part, and only when the model asked', () => {
+    const parts: VizDataPart[] = [];
+    emitVizParts({ write: (p) => parts.push(p) }, [okPresentViz, { ...okPresentViz, toolCallId: 't9', input: { ...(okPresentViz.input as object), replace: true } }], () => {});
+    expect(parts.map((p) => p.data.replace)).toEqual([undefined, true]);
+  });
+});
+
 describe('emitSynthesizedVizParts', () => {
   it('writes a collapsed table card for a successful query-nodes result', () => {
     const parts: VizDataPart[] = [];
@@ -349,6 +357,32 @@ describe('a chat view of several types (#890)', () => {
       query: 'plan', search_mode: 'semantic', sort_by: 'created_at', sort_order: 'desc', some_later_filter: { a: 1 } };
     expect(synthesizeVizSpec({ ...call, include_fields: ['status'], select: ['title'] })).toMatchObject({ query: call, display_fields: ['status'] });
     expect(synthesizeVizSpec({ ...call, include_fields: ['status'], select: ['title'] })!.query).toEqual(call);
+  });
+
+  it('sorts by any field: Engine picks the rows by it, and the table shows its column and arrow', async () => {
+    const sorted = { types: ['task'], sort_by: 'due', sort_order: 'desc' };
+    expect(presentedViz(input(sorted))).toEqual({ pin: false, spec: { kind: 'table', title: 'Both', query: sorted, display_fields: ['status', 'due'], column_sort: { field: 'due', order: 'desc' } } });
+    expect(presentedViz({ ...input(sorted), kind: 'kanban' })).toEqual({ pin: false, spec: { kind: 'kanban', title: 'Both', query: sorted, display_fields: ['status'] } });
+    // A card made from a search with no columns named picks its own, and keeps the order.
+    expect(synthesizeVizSpec({ types: ['task'], sort_by: 'due' })).toMatchObject({ query: { sort_by: 'due' }, display_fields: [], column_sort: { field: 'due', order: 'asc' } });
+    expect(synthesizeVizSpec({ types: ['task'], sort_by: 'due', include_fields: ['status'] })!.display_fields).toEqual(['status', 'due']);
+    // A note column is Engine's own order, as before.
+    expect(presentedViz(input({ types: ['task'], sort_by: 'title' }))).not.toHaveProperty('spec.column_sort');
+    // The check run for the model asks for the rows the card will show.
+    const asked: Array<Record<string, unknown>> = [];
+    const tool = createPresentVizTool(async (_name, args) => {
+      asked.push(args);
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: true, data: { nodes: [], total: 0 }, warnings: [] }) }] };
+    });
+    await tool.execute!(input(sorted) as never, {} as never);
+    expect(asked[0]).toMatchObject(sorted);
+  });
+
+  it("reads a query argument written beside the query, and the query's own wins", () => {
+    expect(presentedViz({ ...input({ types: ['task'] }), sort_by: 'due', sort_order: 'desc', limit: 20 }))
+      .toMatchObject({ spec: { query: { types: ['task'], sort_by: 'due', sort_order: 'desc', limit: 20 }, column_sort: { field: 'due', order: 'desc' } } });
+    expect(presentedViz({ ...input({ types: ['task'], sort_by: 'title' }), sort_by: 'due' })).toMatchObject({ spec: { query: { sort_by: 'title' } } });
+    expect(presentedViz({ kind: 'table', title: 'x', display_fields: [], sort_by: 'due' })).toEqual({ error: 'query must be an object' });
   });
 
   it('present-viz keeps them too, and drops an argument Engine does not have', () => {

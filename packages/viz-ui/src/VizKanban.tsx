@@ -8,7 +8,7 @@ import { useStatusScale } from './viz-client-context.js';
 /** Clamp a kanban column width (px) to the resizable range. */
 export const clampColWidth = clampColumnWidth;
 
-const GROUPED_ON_LIST_HINT = 'Grouped by a field that can hold several values. Edit them in the note.';
+const GROUPED_ON_LIST_HINT = 'This field can have several values. Edit them in the node.';
 
 export function VizKanban({ rows, groupBy, displayFields, onOpenPreview, refFields, onSetStatus, columnWidths, onColumnWidthChange }: {
   rows: VizRow[];

@@ -35,7 +35,7 @@ function displayName(type: string): string {
 
 /** The refusal when the vault map turns transcript notes off. */
 export const TRANSCRIPTS_OFF_MESSAGE = 'Transcript notes are off: transcriptType is none in Settings/Vault.md. '
-  + 'Name the kind transcript notes take to make them; the retained transcript stays searchable meanwhile.';
+  + 'Name the type transcript notes take to make them; the retained transcript stays searchable meanwhile.';
 
 /** The kind and folder of transcript notes, from the vault map; null when the kind is none. */
 export function transcriptKind(db: Database.Database): { type: string; dir: string } | null {
@@ -52,7 +52,7 @@ export function transcriptKind(db: Database.Database): { type: string; dir: stri
  */
 function unusableKindMessage(type: string): string | null {
   return !isSchemaName(type)
-    ? `transcriptType "${type}" in Settings/Vault.md can't name a kind: a kind name has no slashes, isn't "." or "..", and doesn't start with "_".`
+    ? `transcriptType "${type}" in Settings/Vault.md can't name a type: a type name has no slashes, isn't "." or "..", and doesn't start with "_".`
     : null;
 }
 

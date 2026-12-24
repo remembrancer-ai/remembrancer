@@ -135,8 +135,8 @@ export const SETUP_STEPS: readonly Step[] = [
   {
     id: 'notes',
     short: 'Notes',
-    title: 'Sort your notes into kinds',
-    about: 'Remembrancer learns which kinds of notes you keep (meetings, people, projects…) so it can organize them. The suggestions come from your own notes.',
+    title: 'Sort your notes into types',
+    about: 'Remembrancer learns which note types you use (meetings, people, projects…) so it can organize them. The suggestions come from your own notes.',
   },
   {
     id: 'keys',
@@ -175,7 +175,7 @@ export const INSTALL_STEPS: readonly Step[] = [
   { id: 'configure', short: 'Config', title: 'Save the configuration', about: 'Writes the settings files the services read. Keys go only into private files that only you can read.' },
   { id: 'backup', short: 'Backup', title: 'Back up your notes', about: 'Copies your notes to a safe place before anything in them changes.' },
   { id: 'engine', short: 'Engine', title: 'Start Engine', about: 'Starts Engine as a background service that restarts on its own.' },
-  { id: 'adopt', short: 'Organize', title: 'Organize your notes', about: 'Marshal, the part that organizes your notes, gives each one its kind, as planned. Every change can be undone for 24 hours.' },
+  { id: 'adopt', short: 'Organize', title: 'Organize your notes', about: 'Marshal, the part that organizes your notes, gives each one its type, as planned. Every change can be undone for 24 hours.' },
   { id: 'settings', short: 'Settings', title: 'Apply your settings', about: 'Saves your model choices and other settings in Engine.' },
   { id: 'curator', short: 'Curator', title: 'Start Curator', about: 'Starts Curator, the helper that keeps your wikis current.' },
   { id: 'verify', short: 'Check', title: 'Check everything works', about: 'Free, read-only checks that everything is running as planned.' },

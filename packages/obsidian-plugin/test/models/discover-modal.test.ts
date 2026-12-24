@@ -256,7 +256,7 @@ describe('DiscoverModelsModal — remote add (selectSuggestion)', () => {
       m.selectSuggestion({ kind: 'remote', m: row({ inCatalog: false, pricing }) }, {} as MouseEvent);
       await vi.waitFor(() => expect(notices).toHaveLength(1));
       if (pricing) expect(notices[0]).toBe('Added "Slug" to the model catalog');
-      else expect(notices[0]).toContain('no list price: add price_input and price_output');
+      else expect(notices[0]).toContain('no list price, and Curator can\'t use it without one while it has a daily limit. Add price_input and price_output');
     }
   });
 
@@ -283,7 +283,7 @@ describe('DiscoverModelsModal — remote add (selectSuggestion)', () => {
     m.selectSuggestion({ kind: 'remote', m: row({ pricing: null }) }, {} as MouseEvent);
     await vi.waitFor(() => expect(notices).toHaveLength(1));
     expect(add).toHaveBeenCalledWith('openrouter', 'vendor/slug', undefined);
-    expect(notices[0]).toContain('no list price: add price_input and price_output');
+    expect(notices[0]).toContain('no list price, and Curator can\'t use it without one while it has a daily limit. Add price_input and price_output');
   });
 
   it('cancelling the price form adds nothing and keeps the window open', async () => {

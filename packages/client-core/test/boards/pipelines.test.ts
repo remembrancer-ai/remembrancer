@@ -43,7 +43,7 @@ describe('makeBoardPipelines', () => {
   it('get-node: no hits → bar error', async () => {
     const d = deps({ engineCall: vi.fn(async () => env({ ok: true, data: { nodes: [], total: 0 }, warnings: [] })) });
     const got = await makeBoardPipelines(d)('get-node', 'zzz');
-    expect(got).toMatchObject({ ok: false, error: expect.stringContaining('no note matched') });
+    expect(got).toMatchObject({ ok: false, error: expect.stringContaining('No nodes match') });
   });
   it('get-node tweak: re-resolves, carrying expanded forward', async () => {
     const got = await makeBoardPipelines(deps())('get-node', 'charter', { kind: 'node', title: 'Old', node_id: 'old', expanded: true });
@@ -127,7 +127,7 @@ describe('makeBoardPipelines', () => {
     expect(got.capped).toBe(false);
   });
 
-  it('board: zero-effect plan → "matched nothing — nothing applied"', async () => {
+  it('board: zero-effect plan → "matched nothing, so nothing was changed"', async () => {
     const d = deps({
       engineCall: vi.fn(async (name: string) => name === 'query-nodes'
         ? env({ ok: true, data: { nodes: [], total: 0 }, warnings: [] })
@@ -135,7 +135,7 @@ describe('makeBoardPipelines', () => {
       makeModel: () => planModel(PLAN),
     });
     const got = await makeBoardPipelines(d)('board', 'x', undefined, []);
-    expect(got).toMatchObject({ ok: false, error: 'matched nothing — nothing applied' });
+    expect(got).toMatchObject({ ok: false, error: 'matched nothing, so nothing was changed' });
   });
 
   it('board: adds beyond 12 are dropped and flagged capped', async () => {
@@ -209,7 +209,7 @@ describe('makeBoardPipelines', () => {
     const qn = (d.engineCall as ReturnType<typeof vi.fn>).mock.calls.find((c) => c[0] === 'query-nodes')!;
     expect(qn[1]).toEqual({ query: 'project alpha onboarding', limit: 1 });
   });
-  it('board: create_board target miss → "no note matched — try different words"', async () => {
+  it('board: create_board target miss → "No nodes match. Try different words."', async () => {
     const plan = { summary: 's', ops: [{ op: 'create_board', target: 'zzz', cards: [{ kind: 'node' }] }] };
     const d = deps({
       engineCall: vi.fn(async (name: string) => name === 'query-nodes'
@@ -217,7 +217,7 @@ describe('makeBoardPipelines', () => {
         : env({ ok: true, data: [], warnings: [] })),
       makeModel: () => planModel(plan),
     });
-    expect(await makeBoardPipelines(d)('board', 'x', undefined, [])).toMatchObject({ ok: false, error: 'no note matched — try different words' });
+    expect(await makeBoardPipelines(d)('board', 'x', undefined, [])).toMatchObject({ ok: false, error: 'No nodes match. Try different words.' });
   });
   it('board: targetless create_board makes no query-nodes call, no linkNodeId, verbatim cards', async () => {
     const plan = { summary: 'ops board', ops: [{ op: 'create_board', name: 'Ops', cards: [{ kind: 'stats' }, { kind: 'viz', spec: { kind: 'table', title: 'Overdue', query: { types: ['task'] }, display_fields: ['due'] } }] }] };

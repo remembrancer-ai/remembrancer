@@ -11,12 +11,13 @@ import { createNamed } from '../note/create.js';
 import { useTypes } from '../note/types.js';
 import { Icon, type Glyph } from '../ui/icon.js';
 import { Link } from '../ui/link.js';
+import { Head } from '../ui/head.js';
 import { Button, ButtonLink, Chip, Dialog, Loading, Pill, Quiet, Row, Shown, Tabs, Trouble } from '../ui/parts.js';
 
 type Mode = 'hybrid' | 'semantic' | 'fts';
 const MODES = [{ id: 'hybrid', label: 'Both' }, { id: 'semantic', label: 'Meaning' }, { id: 'fts', label: 'Text' }] as const;
 type Where = 'notes' | 'files' | 'web';
-const WHERE = [{ id: 'notes', label: 'Notes', icon: 'file' }, { id: 'files', label: 'Files and transcripts', icon: 'mic' }, { id: 'web', label: 'The web', icon: 'globe' }] as const;
+const WHERE = [{ id: 'notes', label: 'Nodes', icon: 'file' }, { id: 'files', label: 'Files and transcripts', icon: 'mic' }, { id: 'web', label: 'The web', icon: 'globe' }] as const;
 
 /** A snippet with the words that matched marked, from the Engine's `<mark>` tags. Anything else in it stays text. */
 export function marked(snippet: string): ReactNode {
@@ -43,7 +44,7 @@ function Notes({ query, mode, types }: { query: string; mode: Mode; types: strin
   // The settings notes document every setting, so nearly any word finds one.
   const args = { query, search_mode: mode, without_path_prefix: `${map.settingsDir}/`, ...(types.length > 0 ? { types } : {}) };
   const read = useTool<{ nodes: Hit[]; total: number }>(engine, 'query-nodes', query ? { ...args, limit } : null);
-  if (!query) return <Quiet>Search by words, or by what a note is about. Text read from PDFs, Office files, images and recordings is searched too, through the notes they are in.</Quiet>;
+  if (!query) return <Quiet>Search by words or by meaning. This includes the text of PDFs, Office files, images and recordings in your notes.</Quiet>;
   return (
     <>
       {read.warnings.filter((warning) => warning.code === 'FTS_QUERY_INVALID').map((warning) => <div key={warning.code} className="wa-strip"><Icon name="alert" size={14} />{warning.message}</div>)}
@@ -95,11 +96,11 @@ function ArchiveOld({ onClose }: { onClose: () => void }) {
     <Dialog title="Archive old recordings" onClose={onClose} keep={busy}>
       <div className="wa-form">
         <label><span>Older than, in days</span><input className="wa-input" type="number" min={0} value={days} onChange={(event) => setDays(event.target.value)} /></label>
-        <p className="wa-dim">Each recording’s transcript is checked and kept as a note first. Then the file moves to .vault-engine/archive, out of sync; move it back there by hand to restore it.</p>
+        <p className="wa-dim">Each transcript is saved as a node first. The recording then moves to .vault-engine/archive, which isn’t synced. To restore a recording, move its file back yourself.</p>
         {preview.error && <Trouble retry={preview.reload}>{preview.error}</Trouble>}
         {preview.loading && <Loading>Checking each recording…</Loading>}
-        {preview.data && (items.length === 0 ? <Quiet>No recording qualifies.</Quiet> : <ul className="wa-plain-list">{items.slice(0, 12).map((item) => <li key={item.vault_path}>{item.vault_path} <span className="wa-dim">{bytes(item.bytes)}</span></li>)}{items.length > 12 && <li className="wa-dim">and {count(items.length - 12)} more</li>}</ul>)}
-        {preview.data && preview.data.skipped.length > 0 && <p className="wa-dim">{counted(preview.data.skipped.length, 'recording')} left out: no transcript that matches the file.</p>}
+        {preview.data && (items.length === 0 ? <Quiet>No recordings to archive.</Quiet> : <ul className="wa-plain-list">{items.slice(0, 12).map((item) => <li key={item.vault_path}>{item.vault_path} <span className="wa-dim">{bytes(item.bytes)}</span></li>)}{items.length > 12 && <li className="wa-dim">and {count(items.length - 12)} more</li>}</ul>)}
+        {preview.data && preview.data.skipped.length > 0 && <p className="wa-dim">{counted(preview.data.skipped.length, 'recording')} left out, without a transcript that matches the file.</p>}
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button look="primary" icon="archive" disabled={busy || preview.busy || items.length === 0} onClick={archive}>{busy ? 'Archiving…' : `Archive ${counted(items.length, 'recording')}`}</Button></div>
       </div>
@@ -116,24 +117,24 @@ function Files({ query }: { query: string }) {
   const wanted = query.toLowerCase();
   const make = (row: Transcript): void => {
     engine.run<{ node_id: string; operation_id?: string }>('materialize-transcript', { embed_ref: row.embed_ref, dry_run: false })
-      .then(({ data }) => { wrote('Transcript kept as a note. Notes that embedded the file point to it now.', data.operation_id); openNote({ nodeId: data.node_id }); }, sayTrouble);
+      .then(({ data }) => { wrote('Transcript saved as a node. Nodes that embedded the file now point to it.', data.operation_id); openNote({ nodeId: data.node_id }); }, sayTrouble);
   };
   return (
     <>
-      <div className="wa-bar"><span className="wa-dim">What the Engine has read in the files your notes embed. Add a file from a note.</span><span className="wa-spring" /><Button icon="archive" onClick={() => setSweeping(true)}>Archive old recordings…</Button></div>
-      {missing.length > 0 && <div className="wa-strip"><Icon name="alert" size={14} /><span>Not read here: {[...new Set(missing.map((extractor) => ({ audio: 'recordings', image: 'photos and screenshots', pdf: 'scanned PDFs' }[extractor.mediaType ?? ''] ?? extractor.mediaType)))].join(', ')}. The Engine has no key for the service that reads them.</span><ButtonLink to={href('settings', 'connection')}>Settings</ButtonLink></div>}
-      {(stats.data?.extractors?.disabled?.length ?? 0) > 0 && <div className="wa-strip"><Icon name="alert" size={14} /><span>Recordings, photos and scanned PDFs aren’t read. That is turned off.</span><ButtonLink to={href('settings', 'engine')}>Settings</ButtonLink></div>}
-      <Shown read={read} empty={(data) => data.transcripts.length === 0 && 'Nothing yet. Embed a PDF, an Office file, an image or a recording in a note, and its text shows here once read.'}>{(data) => {
+      <div className="wa-bar"><span className="wa-dim">Text from files embedded in your notes. To add a file, embed it in a node.</span><span className="wa-spring" /><Button icon="archive" onClick={() => setSweeping(true)}>Archive old recordings…</Button></div>
+      {missing.length > 0 && <div className="wa-strip"><Icon name="alert" size={14} /><span>Can’t read {[...new Set(missing.map((extractor) => ({ audio: 'recordings', image: 'photos and screenshots', pdf: 'scanned PDFs' }[extractor.mediaType ?? ''] ?? extractor.mediaType)))].join(', ')}: the Engine has no key for that service.</span><ButtonLink to={href('settings', 'connection')}>Settings</ButtonLink></div>}
+      {(stats.data?.extractors?.disabled?.length ?? 0) > 0 && <div className="wa-strip"><Icon name="alert" size={14} /><span>Reading recordings, photos and scanned PDFs is turned off.</span><ButtonLink to={href('settings', 'engine')}>Settings</ButtonLink></div>}
+      <Shown read={read} empty={(data) => data.transcripts.length === 0 && 'Nothing yet. Embed a PDF, an Office file, an image or a recording in a node, and its text shows here once read.'}>{(data) => {
         const rows = data.transcripts.filter((row) => (row.vault_path ?? row.embed_ref).toLowerCase().includes(wanted));
         return rows.length === 0 ? <Quiet>No file’s name has “{query}” in it.</Quiet> : (
-          <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>File</th><th>Kind</th><th>Read</th><th>State</th><th><span className="wa-hidden">Actions</span></th></tr></thead><tbody>
+          <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>File</th><th>File type</th><th>Read</th><th>State</th><th><span className="wa-hidden">Actions</span></th></tr></thead><tbody>
             {rows.map((row) => {
               const media = MEDIA[row.media_type] ?? { label: row.media_type, icon: 'file' as const };
               return (
                 <tr key={row.embed_ref}>
                   <td><Icon name={media.icon} size={14} /> {(row.vault_path ?? row.embed_ref).split('/').pop()}</td><td className="wa-dim">{media.label}</td><td className="wa-dim is-short">{dayText(row.captured_at)}</td>
-                  <td>{row.materialized_node_id ? <Link className="wa-link" to={noteHref({ nodeId: row.materialized_node_id })}>Has a note</Link> : row.source_deleted ? <Pill tone="todo">File gone, text kept</Pill> : <Pill tone="done">Text read</Pill>}</td>
-                  <td className="is-end"><Button onClick={() => setFile(row.embed_ref)}>Read</Button>{!row.materialized_node_id && <Button onClick={() => make(row)}>Make note</Button>}</td>
+                  <td>{row.materialized_node_id ? <Link className="wa-link" to={noteHref({ nodeId: row.materialized_node_id })}>Has a node</Link> : row.source_deleted ? <Pill tone="todo">File gone, text kept</Pill> : <Pill tone="done">Text read</Pill>}</td>
+                  <td className="is-end"><Button onClick={() => setFile(row.embed_ref)}>Read</Button>{!row.materialized_node_id && <Button onClick={() => make(row)}>Create node</Button>}</td>
                 </tr>
               );
             })}
@@ -153,7 +154,7 @@ function WebPageDialog({ url, title, onClose }: { url: string; title: string; on
   const name = title.trim();
   const save = (): void => void run(async () => {
     const made = await createNamed(name.slice(0, 120), `Saved from [${name.replace(/[[\]]/g, '')}](${url}) on ${new Date().toLocaleDateString('en-CA')}.\n\n${text}`);
-    wrote(`Saved “${made.title}” as a note.`, made.operation_id);
+    wrote(`Saved “${made.title}” as a node.`, made.operation_id);
     onClose();
     openNote({ nodeId: made.node_id });
   });
@@ -164,7 +165,7 @@ function WebPageDialog({ url, title, onClose }: { url: string; title: string; on
         {read.loading && <Loading>Reading the page…</Loading>}{read.error && <Trouble retry={read.reload}>{read.error}</Trouble>}
         {read.data && <pre className="wa-extracted">{text || 'The page has no readable text.'}</pre>}
         {error && <Trouble>{error}</Trouble>}
-        <div className="wa-actions"><Button onClick={onClose}>Close</Button><Button look="primary" disabled={busy || !text} onClick={save}>{busy ? 'Saving…' : 'Save as a note'}</Button></div>
+        <div className="wa-actions"><Button onClick={onClose}>Close</Button><Button look="primary" disabled={busy || !text} onClick={save}>{busy ? 'Saving…' : 'Save as a node'}</Button></div>
       </div>
     </Dialog>
   );
@@ -177,7 +178,7 @@ function Web({ query }: { query: string }) {
   useEffect(() => { if (address) setPage({ url: query, title: query }); }, [address, query]);
   return (
     <>
-      {!query && <Quiet>Search the web, or paste a page’s address to read it. Your words go to the search service the Engine uses. A page can be saved as a note.</Quiet>}
+      {!query && <Quiet>Search the web, or paste an address to read that page. You can save a page as a node. Searches go to an outside search service.</Quiet>}
       {read.warnings.map((warning, i) => <div key={i} className="wa-strip"><Icon name="alert" size={14} />{warning.message}</div>)}
       {query && !address && <Shown read={read} empty={(data) => data.results.length === 0 && `Nothing found for “${query}”.`}>{(data) => (
         <>{data.results.map((result) => <Row key={result.url} icon="globe" title={<button type="button" className="wa-link" onClick={() => setPage(result)}>{result.title || result.url}</button>} note={<>{result.snippet}<span className="wa-hit-url">{result.url}{result.published ? ` · ${dayText(result.published)}` : ''}</span></>}><Button onClick={() => setPage(result)}>Read</Button></Row>)}<Quiet>Results from {data.provider}.</Quiet></>
@@ -203,14 +204,14 @@ export default function SearchPage() {
   const submit = (event: FormEvent): void => { event.preventDefault(); show({ q: text.trim() }); };
   return (
     <div className="wa-page">
-      <header className="wa-head"><h1>Search</h1><span className="wa-dim">Notes, the text of files, and the web</span></header>
+      <Head title="Search" note="Nodes, files and the web" />
       <form className="wa-bar" role="search" onSubmit={submit}>
         <input className="wa-input wa-spring" type="search" aria-label="Search for" placeholder={where === 'web' ? 'Words, or a page’s address' : where === 'files' ? 'Part of a file’s name' : 'What are you looking for?'} value={text} onChange={(event) => { setText(event.target.value); if (where === 'files') show({ q: event.target.value }, true); }} />
         <Button submit look="primary" icon="search">Search</Button>
       </form>
       <div className="wa-bar"><Tabs label="Where to search" value={where} onChange={(next) => show({ in: next })} tabs={WHERE} /><span className="wa-spring" />
         {where === 'notes' && <Tabs label="How to match" value={mode} onChange={(next) => show({ by: next })} tabs={MODES} />}</div>
-      {where === 'notes' && known.length > 0 && <div className="wa-bar wa-chips"><Chip on={types.length === 0} onClick={() => show({ types: [] })}>All kinds</Chip>{known.map(({ name }) => <Chip key={name} on={types.includes(name)} onClick={() => show({ types: types.includes(name) ? types.filter((type) => type !== name) : [...types, name] })}>{name}</Chip>)}</div>}
+      {where === 'notes' && known.length > 0 && <div className="wa-bar wa-chips"><Chip on={types.length === 0} onClick={() => show({ types: [] })}>All types</Chip>{known.map(({ name }) => <Chip key={name} on={types.includes(name)} onClick={() => show({ types: types.includes(name) ? types.filter((type) => type !== name) : [...types, name] })}>{name}</Chip>)}</div>}
       {where === 'notes' ? <Notes key={`${query}|${mode}|${types.join()}`} query={query} mode={mode} types={types} /> : where === 'files' ? <Files query={query} /> : <Web query={query} />}
     </div>
   );

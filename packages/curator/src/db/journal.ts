@@ -63,9 +63,9 @@ export function insertJournalEvent(db: Database.Database, e: JournalEventInsert)
   `).run(e);
 }
 
-/** When an action was last recorded, journaled or not; null when it never was. */
-export function lastRecorded(db: Database.Database, action: string): string | null {
-  return db.prepare('SELECT MAX(ts) FROM journal_events WHERE action = ? AND dry_run = 0').pluck().get(action) as string | null;
+/** When an action was last recorded, journaled or not, and what it said; undefined when it never was. */
+export function lastRecorded(db: Database.Database, action: string): { ts: string; detail: string } | undefined {
+  return db.prepare<[string], { ts: string; detail: string }>('SELECT ts, detail FROM journal_events WHERE action = ? AND dry_run = 0 ORDER BY ts DESC, id DESC LIMIT 1').get(action);
 }
 
 /** Everything not yet journaled, oldest first. Dry-run events are never journaled. */

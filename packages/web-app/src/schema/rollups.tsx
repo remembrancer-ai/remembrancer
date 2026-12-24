@@ -20,7 +20,7 @@ export function shortName(label: string, taken: readonly string[]): string {
 
 /** What a figure counts, in words. */
 export function rollupWords(rollup: Rollup, relation: Relation | undefined): string {
-  const of = relation ? `${relation.filter?.types?.join(' or ') ?? 'notes'} ${relation.direction === 'incoming' ? `whose ${relation.field} is this note` : `named in ${relation.field}`}` : rollup.relation;
+  const of = relation ? `${relation.filter?.types?.join(' or ') ?? 'notes'} ${relation.direction === 'incoming' ? `whose ${relation.field} is this node` : `named in ${relation.field}`}` : rollup.relation;
   const { metric } = rollup;
   if (metric.op === 'count') return `How many ${of}`;
   if (metric.op === 'percentage') {
@@ -76,19 +76,19 @@ function NewRollup({ type, onClose }: { type: TypeDetail; onClose: () => void })
       const metric: Metric = what === 'count' ? { op: 'count' } : what === 'percentage' ? { op: 'percentage', matching_filter: { fields: { [chosen!.name]: { eq: chosen!.type === 'boolean' ? wanted === 'true' : wanted } } } } : { op: what, field: chosen!.name, date_mode: 'calendar_date' };
       const rollup: Rollup = { name: shortName(label, rollups.map(({ name }) => name)), relation: relation.name, label: label.trim(), metric };
       const { data } = await engine.run<Changed>('update-schema', { name: type.name, expected_relationship_views_hash: type.relationship_views_hash, relationship_views: { version: 1, relations: same ? relations : [...relations, relation], rollups: [...rollups, rollup] } }).catch((failure: unknown) => { throw new Error(schemaTrouble(failure)); });
-      wrote(`“${label.trim()}” is worked out for every ${type.name} now.`, data.operation_id);
+      wrote(`Added “${label.trim()}” to every ${type.name}.`, data.operation_id);
       onClose();
     });
   };
   return (
     <Dialog title={`A figure for each ${type.name}`} onClose={onClose} keep={busy}>
       <form className="wa-form" onSubmit={save}>
-        <label><span>Look at notes of the type</span><select className="wa-select" value={other} onChange={(event) => { setOther(event.target.value); setVia(''); setField(''); }}><option value="">Pick one</option>{rows.filter((row) => row.has_schema && (row.claim_count ?? 0) > 0).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
-        {other && from.data && (pointing.length === 0 ? <p>No field of {other} links to a {type.name}.</p> : <label><span>That name this {type.name} in</span><select className="wa-select" value={link} onChange={(event) => setVia(event.target.value)}>{pointing.map((candidate) => <option key={candidate.name}>{candidate.name}</option>)}</select></label>)}
-        <label><span>And show</span><select className="wa-select" value={what} onChange={(event) => { setWhat(event.target.value as What); setField(''); }}><option value="count">How many there are</option><option value="percentage">What share has a value</option><option value="min">The first date</option><option value="max">The last date</option></select></label>
-        {what !== 'count' && other && from.data && (choices.length === 0 ? <p>{other} has no {what === 'percentage' ? 'field with choices' : 'date field'}.</p> : <label><span>Of the field</span><select className="wa-select" value={chosen?.name ?? ''} onChange={(event) => setField(event.target.value)}>{choices.map((candidate) => <option key={candidate.name}>{candidate.name}</option>)}</select></label>)}
-        {what === 'percentage' && values.length > 0 && <label><span>With the value</span><select className="wa-select" value={wanted} onChange={(event) => setValue(event.target.value)}>{values.map((option) => <option key={option}>{option}</option>)}</select></label>}
-        <label><span>Call it</span><input className="wa-input" required maxLength={80} value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Tasks done" /></label>
+        <label><span>Linked type</span><select className="wa-select" value={other} onChange={(event) => { setOther(event.target.value); setVia(''); setField(''); }}><option value="">Pick one</option>{rows.filter((row) => row.has_schema && (row.claim_count ?? 0) > 0).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
+        {other && from.data && (pointing.length === 0 ? <p>No field of {other} links to a {type.name}.</p> : <label><span>Linked through the field</span><select className="wa-select" value={link} onChange={(event) => setVia(event.target.value)}>{pointing.map((candidate) => <option key={candidate.name}>{candidate.name}</option>)}</select></label>)}
+        <label><span>Show</span><select className="wa-select" value={what} onChange={(event) => { setWhat(event.target.value as What); setField(''); }}><option value="count">How many there are</option><option value="percentage">Share with a value</option><option value="min">The first date</option><option value="max">The last date</option></select></label>
+        {what !== 'count' && other && from.data && (choices.length === 0 ? <p>{other} has no {what === 'percentage' ? 'field with choices' : 'date field'}.</p> : <label><span>Field</span><select className="wa-select" value={chosen?.name ?? ''} onChange={(event) => setField(event.target.value)}>{choices.map((candidate) => <option key={candidate.name}>{candidate.name}</option>)}</select></label>)}
+        {what === 'percentage' && values.length > 0 && <label><span>Value</span><select className="wa-select" value={wanted} onChange={(event) => setValue(event.target.value)}>{values.map((option) => <option key={option}>{option}</option>)}</select></label>}
+        <label><span>Name</span><input className="wa-input" required maxLength={80} value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Tasks done" /></label>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !ready}>{busy ? 'Saving…' : 'Add figure'}</Button></div>
       </form>
@@ -108,17 +108,17 @@ export function Rollups({ type }: { type: TypeDetail }) {
     relationship_views: { version: 1, relations: relations.map(({ definition }) => definition), rollups: rollups.map(({ definition }) => definition).filter((rollup) => rollup.name !== gone.name) },
   });
   return (
-    <Section title="Figures from linked notes" actions={<Button icon="plus" onClick={() => setAdding(true)}>Add…</Button>}>
-      {rollups.length === 0 && <Quiet>None. A figure looks at the notes that point at each {type.name}, such as how many there are or what share is done. Chat and boards can use it.</Quiet>}
+    <Section title="Figures from linked nodes" actions={<Button icon="plus" onClick={() => setAdding(true)}>Add…</Button>}>
+      {rollups.length === 0 && <Quiet>None yet. A figure sums up the nodes linked to each {type.name}, such as how many there are or what share is done.</Quiet>}
       {rollups.map(({ definition, state, unit }) => (
         <div key={definition.name}>
-          <Row title={definition.label || definition.name} note={<>{rollupWords(definition, relations.find((relation) => relation.definition.name === definition.relation)?.definition)}{state !== 'valid' && ' · names a field or type that is gone'}</>}>
+          <Row title={definition.label || definition.name} note={<>{rollupWords(definition, relations.find((relation) => relation.definition.name === definition.relation)?.definition)}{state !== 'valid' && ' · uses a deleted field or type'}</>}>
             {state === 'valid' && <Button pressed={open === definition.name} onClick={() => setOpen(open === definition.name ? null : definition.name)}>{open === definition.name ? 'Hide' : 'Show'}</Button>}<Button icon="trash" label="Remove" onClick={() => setRemoving(definition)} /></Row>
           {open === definition.name && <Figures type={type.name} rollup={definition} unit={unit} />}
         </div>
       ))}
       {adding && <NewRollup type={type} onClose={() => setAdding(false)} />}
-      {removing && <ConfirmChange title={`Remove “${removing.label || removing.name}”?`} action="Remove" said="Figure removed." nothing="No note changes. Boards that show it stop doing so." args={without(removing)} onClose={() => setRemoving(null)} />}
+      {removing && <ConfirmChange title={`Remove “${removing.label || removing.name}”?`} action="Remove" said="Figure removed." nothing="No nodes change. Boards stop showing it." args={without(removing)} onClose={() => setRemoving(null)} />}
     </Section>
   );
 }

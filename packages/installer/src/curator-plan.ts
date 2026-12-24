@@ -90,16 +90,16 @@ export async function chooseJournalType(prompter: Prompter, typeNames: readonly 
       async ask() {
         const choice = await prompter.select<string>({
           id: 'curator.journal_type',
-          message: 'If you install Curator (a later step), it keeps a journal of what it does, one note a month. Which kind of note should that be?',
+          message: 'If you install Curator (a later step), it keeps a journal of what it does, one note a month. Which type should those notes have?',
           options: [
-            ...(typeNames.includes(proposed) ? [] : [{ value: proposed, label: proposed, hint: 'a new kind; Curator creates it when it first writes' }]),
-            ...typeNames.map(name => ({ value: name, label: name, hint: 'a kind your notes already have' })),
-            { value: other, label: 'Another new kind…' },
+            ...(typeNames.includes(proposed) ? [] : [{ value: proposed, label: proposed, hint: 'a new type; Curator creates it when it first writes' }]),
+            ...typeNames.map(name => ({ value: name, label: name, hint: 'a type your notes already have' })),
+            { value: other, label: 'Another new type…' },
           ],
           initialValue: proposed,
         });
         if (choice !== other) return choice;
-        return prompter.text({ id: 'curator.journal_type', message: 'Name for the new kind of journal note:' });
+        return prompter.text({ id: 'curator.journal_type', message: 'Name for the new journal note type:' });
       },
       defaultValue: () => proposed,
     })).trim();

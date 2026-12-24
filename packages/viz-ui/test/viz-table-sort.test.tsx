@@ -151,6 +151,58 @@ describe('table sort (#393)', () => {
     expect(screen.getByRole('note').textContent).toBe('Sorted by status within the 3 loaded rows, not all 40.');
   });
 
+  describe('a view Engine sorted by a field, as chat asks for it', () => {
+    const BY_STATUS: VizSpec = { ...NEWEST, query: { types: ['task'], sort_by: 'status', sort_order: 'desc', limit: 50 }, column_sort: { field: 'status', order: 'desc' } };
+    const BY_DUE: VizSpec = { ...NEWEST, query: { types: ['task'], sort_by: 'due', limit: 50 }, display_fields: ['due'], column_sort: { field: 'due', order: 'asc' } };
+    const due = (id: string, title: string, day: string): VizRow => ({ ...row(id, title, ''), fields: { due: day } });
+    const LOADED = 'Sorted by due within the 2 loaded rows, not all 40.';
+    const note = () => screen.queryByRole('note')?.textContent ?? null;
+    beforeEach(() => { data.total = 40; data.rows = [due('n1', 'Bravo', '2026-12-24'), due('n2', 'Alpha', '2026-12-29')]; });
+
+    it('says nothing about loaded rows while they are the first of the whole result', () => {
+      renderHost(BY_DUE);
+      expect(note()).toBeNull();
+      expect(arrowOn()).toEqual(['due sorted ascending']);
+      cleanup();
+      renderHost({ ...BY_DUE, query: { ...BY_DUE.query, sort_order: 'desc' } }); // the query's other way round
+      expect(note()).toBe(LOADED);
+    });
+
+    it('says so in a search, which Engine ranks by relevance, however the rows came back', () => {
+      data.ranked = true;
+      renderHost({ ...BY_DUE, query: { ...BY_DUE.query, query: 'budget' } });
+      expect(note()).toBe(LOADED);
+    });
+
+    it("says so for a status or a priority, which Engine sorts by spelling, even when the loaded rows look right", () => {
+      data.rows = [row('n1', 'Alpha', 'done'), row('n2', 'Bravo', 'done')];
+      renderHost(BY_STATUS);
+      expect(note()).toBe('Sorted by status within the 2 loaded rows, not all 40.');
+      cleanup();
+      data.rows = [{ ...due('n1', 'Alpha', ''), fields: { due: 'high' } }, { ...due('n2', 'Bravo', ''), fields: { due: 'high' } }];
+      renderHost(BY_DUE);
+      expect(note()).toBe(LOADED);
+    });
+
+    it('turning the column round turns the query with it, so the other end of the result loads', () => {
+      data.rows = NEWEST_FIRST;
+      const { last } = renderHost(BY_STATUS);
+      fireEvent.click(header('status'));
+      expect(last().column_sort).toEqual({ field: 'status', order: 'asc' });
+      expect(last().query).toEqual({ ...BY_STATUS.query, sort_order: 'asc' });
+      // Another column sorts what is loaded, as it does everywhere.
+      fireEvent.click(header('Name'));
+      expect(last().query).toMatchObject({ sort_by: 'title' });
+      expect(last().column_sort).toBeUndefined();
+    });
+
+    it('a board sorted by a field checks none of the Sort menu, which has no name for it', () => {
+      renderHost({ ...BY_STATUS, kind: 'kanban', column_sort: undefined });
+      fireEvent.click(screen.getByTitle('Sort'));
+      expect(screen.getAllByRole('menuitemradio').filter((b) => b.getAttribute('aria-checked') === 'true')).toEqual([]);
+    });
+  });
+
   it('no note for a server sort, or for a column sort over every row', () => {
     data.total = 40;
     renderHost(NEWEST);

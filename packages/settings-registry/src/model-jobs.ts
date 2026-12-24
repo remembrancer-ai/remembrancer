@@ -91,7 +91,7 @@ const wikiStage = (stage: string): Pick<ModelJob, 'maxTokensKeys' | 'reasoningKe
   maxTokensKeys: [`${stage}MaxTokens`],
   reasoningKeys: [`${stage}ReasoningEffort`, `${stage}ReasoningBudget`],
 });
-const extractionOff = off('extractionEnabled', 'attachments are read only by the free local extractors');
+const extractionOff = off('extractionEnabled', 'attachments are read only by the free readers');
 
 /** Vision with `visionProvider` other than `model` runs on a fixed model, not `visionModel`. */
 function visionFixed(settings: Settings): Fixed | null {
@@ -101,75 +101,75 @@ function visionFixed(settings: Settings): Fixed | null {
 
 export const MODEL_JOBS: readonly ModelJob[] = [
   { job: 'wiki-planning', domain: 'curator', label: 'Wiki planning', key: 'wikiPlanningModel', ...wikiStage('wikiPlanning'),
-    does: 'Plans a wiki\'s pages, repairs a plan, settles a page\'s scope, and proposes topic wikis.' },
+    does: 'Decides which pages a wiki has and what each covers, and suggests topic wikis.' },
   { job: 'wiki-pages', domain: 'curator', label: 'Wiki pages', key: 'wikiPageModel', ...wikiStage('wikiPage'),
-    does: 'Writes a wiki\'s sub-pages and checks them against their rules.' },
+    does: 'Writes a wiki\'s pages, apart from its home.' },
   { job: 'wiki-home', domain: 'curator', label: 'Wiki homes and dossiers', key: 'wikiHomeModel', ...wikiStage('wikiHome'),
     does: 'Writes a wiki\'s home page, and every dossier.' },
   { job: 'topic-refresh-check', domain: 'curator', label: 'Topic refresh check', key: 'topicEarlyRefreshAssessmentModel',
     maxTokensKeys: ['topicEarlyRefreshAssessmentMaxTokens'], reasoningKeys: CURATOR_REASONING,
-    inactiveWhen: off('topicEarlyRefreshEnabled', 'topic wikis are rebuilt on their schedule only'),
-    does: 'Decides whether new web results matter enough to rebuild a topic wiki early.' },
+    inactiveWhen: off('topicEarlyRefreshEnabled', 'topic wikis are refreshed on their schedule only'),
+    does: 'Judges whether something new on the web is worth refreshing a topic wiki early.' },
   { job: 'memory-sweep', domain: 'curator', label: 'Memories from notes', key: 'memorySweepModel',
     maxTokensKeys: ['memorySweepMaxTokens'], reasoningKeys: CURATOR_REASONING,
-    does: 'Draws memories from notes, nightly and in extract-memories runs, and names who memories are about (guess-memory-subjects).' },
+    does: 'Finds facts in your notes, every night and when you ask, and works out who they are about.' },
   { job: 'conversation-sweep', domain: 'curator', label: 'Memories from chats', key: 'conversationSweepModel',
     maxTokensKeys: ['conversationSweepMaxTokens'], reasoningKeys: CURATOR_REASONING,
-    inactiveWhen: off('conversationSweepEnabled', 'no memories are drawn from chats'),
-    does: 'Draws memories from finished chats.' },
+    inactiveWhen: off('conversationSweepEnabled', 'no facts are collected from your chats'),
+    does: 'Finds facts in finished chats.' },
   { job: 'conversation-capture', domain: 'curator', label: 'Notes from chats', key: 'conversationCaptureModel',
     maxTokensKeys: ['conversationCapturePlannerMaxTokens', 'conversationCaptureComposerMaxTokens'], reasoningKeys: CURATOR_REASONING,
-    inactiveWhen: s => s.conversationCaptureMode === 'off' ? 'conversationCaptureMode is off, so no notes are written from chats' : null,
-    does: 'Plans and writes notes from finished chats.' },
-  { job: 'conversation-capture-coverage', domain: 'curator', label: 'Notes from chats: coverage check',
+    inactiveWhen: s => s.conversationCaptureMode === 'off' ? 'conversationCaptureMode is off, so nothing is saved from your chats' : null,
+    does: 'Decides what is worth saving from a chat, and writes it.' },
+  { job: 'conversation-capture-coverage', domain: 'curator', label: 'Notes from chats: spotting repeats',
     key: 'conversationCaptureCoverageModel', maxTokensKeys: ['conversationCaptureCoverageMaxTokens'], reasoningKeys: CURATOR_REASONING,
-    inactiveWhen: s => s.conversationCaptureMode === 'off' ? 'conversationCaptureMode is off, so no notes are written from chats' : null,
-    does: 'Checks whether a note already covers what a chat would add.' },
+    inactiveWhen: s => s.conversationCaptureMode === 'off' ? 'conversationCaptureMode is off, so nothing is saved from your chats' : null,
+    does: 'Checks whether your notes already say what a chat would add.' },
   { job: 'memory-check', domain: 'curator', label: 'Checking memories', key: 'memoryCheckModel',
     reasoningKeys: CURATOR_REASONING,
     inactiveWhen: off('memoryCheckEnabled', 'memories are checked only when you ask (check-memories)'),
-    does: 'Names the memories a new note bears on, and checks memories against their sources and the newest notes, nightly and in check-memories runs.' },
-  { job: 'note-typing', domain: 'curator', label: 'Typing notes', key: 'orgSweepModel',
+    does: 'Checks memories against where they came from and your newest notes, every night and when you ask.' },
+  { job: 'note-typing', domain: 'curator', label: 'Giving nodes a type', key: 'orgSweepModel',
     maxTokensKeys: ['orgSweepMaxTokens'], reasoningKeys: CURATOR_REASONING,
-    does: 'Gives untyped notes a type, nightly and in type-notes runs.' },
+    does: 'Chooses a type for nodes that have none, every night and when you ask.' },
   { job: 'field-guess', domain: 'curator', label: 'Filling fields', key: 'fieldGuessModel',
     maxTokensKeys: ['fieldGuessMaxTokens'], reasoningKeys: CURATOR_REASONING,
-    does: 'Fills empty fields, nightly and in fill-fields runs.' },
+    does: 'Fills empty fields, every night and when you ask.' },
   { job: 'journal', domain: 'curator', label: 'Journal summaries', key: 'journalModel',
     reasoningKeys: CURATOR_REASONING,
     inactiveWhen: off('journalEnabled', 'no journal entries are written'),
     does: 'Writes the opening lines of each Curator journal entry.' },
 
   { job: 'memory-merging', domain: 'engine', label: 'Merging memories', key: 'memoryConsolidationModel',
-    does: 'Decides, as a memory is saved, whether it repeats, updates or contradicts one already kept. Where the nightly memory check runs, only for what you say yourself.' },
+    does: 'Decides whether a new memory repeats, updates or contradicts one you have. With the nightly memory check on, it does this only for what you say yourself.' },
   { job: 'images', domain: 'engine', label: 'Reading images', key: 'visionModel',
     inactiveWhen: extractionOff, fixedWhen: settings => visionFixed(settings),
-    does: 'Reads the text and content of images in notes.' },
+    does: 'Reads the text in pictures and describes them.' },
   { job: 'scanned-pdfs', domain: 'engine', label: 'Reading scanned PDFs', key: 'visionModel',
     inactiveWhen: extractionOff,
     fixedWhen: (settings, resolved) => visionFixed(settings)
       ?? (resolved !== null && !pdfInputOf(resolved.provider)
         ? { model: GEMINI, replaces: `${providerName(resolved.provider)} takes no PDFs, so scanned PDFs go to Gemini` }
         : null),
-    does: 'Reads PDFs with no text layer. A vision model whose provider takes no PDFs hands them to Gemini.' },
+    does: 'Reads PDFs that are pictures of pages. If the model\'s provider takes no PDFs, Gemini reads them.' },
   { job: 'audio', domain: 'engine', label: 'Transcribing audio', key: null,
     inactiveWhen: extractionOff, fixedWhen: () => ({ model: DEEPGRAM }),
-    does: 'Transcribes audio attachments.' },
+    does: 'Turns recordings into text.' },
   { job: 'embeddings', domain: 'engine', label: 'Search embeddings', key: null, fixedWhen: () => ({ model: EMBEDDER }),
-    does: 'Embeds notes and memories for search, on this machine.' },
+    does: 'Lets search find nodes and memories by meaning. It runs on this computer.' },
   { job: 'merge-scores', domain: 'engine', label: 'Scoring merges (trial)', key: null, fixedWhen: () => ({ model: MERGE_SCORER }),
     inactiveWhen: s => s.memoryMergeScores === 'record' ? null : 'memoryMergeScores is off, so merge decisions are not scored',
-    does: 'Scores each memory merge decision on this machine and records the score beside the verdict; it decides nothing (#775).' },
+    does: 'Scores each decision to merge memories, on this computer. It decides nothing (#775).' },
 
   { job: 'chat-replies', domain: 'chat', label: 'Chat replies', key: 'defaultModel',
     withoutKey: 'it uses the default model, or else the first enabled model it has a key for',
-    does: 'Answers in chat. A conversation can pick another model.' },
+    does: 'Answers your chats, unless you pick another model in one.' },
   { job: 'chat-titles', domain: 'chat', label: 'Chat titles', key: 'titleModel',
     withoutKey: 'titles are made from the first message',
-    does: 'Titles a conversation after its first exchange.' },
-  { job: 'board-requests', domain: 'chat', label: 'Board requests', key: 'vizModel',
+    does: 'Names a chat after its first answer.' },
+  { job: 'board-requests', domain: 'chat', label: 'Describe a view', key: 'vizModel',
     withoutKey: 'the board composer reports an error',
-    does: 'Turns a plain-language board request into a view.' },
+    does: 'Turns a request in plain words into a view or a board.' },
 ];
 
 const providerInfo = (provider: string) =>
@@ -305,7 +305,7 @@ function rowFor(job: ModelJob, input: ModelJobInput): ModelJobRow {
     return { ...base, ref, source: 'fixed', model: asModel(fixed.model), ...extras(inactive) };
   }
   const clientDependent = job.withoutKey !== undefined && resolved.model !== null
-    ? `the chat app runs it only with ${withArticle(providerName(resolved.model.provider))} key; without one, ${job.withoutKey}`
+    ? `chat needs ${withArticle(providerName(resolved.model.provider))} key for it; without one, ${job.withoutKey}`
     : undefined;
   return {
     ...base, ref, source,

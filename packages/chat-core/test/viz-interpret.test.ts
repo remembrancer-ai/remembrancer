@@ -154,7 +154,7 @@ describe('a described view is checked against the vault (#890)', () => {
   it("a sort by one of the type's fields is the view's own sort, not an error", async () => {
     const raw = (kind: string) => JSON.stringify({ ...GOOD_SPEC, kind, query: { types: ['task'], sort_by: 'due', sort_order: 'desc' } });
     const got = await interpretVizSpec({ text: 'x', vocab: VOCAB, model: modelReturning(raw('table')) });
-    expect(got).toMatchObject({ ok: true, spec: { query: { types: ['task'] }, column_sort: { field: 'due', order: 'desc' } } });
+    expect(got).toMatchObject({ ok: true, spec: { query: { types: ['task'], sort_by: 'due', sort_order: 'desc' }, column_sort: { field: 'due', order: 'desc' } } });
     // A table keeps the sort only while its column is shown, so it is shown (Codex, #895).
     const sorted = interpretedSpec({ ...GOOD_SPEC, kind: 'table', query: { types: ['task'], sort_by: 'size' }, display_fields: ['status'] }, V);
     expect(sorted).toMatchObject({ value: { display_fields: ['status', 'size'], column_sort: { field: 'size', order: 'asc' } } });
@@ -163,9 +163,13 @@ describe('a described view is checked against the vault (#890)', () => {
     // However the type is written (Codex, #895).
     const cased = interpretedSpec({ ...GOOD_SPEC, kind: 'table', query: { types: ['Task'], sort_by: 'due' } }, V);
     expect(cased).toMatchObject({ value: { query: { types: ['task'] }, column_sort: { field: 'due', order: 'asc' } } });
-    // A kanban has no such order.
+    // A kanban has no column sort: Engine orders the cards in its columns.
     const kanban = await interpretVizSpec({ text: 'x', vocab: VOCAB, model: modelReturning(raw('kanban')) });
-    expect(kanban).toMatchObject({ ok: false, error: expect.stringContaining('sort_by must be one of') });
+    expect(kanban).toMatchObject({ ok: true, spec: { query: { sort_by: 'due', sort_order: 'desc' } } });
+    expect(kanban.ok && kanban.spec.column_sort).toBeUndefined();
+    // A field the type doesn't have is an error, which the model gets one chance to correct.
+    expect(interpretedSpec({ ...GOOD_SPEC, kind: 'table', query: { types: ['task'], sort_by: 'deadline' } }, V))
+      .toMatchObject({ error: expect.stringContaining('sort_by must be one of') });
   });
 
   describe('a view of several types (Codex, #895)', () => {
@@ -219,7 +223,8 @@ describe('a described view is checked against the vault (#890)', () => {
       expect(pin({ types: Array.from({ length: 9 }, () => 'task') })).toEqual({ error: 'add_from_query: a view can show at most 8 types' });
       expect(pin({ types: ['book'] })).toEqual({ error: 'add_from_query: there is no type "book": the types are task, project' });
       expect(pin({ types: ['Task'], fields: { project: { includes: 'Atlas' } } })).toMatchObject({ value: { ops: [{ query: { types: ['task'], fields: { project: { contains: 'Atlas' } } } }] } });
-      expect(plan({ op: 'add_viz', spec: { ...spec(['task'], {}), query: { types: ['task'], sort_by: 'due' } } })).toMatchObject({ value: { ops: [{ spec: { column_sort: { field: 'due', order: 'asc' }, display_fields: ['due'] } }] } });
+      expect(plan({ op: 'add_viz', spec: { ...spec(['task'], {}), query: { types: ['task'], sort_by: 'due' } } }))
+        .toMatchObject({ value: { ops: [{ spec: { query: { sort_by: 'due' }, column_sort: { field: 'due', order: 'asc' } } }] } });
     });
   });
 

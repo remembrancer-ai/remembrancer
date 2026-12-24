@@ -33,16 +33,16 @@ describe('MergeNotes', () => {
   it('says what will happen, and merges only when asked', async () => {
     await show({ gains: ['company', 'tags'], types: ['client'], moved: { memories: 4, board_links: 1, conversation_links: 0, transcripts: 0 } });
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Merge “Beta” into “Alpha”?');
-    for (const line of ['“Beta” is removed, and “Alpha” stays.', '2 notes that link to it will link to “Alpha”.', 'Its text is added to “Alpha”.',
+    for (const line of ['“Beta” is removed, and “Alpha” stays.', '2 nodes that link to it will link to “Alpha”.', 'Its text is added to “Alpha”.',
       '“Alpha” also gets its company and tags.', '“Alpha” also gets the type client.',
       '“Alpha” gets the alias “Beta”, so the old name still finds it.', '4 memories and 1 board link move to “Alpha”.', 'and 1 more']) expect(text()).toContain(line);
     expect(api.merge).not.toHaveBeenCalled();
 
-    await press('Merge notes');
+    await press('Merge nodes');
     expect(api.merge).toHaveBeenCalledWith([]);
     expect(on.busy.mock.calls).toEqual([[true], [false]]);
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('“Beta” is now part of “Alpha”');
-    expect(text()).toContain('2 notes now link to “Alpha”.');
+    expect(text()).toContain('2 nodes now link to “Alpha”.');
     await press('Open “Alpha”');
     expect(on.open).toHaveBeenCalled();
   });
@@ -55,7 +55,7 @@ describe('MergeNotes', () => {
     fireEvent.click(radios[1]!);
     fireEvent.click(radios[3]!);
     fireEvent.click(radios[2]!);
-    await press('Merge notes');
+    await press('Merge nodes');
     expect(api.merge).toHaveBeenCalledWith(['date']);
   });
 
@@ -63,11 +63,11 @@ describe('MergeNotes', () => {
     await show({ wiki: { links_left: 1, moved: [], removed: [
       { id: 'h', title: 'Beta Wiki', path: 'h', pinned: false, own_text: false }, { id: 't', title: 'Beta — Timeline', path: 't', pinned: true, own_text: true }] } });
     expect(text()).toContain('Wiki pages that are deleted');
-    expect(text()).toContain('Refresh it afterwards to take in the notes from “Beta”.');
+    expect(text()).toContain('Rebuild it afterwards to include what “Beta” had.');
     const items = screen.getAllByRole('listitem').map(item => item.textContent);
     expect(items).toContain('Beta Wiki');
-    expect(items).toContain('Beta — Timeline (pinned and has text of its own outside the generated sections)');
-    expect(text()).toContain('1 note links to one of these pages. Those links will lead nowhere.');
+    expect(items).toContain('Beta — Timeline (pinned and has text outside the generated sections)');
+    expect(text()).toContain('1 node links to one of these pages. Those links will stop working.');
   });
 
   it('says a project\'s wiki that moves has to be set up again, and nothing of the kind for a dossier', async () => {
@@ -86,36 +86,36 @@ describe('MergeNotes', () => {
     await act(async () => {});
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Can\'t merge “Beta” into “Alpha”');
     expect(screen.getByRole('alert').textContent).toContain('has a change Engine has not read yet');
-    expect(screen.queryByRole('button', { name: 'Merge notes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Merge nodes' })).toBeNull();
     await press('Check again');
-    expect(screen.getByRole('button', { name: 'Merge notes' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Merge nodes' })).toBeTruthy();
   });
 
   it('checks again when a note changed under it, and keeps the form after a refusal', async () => {
     await show();
     api.merge.mockRejectedValueOnce(new NotesChanged());
-    await press('Merge notes');
+    await press('Merge nodes');
     expect(api.preview).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('alert').textContent).toContain('Something changed since this was checked');
     api.merge.mockRejectedValueOnce(new Error('Validation failed.'));
-    await press('Merge notes');
+    await press('Merge nodes');
     expect(screen.getByRole('alert').textContent).toBe('Validation failed.');
-    expect(screen.getByRole('button', { name: 'Merge notes' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Merge nodes' })).toBeTruthy();
   });
 
   it('does not claim a result when no answer came', async () => {
     await show();
     api.merge.mockRejectedValueOnce(new MergeUnsure());
-    await press('Merge notes');
+    await press('Merge nodes');
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Did the merge go through?');
     expect(text()).toContain('If “Beta” is gone from your vault, it did.');
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Merge notes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Merge nodes' })).toBeNull();
   });
 
   it('undoes the merge, and says what stays', async () => {
     await show({ moved: { memories: 1, board_links: 0, conversation_links: 0, transcripts: 0 } });
-    await press('Merge notes');
+    await press('Merge nodes');
     await press('Undo');
     expect(api.undo).toHaveBeenCalledWith('op', false);
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('The merge is undone');
@@ -124,10 +124,10 @@ describe('MergeNotes', () => {
 
   it('asks before an undo that would leave changed notes behind', async () => {
     await show();
-    await press('Merge notes');
+    await press('Merge nodes');
     api.undo.mockResolvedValueOnce({ undone: false, changed: ['Projects/Alpha.md'] }).mockResolvedValueOnce({ undone: true, changed: ['Projects/Alpha.md', 'Log.md'] });
     await press('Undo');
-    expect(text()).toContain('Changed since the merge: Projects/Alpha.md. Undoing now leaves that note as it is and puts everything else back. It can only be undone once.');
+    expect(text()).toContain('Changed since the merge: Projects/Alpha.md. Undoing now leaves that node as it is and puts everything else back. It can only be undone once.');
     await press('Undo the rest');
     expect(api.undo).toHaveBeenLastCalledWith('op', true);
     // What the undo says it left, not what the check had named.

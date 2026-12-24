@@ -18,8 +18,8 @@ it.each(['GUARD_CONFLICT', 'INVALID_ARGUMENT', 'REQUEST_CONFLICT'])('clears defi
     onPersist={async value => { persisted.push(value); }} onClose={() => {}} onInspect={() => {}} />);
   fireEvent.click(await screen.findByText('Rebuild page'));
   await waitFor(() => expect(persisted.at(-1)).toBeNull());
-  expect(screen.getByRole('alert').textContent).toMatch(/preview again/i);
-  expect(screen.queryByText('Retry same request')).toBeNull();
+  expect(screen.getByRole('alert').textContent).toMatch(/close this and try again/i);
+  expect(screen.queryByText('Try again')).toBeNull();
   expect(screen.queryByText('Rebuild page')).toBeNull();
 });
 it.each(['FORBIDDEN', 'READINESS_UNAVAILABLE', 'SHUTTING_DOWN'])('clears a first-attempt %s rejection and reopens with a fresh preview', async code => {
@@ -32,10 +32,10 @@ it.each(['FORBIDDEN', 'READINESS_UNAVAILABLE', 'SHUTTING_DOWN'])('clears a first
       else if (saved === expectedId) saved = null;
     }} onClose={() => {}} onInspect={() => {}} />);
   fireEvent.click(await screen.findByText('Rebuild page'));
-  await screen.findByText(/This request was rejected/);
+  await screen.findByText(/turned this down/);
   expect(saved).toBeNull();
-  expect(screen.getByRole('alert').textContent).toMatch(/preview again/i);
-  expect(screen.queryByText('Retry same request')).toBeNull();
+  expect(screen.getByRole('alert').textContent).toMatch(/close this and try again/i);
+  expect(screen.queryByText('Try again')).toBeNull();
   expect(screen.queryByText('Check status now')).toBeNull();
   expect(screen.queryByText('Rebuild page')).toBeNull();
   view.unmount();
@@ -61,7 +61,7 @@ it.each(['FORBIDDEN', 'READINESS_UNAVAILABLE', 'SHUTTING_DOWN'].flatMap(code => 
       else if (saved === expectedId) saved = null;
     }} onClose={() => {}} onInspect={() => {}} />);
   fireEvent.click(await screen.findByText('Rebuild page'));
-  fireEvent.click(await screen.findByText('Retry same request'));
+  fireEvent.click(await screen.findByText('Try again'));
   await waitFor(() => expect(execute).toHaveBeenCalledTimes(2));
   const submittedId = execute.mock.calls[0]![0].request_id;
   if (closed) view.unmount();
@@ -69,7 +69,7 @@ it.each(['FORBIDDEN', 'READINESS_UNAVAILABLE', 'SHUTTING_DOWN'].flatMap(code => 
   expect(saved).toBe(submittedId);
   expect(execute.mock.calls[1]![0].request_id).toBe(submittedId);
   if (!closed) {
-    expect(screen.getByText('Retry same request')).toBeTruthy();
+    expect(screen.getByText('Try again')).toBeTruthy();
     expect(screen.getByText('Check status now')).toBeTruthy();
     expect(screen.queryByText('Rebuild page')).toBeNull();
   }
@@ -108,7 +108,7 @@ it('previews free, persists identity before one confirmation, and shows both gen
   await screen.findByText('Home refreshed');
   expect(events).toEqual(['persist', 'send']);
   expect(api.execute).toHaveBeenCalledTimes(1);
-  expect(screen.getByText('Token usage unavailable')).toBeTruthy();
+  expect(document.body.textContent).not.toContain('tokens in'); // no count to show
   fireEvent.click(screen.getByText('Show the previous build'));
   expect(inspect).toHaveBeenCalledWith('old', 'home');
 });
@@ -118,7 +118,7 @@ it.each([Error('lost'), new HomeRefreshError('REFRESH_UNAVAILABLE')])('retries a
   const props = { api, expectedNamespace: 'vault', onPersist: vi.fn(async () => {}), onClose: vi.fn(), onInspect: vi.fn() };
   const view = render(<HomeRefresh {...props} outputRevisionId="old" />);
   fireEvent.click(await screen.findByText('Rebuild page'));
-  fireEvent.click(await screen.findByText('Retry same request'));
+  fireEvent.click(await screen.findByText('Try again'));
   await screen.findByText('Home refreshed');
   expect(execute.mock.calls[0]?.[0]).toEqual(execute.mock.calls[1]?.[0]);
   view.unmount();
@@ -161,7 +161,7 @@ it('clears an identity when persistence fails before submission', async () => {
   render(<HomeRefresh api={api} outputRevisionId="old" expectedNamespace="vault"
     onPersist={persist} onClose={() => {}} onInspect={() => {}} />);
   fireEvent.click(await screen.findByText('Rebuild page'));
-  await screen.findByText(/request was not submitted/i);
+  await screen.findByText(/Nothing was started/);
   expect(api.execute).not.toHaveBeenCalled();
   expect(persist).toHaveBeenLastCalledWith(null, (persist.mock.calls[0]![0] as { request_id: string }).request_id);
 });
@@ -190,10 +190,10 @@ it.each(['closed', 'failed'])('retains an ambiguously submitted identity when re
   const view = render(<HomeRefresh api={api} outputRevisionId="old" expectedNamespace="vault"
     onPersist={persist} onClose={() => {}} onInspect={() => {}} />);
   fireEvent.click(await screen.findByText('Rebuild page'));
-  fireEvent.click(await screen.findByText('Retry same request'));
+  fireEvent.click(await screen.findByText('Try again'));
   await waitFor(() => expect(writes).toBe(2));
   if (mode === 'closed') { view.unmount(); await act(async () => release()); }
-  else await screen.findByText(/Submission was not confirmed/);
+  else await screen.findByText(/No answer came back/);
   expect(api.execute).toHaveBeenCalledTimes(1);
   expect(persist).toHaveBeenCalledTimes(2);
 });
@@ -203,9 +203,9 @@ it('clears a never-sent request after preflight failure and requires a new previ
   render(<HomeRefresh api={api} outputRevisionId="old" expectedNamespace="vault"
     onPersist={persist} onClose={() => {}} onInspect={() => {}} />);
   fireEvent.click(await screen.findByText('Rebuild page'));
-  await screen.findByText(/request was not submitted/i);
+  await screen.findByText(/Nothing was started/);
   expect(persist).toHaveBeenLastCalledWith(null, expect.any(String));
-  expect(screen.queryByText('Retry same request')).toBeNull();
+  expect(screen.queryByText('Try again')).toBeNull();
   expect(screen.queryByText('Rebuild page')).toBeNull();
 });
 it.each([false, true])('retains an earlier ambiguous submission when retry preflight aborts (closed=%s)', async closed => {
@@ -217,14 +217,14 @@ it.each([false, true])('retains an earlier ambiguous submission when retry prefl
   const view = render(<HomeRefresh api={api} outputRevisionId="old" expectedNamespace="vault"
     onPersist={persist} onClose={() => {}} onInspect={() => {}} />);
   fireEvent.click(await screen.findByText('Rebuild page'));
-  fireEvent.click(await screen.findByText('Retry same request'));
+  fireEvent.click(await screen.findByText('Try again'));
   await waitFor(() => expect(execute).toHaveBeenCalledTimes(2));
   if (closed) view.unmount();
   await act(async () => reject(new HomeRefreshNotSentError()));
   expect(persist).toHaveBeenCalledTimes(2);
   expect(execute.mock.calls[1]![0]).toEqual(execute.mock.calls[0]![0]);
   if (!closed) {
-    expect(screen.getByText('Retry same request')).toBeTruthy();
+    expect(screen.getByText('Try again')).toBeTruthy();
     expect(screen.queryByText('Rebuild page')).toBeNull();
   }
 });
@@ -239,8 +239,7 @@ it('names the sub-page it would rewrite, and says the home may lag', async () =>
   const text = document.body.textContent ?? '';
   expect(text).toContain('Wikis/Decisions.md');
   expect(screen.getByRole('heading', { name: 'Rewrites' }).parentElement?.textContent).toBe('RewritesSummaryLogMaybe one new Log entry');
-  expect(text).toContain('the notes its last build read');
-  expect(text).toContain('may lag until the home is next rebuilt');
+  expect(text).toContain('may be out of date until its next build');
   expect(text).not.toContain('Home.md');
 });
 it('still names the home for a home, without the note about lagging', async () => {
@@ -248,7 +247,7 @@ it('still names the home for a home, without the note about lagging', async () =
   await screen.findByRole('heading', { name: 'Rebuild “Project home”?' });
   const text = document.body.textContent ?? '';
   expect(text).toContain('One new Log entry');
-  expect(text).not.toContain('may lag');
+  expect(text).not.toContain('may be out of date');
 });
 it('sends a sub-page\'s guard as previewed', async () => {
   const execute = vi.fn(async () => ({ ...status, phase: 'queued' as const, output: null }));
@@ -264,10 +263,10 @@ it('says nothing has started before the click, then that it started and closing 
   render(<HomeRefresh api={{ preview: async () => preview, execute, status: vi.fn(async () => running) }}
     outputRevisionId="old" expectedNamespace="vault" onPersist={async () => {}} onClose={() => {}} onInspect={() => {}} />);
   await screen.findByRole('button', { name: 'Rebuild page' });
-  expect(document.body.textContent).toContain('Nothing has started yet. This check was free; press “Rebuild page” to start.');
+  expect(document.body.textContent).toContain('This check was free. Nothing starts until you press “Rebuild page”.');
   fireEvent.click(screen.getByRole('button', { name: 'Rebuild page' }));
   await screen.findByText('Rebuilding the home');
-  expect(screen.getByText(/^Started\. You can close this: it keeps running in Curator\.$/)).toBeTruthy();
+  expect(screen.getByText(/^Started\. You can close this; it keeps running\.$/)).toBeTruthy();
   expect(document.body.textContent).not.toContain('Nothing has started yet');
 });
 it('drops the started line once the rebuild has ended', async () => {

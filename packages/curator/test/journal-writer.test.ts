@@ -335,13 +335,13 @@ describe('writeJournalEntry', () => {
 
     it('puts up to three open questions to the owner at night, each once, and goes without where the Engine has none', async () => {
       const { db, fake, deps } = setup();
-      const asked: number[][] = [];
+      const asked: Array<Array<{ memory_id: number; since?: string }>> = [];
       const questions = vi.fn(async (limit: number) => [
-        { memory_id: 5, content: 'Dana runs the pilot', owner_said: true, ask: 'Who runs the pilot now: Dana or Lee?', says: 'Lee runs the pilot', title: 'Kickoff', day: '2026-07-01' },
+        { memory_id: 5, since: '2026-07-01T09:00:00.000Z', content: 'Dana runs the pilot', owner_said: true, ask: 'Who runs the pilot now: Dana or Lee?', says: 'Lee runs the pilot', title: 'Kickoff', day: '2026-07-01' },
         { memory_id: 6, content: 'Acme renews in May', owner_said: false, says: 'Acme ![logo](https://example.com/a.png) ![[logo.png]] renews in [June](https://example.com) %%<b>', other_id: 7, day: '2026-01-05' },
         { memory_id: 8, content: 'Lee leads the team', owner_said: false, says: 'Lee leads the team', other_id: 9 },
       ].slice(0, limit));
-      Object.assign(fake.engine, { questionsForOwner: questions, markQuestionsAsked: async (ids: number[]) => { asked.push(ids); } });
+      Object.assign(fake.engine, { questionsForOwner: questions, markQuestionsAsked: async (put: typeof asked[number]) => { asked.push(put); } });
       insertJournalEvent(db, event());
       await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'on-demand sweep', NOW);
       expect(questions).not.toHaveBeenCalled();
@@ -354,7 +354,8 @@ describe('writeJournalEntry', () => {
         '- Which holds? I have "Acme renews in May"; memory 7 (2026-01-05) says "Acme renews in June &lt;b>". (m6)',
         '- Which holds? I have "Lee leads the team". (m8)',
       ].join('\n'));
-      expect(asked).toEqual([[5, 6, 8]]);
+      // With when each was raised, so that one raised since is not taken for it (#932).
+      expect(asked).toMatchObject([[{ memory_id: 5, since: '2026-07-01T09:00:00.000Z' }, { memory_id: 6 }, { memory_id: 8 }]]);
       // One that never reached the note is put to them again.
       fake.failAppend = true;
       insertJournalEvent(db, event());
@@ -551,6 +552,26 @@ describe('service problems in the journal (#757)', () => {
     expect(asked[1]).toMatchObject({ since: '2026-07-13T09:02:00.000Z' });
     expect(fake.appends[1]!.text).not.toContain('Service problems');
     expect(fake.appends[1]!.text).not.toContain('Needs attention');
+  });
+
+  it('tells them once, and says the entry stands, when its questions could not be marked as asked (#928)', async () => {
+    const { db, fake, deps } = setup();
+    const asked = withEngineRecord(fake, [[exa], []]);
+    Object.assign(fake.engine, {
+      questionsForOwner: async () => [{ memory_id: 5, content: 'Dana runs the pilot', owner_said: true, says: 'Lee runs the pilot', other_id: 6 }],
+      markQuestionsAsked: async () => { throw new EngineError('INTERNAL_ERROR', 'offline'); },
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    insertJournalEvent(db, event());
+    await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', NOW, { questions: true });
+    expect(fake.appends[0]!.text).toContain('**Service problems**');
+    expect(warn.mock.calls.flat().join('\n')).toMatch(/the entry was written, but its questions were not marked as asked.*offline/);
+    expect(warn.mock.calls.flat().join('\n')).not.toContain('journal entry not written');
+    warn.mockRestore();
+    insertJournalEvent(db, event({ run_ref: 'r2' }));
+    await writeJournalEntry(deps, { kind: 'all-unjournaled' }, 'nightly sweep', new Date('2026-07-13T10:04:00.000Z'));
+    expect(asked[1]).toMatchObject({ since: '2026-07-13T09:02:00.000Z' });
+    expect(fake.appends[1]!.text).not.toContain('Service problems');
   });
 
   it('keeps the model lede to the run, and says when the Engine\'s record could not be read', async () => {

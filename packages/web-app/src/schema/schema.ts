@@ -75,9 +75,9 @@ export interface Propagation { nodes_affected: number; nodes_rerendered: number;
 /** What a change to a type would do to its notes, in words. */
 export function propagationWords(change: Propagation): string[] {
   return [
-    ...(change.defaults_populated > 0 ? [`${counted(change.defaults_populated, 'note gets', 'notes get')} the default value.`] : []),
-    ...(change.fields_orphaned > 0 ? [`${counted(change.fields_orphaned, 'value stays', 'values stay')} in ${change.fields_orphaned === 1 ? 'its note' : 'their notes'}, but no longer ${change.fields_orphaned === 1 ? 'belongs' : 'belong'} to the type: nothing checks or offers ${change.fields_orphaned === 1 ? 'it' : 'them'}.`] : []),
-    ...(change.nodes_rerendered > 0 ? [`${counted(change.nodes_rerendered, 'note file is', 'note files are')} rewritten.`] : []),
+    ...(change.defaults_populated > 0 ? [`${counted(change.defaults_populated, 'node gets', 'nodes get')} the default value.`] : []),
+    ...(change.fields_orphaned > 0 ? [`${counted(change.fields_orphaned, 'value stays', 'values stay')} in ${change.fields_orphaned === 1 ? 'its node' : 'their nodes'}, but ${change.fields_orphaned === 1 ? 'is' : 'are'} no longer part of the type.`] : []),
+    ...(change.nodes_rerendered > 0 ? [`${counted(change.nodes_rerendered, 'node file is', 'node files are')} rewritten.`] : []),
   ];
 }
 

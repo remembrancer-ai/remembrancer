@@ -59,8 +59,8 @@ export async function openChatSession(host: ChatHost) {
       const { settings } = await settingsClient.effective();
       return { system: promptOr(settings.chatSystemPrompt, SYSTEM_PROMPT), tieringNote: promptOr(settings.chatTieringNote, TIERING_SYSTEM_NOTE) };
     },
-    onUsage: ({ entry, totalUsage, longestPromptTokens, conversationId, latencyMs, billing }) => {
-      const args = usageEventArgs({ model: entry.model, provider: entry.provider, service, totalUsage, longestPromptTokens, conversationId, latencyMs, billing });
+    onUsage: ({ entry, usage, conversationId, latencyMs, billing }) => {
+      const args = usageEventArgs({ model: entry.model, provider: entry.provider, service, totalUsage: usage, conversationId, latencyMs, billing });
       if (args) recordUsage(args);
     },
   });

@@ -196,7 +196,7 @@ async function setup() {
   await act(() => view.onOpen());
   await act(() => view.inspectPath('Home.md'));
   const ui = within(view.contentEl);
-  await ui.findByRole('button', { name: 'Show captured text' });
+  await ui.findByRole('button', { name: 'Show text' });
   return {
     view,
     ui,
@@ -214,7 +214,7 @@ it.each(['http', 'network'] as const)(
   'recovers from %s failure through a new session and clears retained text',
   async (kind) => {
     const { view, ui, sessions, count, fail } = await setup();
-    fireEvent.click(ui.getByRole('button', { name: 'Show captured text' }));
+    fireEvent.click(ui.getByRole('button', { name: 'Show text' }));
     await ui.findByText('retained');
     fail(kind);
     // Navigation does not itself clear retained text: disconnect handling must.
@@ -227,7 +227,7 @@ it.each(['http', 'network'] as const)(
     // Reconnected, the panel shows its note again by itself.
     await ui.findByRole('heading', { name: 'Home' });
     await act(() => view.inspectPath('Home.md'));
-    await ui.findByRole('button', { name: 'Show captured text' });
+    await ui.findByRole('button', { name: 'Show text' });
     expect(count()).toBe(2);
     expect(sessions.at(-1)).toBe('session-2');
   },
@@ -239,7 +239,7 @@ it('can inspect again after a note lookup discovers an expired session', async (
   await ui.findByRole('button', { name: 'Try again' });
   fail('none');
   await act(() => view.inspectPath('Home.md'));
-  await ui.findByRole('button', { name: 'Show captured text' });
+  await ui.findByRole('button', { name: 'Show text' });
   expect(count()).toBe(2);
 });
 it('ignores a late transport failure from a replaced connection', async () => {
@@ -255,7 +255,7 @@ it('ignores a late transport failure from a replaced connection', async () => {
   // Reconnected, the panel shows its note again by itself.
     await ui.findByRole('heading', { name: 'Home' });
   await act(() => view.inspectPath('Home.md'));
-  await ui.findByRole('button', { name: 'Show captured text' });
+  await ui.findByRole('button', { name: 'Show text' });
   await act(async () => reject(Error('Old request failed')));
   expect(ui.queryByRole('button', { name: 'Try again' })).toBeNull();
   expect(ui.getByRole('heading', { name: 'Home' })).toBeTruthy();
@@ -271,7 +271,7 @@ it.each(['tool', 'rpc'] as const)(
     expect(ui.queryByRole('button', { name: 'Try again' })).toBeNull();
     fail('none');
     fireEvent.click(ui.getByRole('button', { name: 'Check again' }));
-    await ui.findByRole('button', { name: 'Show captured text' });
+    await ui.findByRole('button', { name: 'Show text' });
     await waitFor(() => expect(count()).toBe(1));
   },
 );

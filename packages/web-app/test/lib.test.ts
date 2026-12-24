@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, changeText, dayText, money } from '../src/lib/format.js';
+import { ago, dayText, money } from '../src/lib/format.js';
 import { href, placeOf } from '../src/lib/router.js';
 
 describe('addresses', () => {
@@ -38,10 +38,5 @@ describe('format', () => {
 
   it('writes money with digits where they matter', () => {
     expect([money(0), money(0.0042), money(12.345), money(null)]).toEqual(['$0.00', '$0.0042', '$12.35', '—']);
-  });
-
-  it('names a change without the tool in front', () => {
-    expect(changeText("create-node: 'Weekly sync'", 'create-node')).toBe("Created: 'Weekly sync'");
-    expect(changeText('something else', 'some-tool')).toBe('something else');
   });
 });

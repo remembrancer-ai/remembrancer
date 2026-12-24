@@ -32,6 +32,7 @@ import {
   type RunEnd,
   type StartedRun,
 } from '../on-demand/run.js';
+import { counted, sampleFailed, sampleStopped } from '../on-demand/words.js';
 import { buildClassifier, classifyNote, isUnderPathPrefix, noteAsShown, offerableTypes, type TypeClassifier } from '../org-sweep.js';
 import { catalogPricing } from '../pricing.js';
 import type { OrgNodeRef, SchemaRef } from '../types.js';
@@ -420,16 +421,15 @@ function sampleOf(notes: readonly OrgNodeRef[], wanted: number): OrgNodeRef[] {
 function scopeNote(deps: TypeNotesDeps, scope: Scope): string | null {
   const parts: string[] = [];
   if (scope.withheld > 0) {
-    parts.push(`${scope.withheld} more untyped note(s) match but sit under a folder kept out of typing `
-      + `(${(deps.config.orgTypeExcludePaths ?? []).join(', ')}: the settings folder, and the curator setting orgTypeExcludePaths), so they are not in scope.`);
+    parts.push(`Left out: ${counted(scope.withheld, 'node')} in folders kept out of typing `
+      + `(${(deps.config.orgTypeExcludePaths ?? []).join(', ')}).`
+      + ' The curator setting orgTypeExcludePaths lists these, besides the settings folder.');
   }
   if (scope.alreadyAsked > 0) {
-    parts.push(`${scope.alreadyAsked} more untyped note(s) match but were already asked this question (these types, this model) and are unchanged, `
-      + 'so they are not asked again. Other types on offer, or a change to a type or a note, asks again.');
+    parts.push(`Left out: ${counted(scope.alreadyAsked, 'node')} already tried with these types and this model, and unchanged since.`);
   }
   if (scope.truncated) {
-    parts.push(`More than ${TYPE_NOTES_LIMITS.maxNotes.toLocaleString('en-US')} untyped notes are left to ask; one run takes the newest `
-      + `${TYPE_NOTES_LIMITS.maxNotes.toLocaleString('en-US')}, and a run started after it takes the rest.`);
+    parts.push(`One run takes the newest ${counted(TYPE_NOTES_LIMITS.maxNotes, 'node')}. Start another run for the rest.`);
   }
   return parts.length > 0 ? parts.join(' ') : null;
 }
@@ -438,8 +438,8 @@ function scopeNote(deps: TypeNotesDeps, scope: Scope): string | null {
 function movesNote(config: Config): string | null {
   if (!config.orgSweepEnabled || config.orgMovePaths.length === 0) return null;
   const folders = config.orgMovePaths.map(folder => (folder === '/' ? 'the vault root' : folder)).join(', ');
-  return 'A run gives notes a type and leaves them where they are. The nightly organization sweep is on, though, and it moves a typed note '
-    + `that sits directly in ${folders} to its type's folder, up to ${config.orgMoveCap} a night (the curator settings orgMovePaths and orgMoveCap).`;
+  return `A run moves nothing, but the nightly sweep does: a typed node directly in ${folders} goes to its type's folder, `
+    + `up to ${config.orgMoveCap} a night (the curator settings orgMovePaths and orgMoveCap).`;
 }
 
 /**
@@ -486,13 +486,12 @@ export async function previewTypeNotes(deps: TypeNotesDeps, input: {
       }
     });
     if (stopped !== null) {
-      sampleNote = `The sample stopped early: ${stopped}. The sample is paid from the daily cap; a started run has its own limit.`;
+      sampleNote = sampleStopped(stopped);
     } else if (callsFailed > 0) {
-      sampleNote = `The model call failed for ${callsFailed} of the ${first.length} sample notes. `
-        + `The Curator's log has the reason; check the ${spec.modelSetting} setting and its provider.`;
+      sampleNote = sampleFailed(callsFailed, first.length, 'nodes', spec.modelSetting);
     } else if (sample.length < first.length) {
-      sampleNote = `${first.length - sample.length} of the ${first.length} sample notes gave no result`
-        + `${alreadyAsked > 0 ? ' (some were already asked with this model and these types, and are unchanged)' : ''}.`;
+      sampleNote = `${first.length - sample.length} of the ${first.length} sampled nodes gave no result`
+        + `${alreadyAsked > 0 ? ' (some were already tried with these types and this model, and are unchanged)' : ''}.`;
     }
   }
 

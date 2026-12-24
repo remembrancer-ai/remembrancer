@@ -115,10 +115,10 @@ describe('the features table (#756)', () => {
     expect(row(rows, 'memories-from-notes').state?.id).toBe('off');
     expect(row(rows, 'wiki-upkeep')).toMatchObject({ state: { id: 'off' }, summary: 'project and topic wikis are built only when you ask' });
     expect(row(rows, 'stale-project-nudge').state?.id).toBe('inactive');
-    expect(row(rows, 'filing-notes').summary).toBe('notes are not moved at night (orgSweepEnabled is off)');
+    expect(row(rows, 'filing-notes').summary).toBe('nodes are not moved at night (orgSweepEnabled is off)');
     expect(row(rows, 'filling-fields').state?.id).toBe('on');
-    expect(row(rows, 'spending').summary).toBe('the Curator\'s model work up to $1.00 a day; on-demand runs up to $5.00 a day, apart from it');
-    expect(row(rows, 'prompts').summary).toBe('all built-in');
+    expect(row(rows, 'spending').summary).toBe('the Curator may spend up to $1.00 a day on models; runs you start yourself have $5.00 a day of their own');
+    expect(row(rows, 'prompts').summary).toBe('the built-in instructions are used for everything');
   });
 
   describe('on production\'s settings (2026-12-13)', () => {
@@ -144,54 +144,54 @@ describe('the features table (#756)', () => {
     it('says what each nightly feature does, in words', () => {
       expect(row(rows, 'memories-from-notes')).toMatchObject({
         state: { id: 'on', label: 'On' },
-        summary: 'changed meeting, daily-note and note notes, up to 50 notes a night, 3 memories from each; Qwen3.7 Plus, 4,000 tokens a call',
+        summary: 'reads new and changed nodes of type meeting, daily-note or note, up to 50 nodes a night and 3 facts from each; Qwen3.7 Plus, 4,000 tokens a call',
       });
       expect(row(rows, 'checking-memories')).toMatchObject({
         state: { id: 'on' },
-        summary: 'the memories that new notes and chats bear on are checked against their sources and the newest notes, then older ones; the Curator\'s memory work stops at $0.30 a day; Qwen3.7 Plus',
+        summary: 'checks the memories that new notes and chats bear on, then older ones, against where they came from and your newest notes; the Curator\'s memory work stops at $0.30 a day; Qwen3.7 Plus',
       });
       expect(row(rows, 'adding-links')).toMatchObject({
         state: { id: 'apply', label: 'Adding links' },
-        summary: 'adds links nightly to people (names of two or more words) and companies; new notes first, then those it has never read, fewest links first, up to 150 notes a run; skips notes edited in the last 30 minutes. Other matches are listed in the journal',
+        summary: 'adds missing links to people (names of two or more words) and companies every night; reads new nodes first, then those it has never read, fewest links first, up to 150 nodes a run, and skips nodes edited in the last 30 minutes. Other missing links are listed in the journal',
       });
-      expect(row(rows, 'filing-notes').summary).toBe('moves typed notes from the vault root (not its subfolders) to their kind\'s folder, up to 25 a night; never moves CLAUDE.md');
-      expect(row(rows, 'typing-notes').summary).toBe('gives untyped notes a type, up to 200 a night, anywhere outside the settings folder; never wiki or transcript; Qwen3.7 Plus, 8,000 tokens a call');
+      expect(row(rows, 'filing-notes').summary).toBe('moves typed nodes from the vault root (not its subfolders) to their type\'s folder, up to 25 a night; never moves CLAUDE.md');
+      expect(row(rows, 'typing-notes').summary).toBe('gives nodes without a type one, up to 200 a night, anywhere outside the settings folder; never wiki or transcript; Qwen3.7 Plus, 8,000 tokens a call');
       expect(row(rows, 'notes-from-chats').state).toEqual({ id: 'on', label: 'Live' });
-      expect(row(rows, 'spending').summary).toBe('the Curator\'s model work up to $9.00 a day; on-demand runs up to $5.00 a day, apart from it');
+      expect(row(rows, 'spending').summary).toBe('the Curator may spend up to $9.00 a day on models; runs you start yourself have $5.00 a day of their own');
     });
 
     it('says memories are checked only when asked while the memory check is off', () => {
       const old = features(PROD);
-      expect(row(old, 'checking-memories')).toMatchObject({ state: { id: 'off' }, summary: 'memories are checked only when you ask (check-memories); look at a preview before you turn this on' });
-      expect(row(old, 'memories-from-notes').summary).toBe('changed meeting, daily-note and note notes, up to 50 notes and 75 memories a night (3 per note); Qwen3.7 Plus, 4,000 tokens a call');
+      expect(row(old, 'checking-memories')).toMatchObject({ state: { id: 'off' }, summary: 'memories are checked only when you ask (check-memories). Look at a preview before you turn this on' });
+      expect(row(old, 'memories-from-notes').summary).toBe('reads new and changed nodes of type meeting, daily-note or note, up to 50 nodes and 75 facts a night (3 per node); Qwen3.7 Plus, 4,000 tokens a call');
     });
 
     it('describes builds with their models and caps', () => {
       const builds = row(rows, 'wiki-builds');
       expect(builds.state).toBeNull();
-      expect(builds.summary).toContain('read up to 10 meetings and 6 notes in full (no length cut), plus up to 15 related notes that aren\'t linked (3 read in full)');
+      expect(builds.summary).toContain('builds read up to 10 meetings and 6 other nodes in full (however long), plus up to 15 related nodes that aren\'t linked (3 of them read)');
       expect(builds.summary).toContain('Planning: DeepSeek V4.1 Flash, 32,000 tokens; pages: Qwen3.7 Plus, 32,000 tokens; home and dossiers: Qwen3.7 Plus, 32,000 tokens, reasoning budget 16,000');
       expect(builds.models?.map(m => m.model)).toEqual(['DeepSeek V4.1 Flash', 'Qwen3.7 Plus', 'Qwen3.7 Plus']);
-      expect(row(rows, 'dossiers').summary).toMatch(/^read no meetings or notes in full, only their titles;/);
+      expect(row(rows, 'dossiers').summary).toMatch(/^dossiers read no meetings or nodes in full, only their titles, and have the built-in sections\./);
     });
 
     it('describes the Engine\'s features', () => {
-      expect(row(rows, 'reading-attachments').summary).toBe('images read by Gemini 2.5 Flash, scanned PDFs by Gemini 2.5 Flash, audio transcribed by Deepgram Nova-3');
-      expect(row(rows, 'nightly-tidy').summary).toBe('re-renders notes in the Engine\'s format every day at 03:00, skipping notes edited in the last 60 minutes');
-      expect(row(rows, 'folders-left-out').summary).toBe('the Engine ignores notes under Templates');
-      expect(row(rows, 'merging-memories').summary).toMatch(/^Qwen3.7 Plus decides .*\(the #775 trial\)$/);
+      expect(row(rows, 'reading-attachments').summary).toBe('Gemini 2.5 Flash reads pictures, Gemini 2.5 Flash reads scanned PDFs, and Deepgram Nova-3 transcribes recordings');
+      expect(row(rows, 'nightly-tidy').summary).toBe('writes files again in the Engine\'s format every day at 03:00, skipping those edited in the last 60 minutes');
+      expect(row(rows, 'folders-left-out').summary).toBe('the Engine ignores Templates');
+      expect(row(rows, 'merging-memories').summary).toMatch(/^Qwen3.7 Plus decides .*\. A trial also scores each decision on this computer \(#775\)$/);
     });
   });
 
   it('calls a memory sweep with nothing to read "on, reading nothing"', () => {
     const r = row(features({ curator: { memorySweepEnabled: true } }), 'memories-from-notes');
     expect(r.state).toEqual({ id: 'reads-nothing', label: 'On, reading nothing' });
-    expect(r.notices).toEqual(['memorySweepEnabled is on, but memorySweepTypes and memorySweepPaths are both empty, so the sweep reads no notes']);
+    expect(r.notices).toEqual(['memorySweepEnabled is on, but memorySweepTypes and memorySweepPaths are both empty, so nothing is read']);
   });
 
   it('reads the explicit switches for filing notes and filling fields (#756)', () => {
     const rows = features({ curator: { orgSweepEnabled: true, orgMoveEnabled: false, fieldGuessEnabled: false } });
-    expect(row(rows, 'filing-notes')).toMatchObject({ state: { id: 'off' }, summary: 'notes are not moved at night (orgMoveEnabled is off)' });
+    expect(row(rows, 'filing-notes')).toMatchObject({ state: { id: 'off' }, summary: 'nodes are not moved at night (orgMoveEnabled is off)' });
     expect(row(rows, 'typing-notes').state?.id).toBe('on');
     expect(row(rows, 'filling-fields')).toMatchObject({ state: { id: 'off' }, summary: 'empty fields are not filled at night (fieldGuessEnabled is off)' });
     expect(row(features(), 'filling-fields').summary).not.toContain('no switch');
@@ -199,7 +199,7 @@ describe('the features table (#756)', () => {
 
   it('shows the hidden off switches', () => {
     const rows = features({ curator: { orgSweepEnabled: true, orgMovePaths: [], fieldGuessCap: 0 } });
-    expect(row(rows, 'filing-notes')).toMatchObject({ state: { id: 'off' }, summary: 'notes are not moved: orgMovePaths is empty' });
+    expect(row(rows, 'filing-notes')).toMatchObject({ state: { id: 'off' }, summary: 'nodes are not moved: orgMovePaths is empty' });
     expect(row(rows, 'typing-notes').state?.id).toBe('on');
     expect(row(rows, 'filling-fields')).toMatchObject({ state: { id: 'off' }, summary: 'empty fields are not filled at night (fieldGuessCap is 0)' });
   });
@@ -242,15 +242,15 @@ describe('the features table (#756)', () => {
       .toBeUndefined();
   });
 
-  it('calls a link sweep with no kinds to look for inactive', () => {
+  it('calls a link sweep with no types to look for inactive', () => {
     const r = row(features({
       curator: { linkSweepEnabled: true, linkSweepMode: 'apply' },
       vault: { projectType: null, personType: null, companyType: null },
     }), 'adding-links');
     expect(r.state).toEqual({ id: 'inactive', label: 'Inactive' });
-    expect(r.notices).toEqual(['linkSweepEnabled is on, but linkSweepTargetTypes is empty and the vault map names no project, person or company kind, so the sweep reads nothing']);
+    expect(r.notices).toEqual(['linkSweepEnabled is on, but linkSweepTargetTypes is empty and the vault map names no project, person or company type, so nothing is read']);
     const report = row(features({ curator: { linkSweepEnabled: true }, vault: { projectType: null } }), 'adding-links');
-    expect(report.summary).toMatch(/^lists nightly in the journal the mentions of people and companies it could link/);
+    expect(report.summary).toMatch(/^lists missing links to people and companies in the journal every night/);
     expect(row(features({ curator: { linkSweepEnabled: true, linkSweepTargetTypes: ['client'] }, vault: { projectType: null, personType: null, companyType: null } }), 'adding-links').state?.id)
       .toBe('report');
   });
@@ -329,7 +329,7 @@ describe('setting a feature\'s state (#756)', () => {
     const report = features({ ...PROD, curator: { ...PROD.curator, linkSweepMode: 'report' } });
     expect(featureChanges(before, report)).toEqual([{
       feature: 'adding-links', label: 'Adding links', state_from: 'Adding links', state_to: 'Report only',
-      summary: 'lists nightly in the journal the mentions of people, companies and projects it could link, and changes no note; new notes first, then those it has never read, fewest links first, up to 150 notes a run; skips notes edited in the last 30 minutes',
+      summary: 'lists missing links to people, companies and projects in the journal every night, and changes nothing; reads new nodes first, then those it has never read, fewest links first, up to 150 nodes a run, and skips nodes edited in the last 30 minutes',
     }]);
     // A cap moves only the sentence; turning the whole sweep off moves filing notes too.
     const capped = featureChanges(before, features({ ...PROD, curator: { ...PROD.curator, orgTypeCap: 50 } }));

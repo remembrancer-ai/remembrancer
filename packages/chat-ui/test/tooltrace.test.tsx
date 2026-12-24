@@ -7,7 +7,7 @@ const base = { type: 'dynamic-tool' as const, toolName: 'query-nodes', toolCallI
 describe('ToolTrace', () => {
   it('shows a plain-language action and keeps the MCP payload in technical details', () => {
     const { container } = render(<ToolTrace part={{ ...base, state: 'output-available', input: { types: ['task'] }, output: { ok: true, _ms: 12 } } as never} />);
-    expect(container.querySelector('.tc-name')?.textContent).toBe('Search vault');
+    expect(container.querySelector('.tc-name')?.textContent).toBe('Search your notes');
     expect(container.querySelector('.tc-status .ok')?.textContent).toBe('Done');
     expect(container.querySelector('.tc-name.err')).toBeNull();
     expect(screen.queryByText(/query-nodes/)).toBeNull();

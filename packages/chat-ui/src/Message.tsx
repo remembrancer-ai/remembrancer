@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import type { PreviewRef } from './preview-ref.js';
 import type { ChatUIMessage, ChatUIPart } from './types.js';
-import { Icon } from './Icon.js';
 import { MessageMarkdown } from './MessageMarkdown.js';
 
 export function Message({ message, renderPart, onOpenPreview }: {
@@ -12,8 +11,7 @@ export function Message({ message, renderPart, onOpenPreview }: {
 }) {
   const isUser = message.role === 'user';
   return (
-    <div className={`msg ${isUser ? 'user' : 'assistant'}`}>
-      <div className="av">{isUser ? 'you' : <Icon name="sparkle" />}</div>
+    <div className={`msg ${isUser ? 'user' : 'assistant'}`} role="group" aria-label={isUser ? 'You' : 'Answer'}>
       <div className="body">
         {message.parts.map((part, i) => {
           if (part.type === 'text') {

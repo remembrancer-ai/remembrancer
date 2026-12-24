@@ -49,10 +49,16 @@ describe('sortRows', () => {
   it('sorts a status field by canonical order, not alphabetically', () => {
     expect(sortRows(ROWS, { key: 'status', dir: 1 }).map((r) => r.fields.status)).toEqual(['open', 'in-progress', 'done']);
   });
-  it('sorts other fields lexically and does not mutate input', () => {
+  it('sorts other fields lexically, empty last either way, and does not mutate input', () => {
     const input = [...ROWS];
-    expect(sortRows(input, { key: 'due', dir: 1 }).map((r) => r.id)).toEqual(['c', 'b', 'a']);
+    expect(sortRows(input, { key: 'due', dir: 1 }).map((r) => r.id)).toEqual(['b', 'a', 'c']);
+    expect(sortRows(input, { key: 'due', dir: -1 }).map((r) => r.id)).toEqual(['a', 'b', 'c']);
     expect(input.map((r) => r.id)).toEqual(['a', 'b', 'c']);
+  });
+  it('sorts numbers as numbers', () => {
+    const sized = [row('a', 'A', { size: 10 }), row('b', 'B', { size: 9 }), row('c', 'C', {}), row('d', 'D', { size: -1.5 })];
+    expect(sortRows(sized, { key: 'size', dir: 1 }).map((r) => r.id)).toEqual(['d', 'b', 'a', 'c']);
+    expect(sortRows(sized, { key: 'size', dir: -1 }).map((r) => r.id)).toEqual(['a', 'b', 'd', 'c']);
   });
   it('sorts priority words by what they mean, empty last either way (#846)', () => {
     const p = [row('a', 'A', { priority: 'Low' }), row('b', 'B', { priority: 'urgent' }), row('c', 'C', { priority: '' }),

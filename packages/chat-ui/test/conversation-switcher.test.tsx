@@ -30,69 +30,76 @@ describe('ConversationSwitcher', () => {
 
   it('unknown currentId keeps a selectable "New chat" option', () => {
     setup({ currentId: 'fresh-uuid' });
-    expect((screen.getByLabelText('conversations') as HTMLSelectElement).value).toBe('fresh-uuid');
+    expect((screen.getByLabelText('Chats') as HTMLSelectElement).value).toBe('fresh-uuid');
   });
 
   it('selecting fires onSelect(id)', () => {
     const p = setup();
-    fireEvent.change(screen.getByLabelText('conversations'), { target: { value: 'c2' } });
+    fireEvent.change(screen.getByLabelText('Chats'), { target: { value: 'c2' } });
     expect(p.onSelect).toHaveBeenCalledWith('c2');
   });
 
-  it('active conversation not archived → 🗄 Archive shown, ♻/🔗 hidden', () => {
+  it('a chat in use can be put in the archive, not brought back from it', () => {
     setup();
-    fireEvent.click(screen.getByLabelText('conversation actions'));
-    expect(screen.getByText(/Archive \(start fresh\)/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('More'));
+    expect(screen.getByText(/Archive and start a new chat/)).toBeTruthy();
     expect(screen.queryByText(/Unarchive/)).toBeNull();
   });
 
-  it('active conversation archived → ♻ Unarchive + 🔗 Attach shown, 🗄 hidden', () => {
+  it('active conversation archived → Unarchive + Attach shown, Archive hidden', () => {
     const p = setup({ archived: true });
-    fireEvent.click(screen.getByLabelText('conversation actions'));
-    expect(screen.queryByText(/Archive \(start fresh\)/)).toBeNull();
+    fireEvent.click(screen.getByLabelText('More'));
+    expect(screen.queryByText(/Archive and start a new chat/)).toBeNull();
     fireEvent.click(screen.getByText(/Unarchive/));
     expect(p.onUnarchive).toHaveBeenCalled();
   });
 
-  it('🔗 Attach to this note fires onAttachToNote when archived', () => {
+  it('Attach to this node fires onAttachToNote when archived', () => {
     const p = setup({ archived: true });
-    fireEvent.click(screen.getByLabelText('conversation actions'));
-    fireEvent.click(screen.getByText(/Attach to this note/));
+    fireEvent.click(screen.getByLabelText('More'));
+    fireEvent.click(screen.getByText(/Attach to this node/));
     expect(p.onAttachToNote).toHaveBeenCalled();
   });
 
-  it('🗄 Archive (start fresh) fires onArchive when not archived', () => {
+  it('Archive and start a new chat fires onArchive when not archived', () => {
     const p = setup();
-    fireEvent.click(screen.getByLabelText('conversation actions'));
-    fireEvent.click(screen.getByText(/Archive \(start fresh\)/));
+    fireEvent.click(screen.getByLabelText('More'));
+    fireEvent.click(screen.getByText(/Archive and start a new chat/));
     expect(p.onArchive).toHaveBeenCalled();
   });
 
-  it('⛓ Open this note\'s conversation fires onOpenNoteConversation', () => {
+  it('Open the chat of this node fires onOpenNoteConversation', () => {
     const p = setup();
-    fireEvent.click(screen.getByLabelText('conversation actions'));
-    fireEvent.click(screen.getByText(/Open this note's conversation/));
+    fireEvent.click(screen.getByLabelText('More'));
+    fireEvent.click(screen.getByText(/Open the chat of this node/));
     expect(p.onOpenNoteConversation).toHaveBeenCalled();
   });
 
-  it('follow toggle reflects and fires', () => {
-    const p = setup({ followActive: false });
-    const eye = screen.getByLabelText('follow active note');
-    expect(eye.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(eye);
+  it('the follow switches are in the menu, checked while they are on', () => {
+    const p = setup({ followActive: false, followBoard: true, onToggleFollowBoard: vi.fn() });
+    fireEvent.click(screen.getByLabelText('More'));
+    const chats = screen.getByRole('menuitemcheckbox', { name: 'Change chats with the open node' });
+    expect(chats.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Change boards with the open node' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(chats);
     expect(p.onToggleFollow).toHaveBeenCalled();
   });
 
-  it('menu: new / delete / show-archived fire callbacks', () => {
+  it('offers no board switch without a handler', () => {
+    setup();
+    fireEvent.click(screen.getByLabelText('More'));
+    expect(screen.queryByRole('menuitemcheckbox', { name: /boards/ })).toBeNull();
+  });
+
+  it('new has its own button; delete and archived chats are in the menu', () => {
     const p = setup();
-    fireEvent.click(screen.getByLabelText('conversation actions'));
-    fireEvent.click(screen.getByText('＋ New chat'));
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
     expect(p.onNew).toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText('conversation actions'));
-    fireEvent.click(screen.getByText('🗑 Delete'));
+    fireEvent.click(screen.getByLabelText('More'));
+    fireEvent.click(screen.getByText('Delete'));
     expect(p.onDelete).toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText('conversation actions'));
-    fireEvent.click(screen.getByLabelText('show archived'));
+    fireEvent.click(screen.getByLabelText('More'));
+    fireEvent.click(screen.getByText('Show archived chats'));
     expect(p.onToggleArchived).toHaveBeenCalled();
   });
 });

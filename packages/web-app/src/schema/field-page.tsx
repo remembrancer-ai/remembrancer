@@ -20,7 +20,7 @@ function RenameField({ field, onClose, onDone }: { field: GlobalField; onClose: 
   const { claimed_by_types: types, node_count: notes } = field;
   if (sure) {
     return <Confirm title={`Rename ${field.name} to ${wanted}?`} action="Rename field" said={`“${field.name}” is now “${wanted}”.`} onClose={onClose} onDone={() => onDone(wanted)}
-      look={async () => <Lines>{[notes > 0 ? `${counted(notes, 'note')} ${notes === 1 ? 'is' : 'are'} rewritten with the new name${types.length > 0 ? `, across ${types.join(', ')}` : ''}.` : 'No note has a value in it.', 'The vault map and boards that name the field keep the old name until you change them there.']}</Lines>}
+      look={async () => <Lines>{[notes > 0 ? `${counted(notes, 'node')} ${notes === 1 ? 'gets' : 'get'} the new name${types.length > 0 ? `, across ${types.join(', ')}` : ''}.` : 'No node has a value in it.', 'The vault map and boards keep the old name until you change it there.']}</Lines>}
       act={async () => (await engine.run<Changed>('rename-global-field', { old_name: field.name, new_name: wanted })).data} />;
   }
   return (
@@ -54,22 +54,22 @@ function ChangeKind({ field, onClose }: { field: GlobalField; onClose: () => voi
     setBusy(true);
     setError(null);
     engine.run<Changed>('update-global-field', { ...args, confirm: true, ...(drop ? { discard_uncoercible: true } : {}) })
-      .then(({ data }) => { wrote(`${field.name} holds ${TYPE_WORDS[type as FieldType].toLowerCase()} now.`, data.operation_id); onClose(); }, (failure: unknown) => { setError(schemaTrouble(failure)); setBusy(false); });
+      .then(({ data }) => { wrote(`Field type of ${field.name} changed to ${TYPE_WORDS[type as FieldType].toLowerCase()}.`, data.operation_id); onClose(); }, (failure: unknown) => { setError(schemaTrouble(failure)); setBusy(false); });
   };
   const lost = found?.uncoercible.length ?? 0;
   return (
-    <Dialog title={`What ${field.name} holds`} onClose={onClose} keep={busy}>
+    <Dialog title={`Field type of ${field.name}`} onClose={onClose} keep={busy}>
       <form className="wa-form" onSubmit={look}>
-        <label><span>{TYPE_WORDS[field.field_type]} now, and after the change</span><select className="wa-select" value={type} onChange={(event) => { setType(event.target.value as FieldType); setFound(null); setDrop(false); }}><option value="">Pick one</option>{(Object.keys(TYPE_WORDS) as FieldType[]).filter((key) => key !== field.field_type).map((key) => <option key={key} value={key}>{TYPE_WORDS[key]}</option>)}</select></label>
-        {type === 'enum' && !field.enum_values && <p className="wa-dim">Its choices will be the values your notes hold now.</p>}
-        {field.enum_groups && type !== '' && type !== 'enum' && <p className="wa-dim">The groups of its choices go too.</p>}
+        <label><span>New field type (now {TYPE_WORDS[field.field_type].toLowerCase()})</span><select className="wa-select" value={type} onChange={(event) => { setType(event.target.value as FieldType); setFound(null); setDrop(false); }}><option value="">Pick one</option>{(Object.keys(TYPE_WORDS) as FieldType[]).filter((key) => key !== field.field_type).map((key) => <option key={key} value={key}>{TYPE_WORDS[key]}</option>)}</select></label>
+        {type === 'enum' && !field.enum_values && <p className="wa-dim">Its choices will be the values already in your notes.</p>}
+        {field.enum_groups && type !== '' && type !== 'enum' && <p className="wa-dim">Its choice groups are removed too.</p>}
         {found && <>
-          <p>{found.affected_nodes === 0 ? 'No note has a value in it.' : `${counted(found.coercible.length, 'value')} of ${count(found.affected_nodes)} can be read as ${TYPE_WORDS[type as FieldType].toLowerCase()}.`}</p>
+          <p>{found.affected_nodes === 0 ? 'No node has a value in it.' : `${counted(found.coercible.length, 'value')} of ${count(found.affected_nodes)} can be converted to ${TYPE_WORDS[type as FieldType].toLowerCase()}.`}</p>
           {lost > 0 && <><p>{lost === 1 ? 'This one can’t:' : `These ${count(lost)} can’t:`} {[...new Set(found.uncoercible.map((entry) => valueText(entry.value)))].slice(0, 6).join(', ')}</p>
-            <label className="wa-check"><input type="checkbox" checked={drop} onChange={(event) => setDrop(event.target.checked)} /><span>Take {lost === 1 ? 'it' : 'them'} out of the {lost === 1 ? 'note' : 'notes'}<span className="wa-dim">Undo brings {lost === 1 ? 'it' : 'them'} back.</span></span></label></>}
+            <label className="wa-check"><input type="checkbox" checked={drop} onChange={(event) => setDrop(event.target.checked)} /><span>Remove {lost === 1 ? 'it' : 'them'} from the {lost === 1 ? 'node' : 'nodes'}<span className="wa-dim">You can undo this.</span></span></label></>}
         </>}
         {error && <Trouble>{error}</Trouble>}
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button>{found ? <Button look="primary" disabled={busy || (lost > 0 && !drop)} onClick={apply}>{busy ? 'Changing…' : 'Change it'}</Button> : <Button submit look="primary" disabled={busy || !type || (type === 'enum' && !field.enum_values && !values.data)}>{busy ? 'Looking…' : 'Look first'}</Button>}</div>
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button>{found ? <Button look="primary" disabled={busy || (lost > 0 && !drop)} onClick={apply}>{busy ? 'Changing…' : 'Change it'}</Button> : <Button submit look="primary" disabled={busy || !type || (type === 'enum' && !field.enum_values && !values.data)}>{busy ? 'Checking…' : 'Preview'}</Button>}</div>
       </form>
     </Dialog>
   );
@@ -92,7 +92,7 @@ function GroupChoices({ field, onClose }: { field: GlobalField; onClose: () => v
   return (
     <Dialog title={`Group the choices of ${field.name}`} onClose={onClose} keep={busy}>
       <form className="wa-form" onSubmit={save}>
-        <p className="wa-dim">Give choices that mean the same kind of thing one name, such as “active”. Queries can then ask for the group. Letters, digits, - and _, starting with a letter.</p>
+        <p className="wa-dim">Group similar choices under one name, such as “active”, to search for them together. A name starts with a letter and has only letters, digits, - and _.</p>
         <datalist id="wa-groups">{[...new Set(Object.values(of).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist>
         {(field.enum_values ?? []).map((value) => <label key={value}><span>{value}</span><input className="wa-input" list="wa-groups" pattern="[A-Za-z][A-Za-z0-9_\-]*" value={of[value] ?? ''} onChange={(event) => setOf({ ...of, [value]: event.target.value })} placeholder="No group" /></label>)}
         {error && <Trouble>{error}</Trouble>}
@@ -116,7 +116,7 @@ function Values({ field }: { field: GlobalField }) {
   const max = Math.max(1, ...(read.data?.values ?? []).map((entry) => entry.count));
   return (
     <Section title="Values in your notes">
-      <Shown read={read} empty={(data) => data.values.length === 0 && 'No note has a value in it.'}>{(data) => (
+      <Shown read={read} empty={(data) => data.values.length === 0 && 'No node has a value in it.'}>{(data) => (
         <table className="wa-table"><tbody>
           {data.values.slice(0, all ? undefined : SHOWN).map((entry) => {
             const known = !field.enum_values || field.enum_values.includes(String(entry.value));
@@ -140,17 +140,17 @@ export function FieldPage({ name, onMoved, onGone }: { name: string; onMoved: (n
   const close = (): void => setDialog(null);
   return (
     <>
-      <div className="wa-bar"><strong>{field.name}</strong><span className="wa-dim">{counted(field.node_count, 'note')}</span><span className="wa-spring" />
-        <ButtonLink icon="table" to={withField(field.name)}>Notes</ButtonLink><Button icon="pencil" onClick={() => setDialog('edit')}>Change…</Button>
-        <Menu icon="more" label="More" align="right" items={[{ label: 'Rename…', icon: 'pencil', run: () => setDialog('rename') }, { label: 'Hold another kind of value…', icon: 'rotate', run: () => setDialog('kind') }, ...(field.enum_values ? [{ label: 'Group its choices…', icon: 'layers' as const, run: () => setDialog('groups') }] : []), { label: 'Delete field…', icon: 'trash', danger: true, run: () => setDialog('delete') }]} /></div>
+      <div className="wa-bar"><strong>{field.name}</strong><span className="wa-dim">{counted(field.node_count, 'node')}</span><span className="wa-spring" />
+        <ButtonLink icon="table" to={withField(field.name)}>Nodes</ButtonLink><Button icon="pencil" onClick={() => setDialog('edit')}>Change…</Button>
+        <Menu icon="more" label="More" align="right" items={[{ label: 'Rename…', icon: 'pencil', run: () => setDialog('rename') }, { label: 'Change the field type…', icon: 'rotate', run: () => setDialog('kind') }, ...(field.enum_values ? [{ label: 'Group its choices…', icon: 'layers' as const, run: () => setDialog('groups') }] : []), { label: 'Delete field…', icon: 'trash', danger: true, run: () => setDialog('delete') }]} /></div>
       {field.description && <p className="wa-lede">{field.description}</p>}
       <dl className="wa-pairs">
-        <Pair name="Holds">{kindWords({ type: field.field_type, reference_target: field.reference_target, list_item_type: field.list_item_type, enum_values: field.enum_values })}</Pair>
+        <Pair name="Field type">{kindWords({ type: field.field_type, reference_target: field.reference_target, list_item_type: field.list_item_type, enum_values: field.enum_values })}</Pair>
         <Pair name="Used by">{field.claimed_by_types.length === 0 ? 'No type' : field.claimed_by_types.map((type, i) => <span key={type}>{i > 0 && ', '}<Link className="wa-link" to={href('schema', 'type', type)}>{type}</Link></span>)}</Pair>
         <Pair name="Required">{field.required ? 'Yes' : 'No'}</Pair>
         <Pair name="Default">{valueText(field.default_value)}</Pair>
         <Pair name="AI may fill it">{field.ai_guessable ? 'Yes' : 'No'}</Pair>
-        {field.orphan_count > 0 && <Pair name="Out of place">{counted(field.orphan_count, 'note has', 'notes have')} it though {field.orphan_count === 1 ? 'its type doesn’t' : 'their types don’t'}</Pair>}
+        {field.orphan_count > 0 && <Pair name="On other nodes">{counted(field.orphan_count, 'node')} whose type doesn’t have this field</Pair>}
       </dl>
       <Values field={field} />
       {dialog === 'edit' && <FieldForm field={field} onClose={close} />}
@@ -158,7 +158,7 @@ export function FieldPage({ name, onMoved, onGone }: { name: string; onMoved: (n
       {dialog === 'kind' && <ChangeKind field={field} onClose={close} />}
       {dialog === 'groups' && <GroupChoices field={field} onClose={close} />}
       {dialog === 'delete' && <Confirm title={`Delete the field ${field.name}?`} action="Delete field" danger said={`Field “${field.name}” deleted.`} onClose={close} onDone={onGone}
-        look={async () => <Lines>{[field.claimed_by_types.length > 0 && `${field.claimed_by_types.join(', ')} ${field.claimed_by_types.length === 1 ? 'loses' : 'lose'} it.`, field.node_count > 0 ? `${counted(field.node_count, 'note keeps', 'notes keep')} the value, as plain text nothing checks.` : 'No note has a value in it.', 'You can undo this.']}</Lines>}
+        look={async () => <Lines>{[field.claimed_by_types.length > 0 && `${field.claimed_by_types.join(', ')} ${field.claimed_by_types.length === 1 ? 'loses' : 'lose'} it.`, field.node_count > 0 ? `${counted(field.node_count, 'node keeps', 'nodes keep')} the value as plain text.` : 'No node has a value in it.', 'You can undo this.']}</Lines>}
         act={async () => (await engine.run<Changed>('delete-global-field', { name: field.name })).data} />}
     </>
   );

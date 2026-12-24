@@ -8,7 +8,7 @@ once.
   supplies: Obsidian's `requestUrl`, or `fetch`. A failure below MCP is an
   `EngineTransportError` with the HTTP status and what the server said.
 - `unwrapEnvelope` reads the Engine's `{ ok, data, warnings }` answer.
-- `readVaultMap` and `vaultMapFrom` read the vault's own names for kinds, fields and statuses
+- `readVaultMap` and `vaultMapFrom` read the vault's own names for types, fields and statuses
   (`Settings/Vault.md`), the settings folder and the time zone from `get-settings`.
 - `makeStreamingRelayFetch` sends a model call through the Engine's streaming relay.
 - `@vault/client-core/boards` is the Boards pane: its tabs, its composer and the pipeline behind

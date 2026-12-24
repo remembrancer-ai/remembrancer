@@ -51,7 +51,7 @@ export async function changeAll(which: Which, change: object): Promise<{ updated
 /** What went wrong with some of the notes, with the first reason; empty when nothing did. */
 export function failedWords(failed: ReadonlyArray<{ file_path: string; error: string }>): string {
   const [first] = failed;
-  return first ? `${counted(failed.length, 'note')} could not be changed. ${noteTitle(first.file_path)}: ${first.error}` : '';
+  return first ? `${counted(failed.length, 'node')} could not be changed. ${noteTitle(first.file_path)}: ${first.error}` : '';
 }
 
 const SHOWN = 100;
@@ -70,7 +70,7 @@ export function ChangeAll({ title, action, which, change, said, onClose, onDone 
   const go = (): void => {
     setBusy(true);
     changeAll(which, change).then((done) => {
-      wrote(`${said(counted(done.updated, 'note'))}${done.stopped ? ` Then it stopped: ${schemaTrouble(done.stopped)}` : ''}`, done.operations);
+      wrote(`${said(counted(done.updated, 'node'))}${done.stopped ? ` Then it stopped: ${schemaTrouble(done.stopped)}` : ''}`, done.operations);
       if (done.failed.length > 0) sayTrouble(failedWords(done.failed));
       onClose();
       onDone?.();
@@ -79,9 +79,9 @@ export function ChangeAll({ title, action, which, change, said, onClose, onDone 
   return (
     <Dialog title={title} onClose={onClose} keep={busy} wide>
       <div className="wa-form">
-        {!look ? !error && <Loading>Looking at what it changes…</Loading> : (
+        {!look ? !error && <Loading>Checking what would change…</Loading> : (
           <>
-            <p>{look.would_update === 0 ? 'No note would change.' : `${counted(look.would_update, 'note changes', 'notes change')}.`}{look.would_skip > 0 && ` ${count(look.would_skip)} ${look.would_skip === 1 ? 'is' : 'are'} that way already.`}{look.would_fail > 0 && ` ${count(look.would_fail)} can’t be changed.`}</p>
+            <p>{look.would_update === 0 ? 'No node would change.' : `${counted(look.would_update, 'node changes', 'nodes change')}.`}{look.would_skip > 0 && ` ${count(look.would_skip)} ${look.would_skip === 1 ? 'needs' : 'need'} no change.`}{look.would_fail > 0 && ` ${count(look.would_fail)} can’t be changed.`}</p>
             {look.preview.length > 0 && <div className="wa-card wa-choices">{look.preview.slice(0, SHOWN).map((note) => <Row key={note.node_id} title={<Link className="wa-link" to={noteHref({ nodeId: note.node_id })}>{note.title ?? note.file_path}</Link>} note={note.changes.would_fail ? note.changes.error ?? 'Can’t be changed' : note.changes.path_changed ? `${note.changes.path_changed.from || 'the top of the vault'} → ${note.changes.path_changed.to || 'the top of the vault'}` : note.file_path} />)}{look.preview.length > SHOWN && <Quiet>And {count(look.preview.length - SHOWN)} more.</Quiet>}</div>}
           </>
         )}

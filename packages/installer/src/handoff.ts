@@ -260,7 +260,7 @@ export function firstThingToTry(
     `Which type of note is a project, task, meeting, person, or company is set in ${settingsNote} in your notes folder. Change it there, or ask an assistant connected to Engine to change it.`,
   );
   if (plan.vault?.obsidian && map && map.kinds.task.type === null) {
-    lines.push(`No task kind is set, so the Remembrancer plugin hides its task views (the Kanban and List presets in Boards). To set one later, give taskType (and taskStatusField) a value in ${settingsNote}.`);
+    lines.push(`No task type is set, so the Remembrancer plugin hides its task views (the Kanban and List presets in Boards). To set one later, give taskType (and taskStatusField) a value in ${settingsNote}.`);
   }
   return lines;
 }
@@ -270,11 +270,11 @@ function sortingFirst(unsorted: UnsortedNotes, search: { status: string; searchR
   return [
     `${unsortedWords(unsorted)} yet, so start by sorting them. Ask Claude Code: "${SORTING_REQUEST}"`,
     `Or type ${command} there, which starts the same session.`,
-    'It lists what is left to sort, largest first, and works through it with you: it groups similar notes, proposes a kind for each group, and changes nothing until you agree.',
+    'It lists what is left to sort, largest first, and works through it with you: it groups similar notes, proposes a type for each group, and changes nothing until you agree.',
     'Remembrancer makes no paid calls for this, and each change can be undone for a day.',
     ...(search.searchReady
       ? []
-      : [`Grouping similar notes needs the search index, which was not ready when this install was checked: \`${search.status}\` shows when it is, and then what the notes with no kind have in common.`]),
+      : [`Grouping similar notes needs the search index, which was not ready when this install was checked: \`${search.status}\` shows when it is, and then what the notes with no type have in common.`]),
   ];
 }
 

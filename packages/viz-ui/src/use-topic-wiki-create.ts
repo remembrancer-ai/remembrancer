@@ -40,7 +40,7 @@ export type TopicWikiEnd = { kind: 'run'; run: WikiRebuildRun | null } | { kind:
 
 /** Refusals that change nothing and that another name fixes: the panel goes back to the proposal. */
 const NAME_REFUSALS = new Set(['WIKI_EXISTS', 'WIKI_IS_A_PROJECT', 'TOPIC_IS_A_WIKI_PAGE']);
-const NO_SIGN_YET = 'No sign of it yet: no build is running and none is recorded. Check again shortly. To try again, close this window and run the command again.';
+const NO_SIGN_YET = 'It hasn\'t shown up yet. Check again in a moment, or close this and start over.';
 
 const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -60,9 +60,9 @@ export function wikiTitleKey(title: string): string {
 export function topicNameProblem(topic: string, note: string, match: TopicWikiMatch | null): string | null {
   if (!topic.trim()) return 'Enter a name for the wiki.';
   if (sameName(topic, note))
-    return 'A topic wiki gets a note of its own, so it needs a name other than this note\'s title. Pick another topic below or write a fuller name.';
+    return `The wiki can’t have the same name as “${note}”. Choose another name.`;
   if (match && wikiTitleKey(topic) === wikiTitleKey(match.title))
-    return `"${topic.trim()}" is the same name as the wiki "${match.title}". Choose a different name for a new wiki.`;
+    return `There is already a wiki called “${match.title}”. Choose another name.`;
   return null;
 }
 
@@ -76,8 +76,6 @@ export function useTopicWikiCreate(props: TopicWikiCreateProps) {
   const { api, noteRef } = props;
   const [phase, setPhase] = useState<TopicWikiPhase>('checking');
   const [note, setNote] = useState<TopicWikiNote | null>(null);
-  /** The model the suggestion runs on, from the free check. */
-  const [model, setModel] = useState<string | null>(null);
   const [proposal, setProposal] = useState<TopicProposal | null>(null);
   const [topic, setTopic] = useState('');
   const [brief, setBrief] = useState('');
@@ -107,7 +105,7 @@ export function useTopicWikiCreate(props: TopicWikiCreateProps) {
 
   useEffect(() => {
     const turn = ++epoch.current;
-    setPhase('checking'); setNote(null); setModel(null); setProposal(null); setTopic(''); setBrief(''); setTarget(null);
+    setPhase('checking'); setNote(null); setProposal(null); setTopic(''); setBrief(''); setTarget(null);
     setStatus(null); setEnded(null); setBlocked(null); setFormError(null); setError(null);
     void (async () => {
       let found: TopicWikiNote;
@@ -115,7 +113,7 @@ export function useTopicWikiCreate(props: TopicWikiCreateProps) {
         found = await api.note(noteRef);
       } catch {
         if (turn === epoch.current)
-          block('Engine can\'t find this note. If you just created or renamed it, wait a moment for Engine to index it, then try again; otherwise check the Engine connection.');
+          block('The Engine can\'t find this. If you just created or renamed it, try again in a moment.');
         return;
       }
       if (turn !== epoch.current) return;
@@ -126,10 +124,9 @@ export function useTopicWikiCreate(props: TopicWikiCreateProps) {
         if (turn !== epoch.current) return;
         setStatus(current);
         if (check.status === 'refused') { block(topicRefusal(check.code, check.message, found.title)); return; }
-        setModel(check.model);
         setPhase('ready');
       } catch {
-        if (turn === epoch.current) block('Cannot check this note. Check the Curator connection, token scopes and version.');
+        if (turn === epoch.current) block('This couldn\'t be checked. Check the Curator connection.');
       }
     })();
     return () => { epoch.current++; };
@@ -140,7 +137,7 @@ export function useTopicWikiCreate(props: TopicWikiCreateProps) {
     const turn = epoch.current;
     const timer = setTimeout(() => {
       void api.status(target.title).then(next => follow(next, turn)).catch(() => {
-        if (turn === epoch.current) setError('Cannot read its status. It may still be running.');
+        if (turn === epoch.current) setError('Its status couldn\'t be read. It may still be running.');
       });
     }, POLL_MS);
     return () => clearTimeout(timer);
@@ -159,7 +156,7 @@ export function useTopicWikiCreate(props: TopicWikiCreateProps) {
       setPhase('proposal');
     } catch {
       if (turn === epoch.current)
-        block('No reply came back from Curator, so no topic was suggested and nothing was created. Check the Curator connection, then run the command again.');
+        block('The Curator didn\'t answer, so nothing was created. Check its connection and try again.');
     }
   };
 
@@ -197,7 +194,7 @@ export function useTopicWikiCreate(props: TopicWikiCreateProps) {
       baseline.current = baselineRun(before);
     } catch {
       if (turn !== epoch.current) return;
-      setFormError('Cannot reach Curator, so nothing was created. Check the connection and try again.');
+      setFormError('The Curator didn\'t answer, so nothing was created. Check its connection and try again.');
       setPhase('proposal');
       return;
     }
@@ -218,7 +215,7 @@ export function useTopicWikiCreate(props: TopicWikiCreateProps) {
       }
     } catch {
       if (turn !== epoch.current) return;
-      setError('Couldn\'t confirm it started. Check its status before trying again.');
+      setError('No answer came back, so it may have started. Check its status before you try again.');
       setPhase('unconfirmed');
     }
   };
@@ -238,12 +235,12 @@ export function useTopicWikiCreate(props: TopicWikiCreateProps) {
       if (phase === 'unconfirmed') { setError(NO_SIGN_YET); return; }
       follow(next, turn);
     } catch {
-      if (turn === epoch.current) setError('Cannot read its status. It may still be running.');
+      if (turn === epoch.current) setError('Its status couldn\'t be read. It may still be running.');
     }
   };
 
   return {
-    phase, note, noteTitle, model, proposal, topic, brief, target, status, ended, blocked, formError, error, nameProblem,
+    phase, note, noteTitle, proposal, topic, brief, target, status, ended, blocked, formError, error, nameProblem,
     setTopic: (value: string) => { setTopic(value); setFormError(null); }, setBrief, pick, suggest, confirm, retryStatus,
   };
 }

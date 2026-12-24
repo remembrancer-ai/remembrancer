@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import type { EditorView } from '@codemirror/view';
 import { useAction, useRead, useTool } from '../lib/data.js';
 import { setCurrentNote } from '../lib/current-note.js';
-import { ago, count, counted } from '../lib/format.js';
+import { ago, count, counted, dayText, timeText } from '../lib/format.js';
 import { go, href, usePlace } from '../lib/router.js';
 import { engine } from '../lib/server.js';
 import { say, sayTrouble, wrote } from '../lib/toasts.js';
 import type { NodeRow } from '../lib/types.js';
-import { noteHref, openNote } from '../lib/vault.js';
+import { noteHref, openNote, useVault } from '../lib/vault.js';
 import { attach } from '../note/attachment.js';
 import { apply, lines, link, wikilink, wrap } from '../note/commands.js';
 import { createNamed } from '../note/create.js';
@@ -17,15 +17,16 @@ import { MarkdownEditor, showLine } from '../note/editor.js';
 import { findNotes, linkNames } from '../note/find.js';
 import { MergeNote } from '../note/merge.js';
 import { useNote, type FullNote } from '../note/note.js';
-import { closed, opened, togglePin, useOpenNotes } from '../note/open-notes.js';
 import { outlineOf, wordCount } from '../note/outline.js';
 import { Kinds, Properties } from '../note/panels.js';
 import { Validity } from '../note/preview.js';
 import { NoteRail } from '../note/rail.js';
 import { ReadNote } from '../note/read.js';
+import { arrived, chose, closeTab, emptied, lost, newTab, tabHref, togglePin, useTabs } from '../note/tabs.js';
 import { FolderTree } from '../note/tree.js';
 import { Icon, type Glyph } from '../ui/icon.js';
 import { Link } from '../ui/link.js';
+import { Head } from '../ui/head.js';
 import { Button, ButtonLink, Loading, Menu, Quiet, Row, Shown, Tabs, Trouble } from '../ui/parts.js';
 
 type Mode = 'edit' | 'read' | 'markdown';
@@ -37,21 +38,38 @@ function useKept<T extends string>(key: string, first: T): [T, (value: T) => voi
   return [value, (next) => { setValue(next); try { localStorage.setItem(key, next); } catch { /* For this visit. */ } }];
 }
 
-function OpenNotes({ current }: { current: string | null }) {
-  const notes = useOpenNotes();
-  if (notes.length === 0) return null;
+function OpenTabs({ current }: { current: string | null }) {
+  const { tabs } = useTabs();
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => { strip.current?.querySelector('.is-on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [current, tabs.length]);
+  if (tabs.length === 0) return null;
   return (
-    <div className="wa-open" role="group" aria-label="Notes at hand">
-      {notes.map((note) => (
-        <span key={note.id} className={`wa-open-note${note.id === current ? ' is-on' : ''}`}>
-          <Link to={noteHref({ nodeId: note.id })} aria-current={note.id === current ? 'page' : undefined}>{note.title}</Link>
-          <Button icon="pin" label={note.pinned ? 'Unpin' : 'Keep at hand'} pressed={note.pinned ?? false} onClick={() => togglePin(note.id)} />
-          <Button icon="close" label={`Close ${note.title}`} onClick={() => closed(note.id)} />
-        </span>
-      ))}
+    <div className="wa-open" role="group" aria-label="Open nodes" ref={strip}>
+      {tabs.map((tab) => {
+        const shown = tab.id === current;
+        const middle = (event: MouseEvent): void => { if (event.button === 1) { event.preventDefault(); if (!tab.pinned) closeTab(tab.key, shown); } };
+        return (
+          <span key={tab.key} className={`wa-open-note${shown ? ' is-on' : ''}`} onAuxClickCapture={middle}>
+            <Link to={tabHref(tab)} aria-current={shown ? 'page' : undefined} title={tab.title} onClick={() => chose(tab.key)}>{tab.title}</Link>
+            {(tab.pinned || (shown && tab.id !== null)) && <Button icon="pin" label={tab.pinned ? `Unpin ${tab.title}` : `Pin ${tab.title}`} pressed={tab.pinned ?? false} onClick={() => togglePin(tab.key)} />}
+            {!tab.pinned && <Button icon="close" label={`Close ${tab.title}`} onClick={() => closeTab(tab.key, shown)} />}
+          </span>
+        );
+      })}
+      <Button icon="plus" label="New tab" onClick={() => newTab()} />
     </div>
   );
 }
+
+/** Links in the text, the fields and the panels are buttons, which the middle button doesn't click. Here it does, as Ctrl does. */
+const NOTE_BUTTON = 'button.wl-ref, button.viz-ref, .wa-rail button.wa-link';
+const onNoteButton = (event: MouseEvent): Element | null => (event.button === 1 ? (event.target as Element).closest(NOTE_BUTTON) : null);
+const middleClicks = {
+  // Pressed, it would start scrolling on Windows; released, it would paste into the text on Linux.
+  onMouseDown: (event: MouseEvent): void => { if (onNoteButton(event)) event.preventDefault(); },
+  onMouseUp: (event: MouseEvent): void => { if (onNoteButton(event)) event.preventDefault(); },
+  onAuxClick: (event: MouseEvent): void => { onNoteButton(event)?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })); },
+};
 
 const TOOLS: ReadonlyArray<{ label: string; show: ReactNode; run: (view: EditorView | null) => void }> = [
   { label: 'Bold', show: <b>B</b>, run: (view) => apply(view, wrap('**')) },
@@ -62,7 +80,7 @@ const TOOLS: ReadonlyArray<{ label: string; show: ReactNode; run: (view: EditorV
 const LINE_TOOLS: ReadonlyArray<{ label: string; icon: Glyph; run: (view: EditorView | null) => void }> = [
   { label: 'Bulleted list', icon: 'list', run: (view) => apply(view, lines('bullets')) },
   { label: 'Checklist', icon: 'check', run: (view) => apply(view, lines('tasks')) },
-  { label: 'Link a note', icon: 'file', run: (view) => apply(view, wikilink) },
+  { label: 'Link a node', icon: 'file', run: (view) => apply(view, wikilink) },
   { label: 'Link a page', icon: 'link', run: (view) => apply(view, link) },
 ];
 
@@ -72,8 +90,8 @@ function SaveState({ draft }: { draft: NoteDraft }) {
   const [, tick] = useState(0);
   useEffect(() => { const timer = setInterval(() => tick((n) => n + 1), 20_000); return () => clearInterval(timer); }, []);
   const said = {
-    saved: savedAt === null ? 'In the file' : `Saved to the file ${ago(savedAt)}`, unsaved: 'Unsaved', saving: 'Saving…',
-    waiting: 'Waiting for the Engine to read a change in the file', conflict: 'Not saved: changed elsewhere', failed: 'Not saved',
+    saved: savedAt === null ? 'Saved' : `Saved ${ago(savedAt)}`, unsaved: 'Unsaved', saving: 'Saving…',
+    waiting: 'The file changed. Waiting for the Engine to read it', conflict: 'Not saved: changed elsewhere', failed: 'Not saved',
   }[status];
   return (
     <span className="wa-save" role="status" title={error ?? undefined}>
@@ -90,13 +108,13 @@ function Conflict({ draft }: { draft: NoteDraft }) {
       {status === 'failed' && error && <Trouble retry={() => void draft.flush()}>{error}. Your text is still here.</Trouble>}
       {status === 'conflict' && (
         <div className="wa-conflict" role="alert">
-          <div className="wa-strip"><Icon name="alert" /><span className="wa-spring">This note’s text was changed somewhere else while you were writing. Nothing is saved until you choose.</span>
+          <div className="wa-strip"><Icon name="alert" /><span className="wa-spring">This node’s text was changed somewhere else while you were writing. Nothing is saved until you choose.</span>
             <Button look="outline" onClick={() => draft.takeTheirs()}>Use the other version</Button><Button look="primary" onClick={() => void draft.keepMine()}>Keep mine</Button></div>
           <details><summary>The other version</summary><pre className="wa-extracted">{theirs}</pre></details>
         </div>
       )}
       {setAside !== null && (
-        <div className="wa-conflict"><div className="wa-strip"><span className="wa-spring">The text you hadn’t saved, to copy from.</span>
+        <div className="wa-conflict"><div className="wa-strip"><span className="wa-spring">Your unsaved text</span>
           <Button onClick={() => { void navigator.clipboard.writeText(setAside).then(() => say('Copied.')); }}>Copy</Button><Button onClick={() => draft.dropSetAside()}>Dismiss</Button></div>
           <pre className="wa-extracted">{setAside}</pre></div>
       )}
@@ -116,7 +134,7 @@ function Title({ note, draft }: { note: FullNote; draft: NoteDraft }) {
       // The text first: a rename makes a new version, and the text was typed on this one.
       await draft.flush();
       const { data } = await engine.run<{ operation_id?: string }>('update-node', { node_id: note.id, set_title: wanted, dry_run: false });
-      wrote(`Renamed to “${wanted}”. Links to it follow.`, data.operation_id);
+      wrote(`Renamed to “${wanted}”. Links to it are updated.`, data.operation_id);
     } catch (error) { setTitle(note.title ?? ''); sayTrouble(error); }
   };
   return <input className="wa-title" aria-label="Title" value={title} onChange={(event) => setTitle(event.target.value)} onBlur={() => void commit()}
@@ -134,7 +152,7 @@ function LeftText({ title, text, onKept }: { title: string; text: string; onKept
   });
   return (
     <div className="wa-conflict"><div className="wa-strip"><span className="wa-spring">You had text here that wasn’t saved.</span>
-      <Button onClick={() => { void navigator.clipboard.writeText(text).then(() => say('Copied.')); }}>Copy</Button><Button look="outline" disabled={busy} onClick={write}>Write it as a new note</Button></div>
+      <Button onClick={() => { void navigator.clipboard.writeText(text).then(() => say('Copied.')); }}>Copy</Button><Button look="outline" disabled={busy} onClick={write}>Write it as a new node</Button></div>
       {error && <Trouble>{error}</Trouble>}<pre className="wa-extracted">{text}</pre></div>
   );
 }
@@ -150,14 +168,14 @@ function OpenedNote({ id, treeButton }: { id: string; treeButton: ReactNode }) {
   useEffect(() => {
     if (!note) return;
     setCurrentNote({ id: note.id, title: note.title ?? note.file_path, path: note.file_path });
-    opened(note.id, note.title ?? note.file_path);
+    arrived(note.id, note.title ?? note.file_path);
   }, [note?.id, note?.title, note?.file_path]);
   // A merge takes the note away while its dialog, which holds the undo, is still open.
   const [merging, setMerging] = useState(false);
   const deleted = live.data !== undefined && live.data.nodes.length === 0 && !merging;
   const left = deleted ? unsavedText(id) : null;
-  useEffect(() => { if (deleted) { closed(id); if (left === null) dropDraft(id); } }, [deleted, left, id]);
-  if (deleted) return <div className="is-body wa-note-page"><div className="wa-bar">{treeButton}</div><Quiet>This note is no longer in the vault.</Quiet>{left !== null && <LeftText title={note?.title ?? 'Untitled'} text={left} onKept={() => dropDraft(id)} />}<div className="wa-actions is-start"><ButtonLink look="outline" to={href('note')}>Notes edited lately</ButtonLink></div></div>;
+  useEffect(() => { if (deleted) { lost(id); if (left === null) dropDraft(id); } }, [deleted, left, id]);
+  if (deleted) return <div className="is-body wa-note-page"><div className="wa-bar">{treeButton}</div><Quiet>This node is no longer in the vault.</Quiet>{left !== null && <LeftText title={note?.title ?? 'Untitled'} text={left} onKept={() => dropDraft(id)} />}<div className="wa-actions is-start"><ButtonLink look="outline" to={href('note')}>Recently edited nodes</ButtonLink></div></div>;
   if (!note) return <div className="is-body wa-note-page"><div className="wa-bar">{treeButton}</div>{read.error ? <Trouble retry={read.reload}>{read.error}</Trouble> : <Loading />}</div>;
   return <Editing note={note} reload={read.reload} treeButton={treeButton} merging={merging} onMerging={setMerging} />;
 }
@@ -181,9 +199,9 @@ function Editing({ note, reload, treeButton, merging, onMerging }: { note: FullN
   const onFiles = useCallback(async (files: File[]) => attach(files).catch((error: unknown) => { sayTrouble(error); return null; }), []);
   /** For what takes the note away: its undo brings back what is in the file, so everything has to be there first. */
   const onceSaved = (next: () => void): void => void draft.flush().then(() => {
-    if (draft.unsaved) sayTrouble('This note’s text isn’t in the file yet. Save it or settle the conflict first.'); else next();
+    if (draft.unsaved) sayTrouble('This node’s text isn’t in the file yet. Save it or resolve the conflict first.'); else next();
   });
-  const gone = (to: string): void => { dropDraft(note.id); closed(note.id); go(to, { replace: true }); };
+  const gone = (to: string): void => { dropDraft(note.id); lost(note.id); go(to, { replace: true }); };
   const showHeading = (line: number, index: number): void => {
     if (mode === 'read') scroller.current?.querySelectorAll('.wa-read :is(h1, h2, h3, h4, h5, h6)')[index]?.scrollIntoView({ block: 'start' });
     else showLine(view.current, line);
@@ -194,7 +212,7 @@ function Editing({ note, reload, treeButton, merging, onMerging }: { note: FullN
       <div className="is-body wa-note-page">
         <div className="wa-bar wa-note-bar">
           {treeButton}
-          {mode !== 'read' && <>
+          {mode !== 'read' && <div className="wa-tools" role="group" aria-label="Formatting">
             {TOOLS.map((tool) => <Button key={tool.label} label={tool.label} aria-label={tool.label} onMouseDown={(event) => event.preventDefault()} onClick={() => tool.run(view.current)}>{tool.show}</Button>)}
             {LINE_TOOLS.map((tool) => <Button key={tool.label} icon={tool.icon} label={tool.label} onMouseDown={(event) => event.preventDefault()} onClick={() => tool.run(view.current)} />)}
             <Button icon="plus" label="Add an image or a recording" onClick={() => picker.current?.click()} />
@@ -203,18 +221,18 @@ function Editing({ note, reload, treeButton, merging, onMerging }: { note: FullN
               event.target.value = '';
               if (files.length > 0) void onFiles(files).then((written) => { const at = view.current; if (written && at) at.dispatch({ changes: { from: at.state.selection.main.head, insert: written }, userEvent: 'input.paste' }); });
             }} />
-          </>}
+          </div>}
           <span className="wa-spring" />
-          <Tabs label="How the note shows" value={mode} onChange={setMode} tabs={MODES} />
-          <ButtonLink to={href('chat', { about: note.id })} icon="chat" label="Ask about this note" />
+          <Tabs label="View" value={mode} onChange={setMode} tabs={MODES} />
+          <ButtonLink to={href('chat', { about: note.id })} icon="chat" label="Ask about this node" />
           <Menu label="More" icon="more" align="right" items={[
             { label: 'Copy link', icon: 'link', run: () => { void navigator.clipboard.writeText(`[[${note.title ?? note.file_path}]]`).then(() => say('Link copied.')); } },
             { label: 'Move to a folder…', icon: 'folder', run: () => setDialog('move') },
             { label: 'Merge into…', icon: 'merge', run: () => onceSaved(() => onMerging(true)) },
-            { label: 'Read again', icon: 'refresh', run: reload },
+            { label: 'Reload', icon: 'refresh', run: reload },
             { label: 'Delete…', icon: 'trash', danger: true, run: () => onceSaved(() => setDialog('delete')) },
           ]} />
-          <Button icon="properties" label={rail === 'open' ? 'Hide what is beside the note' : 'Show outline, links and history'} pressed={rail === 'open'} onClick={() => setRail(rail === 'open' ? 'shut' : 'open')} />
+          <Button icon="properties" label={rail === 'open' ? 'Hide outline, links and history' : 'Show outline, links and history'} pressed={rail === 'open'} onClick={() => setRail(rail === 'open' ? 'shut' : 'open')} />
         </div>
         <div className="wa-note-scroll" ref={scroller}>
           <div className="wa-note-in">
@@ -224,11 +242,11 @@ function Editing({ note, reload, treeButton, merging, onMerging }: { note: FullN
             {fields === 'open' && <><Properties note={note} reload={reload} onOpen={openNote} /><Validity note={note} /></>}
             <Conflict draft={draft} />
             {mode === 'read' ? <ReadNote text={text} path={note.file_path} onOpen={openNote} /> : (
-              <MarkdownEditor text={text} onType={(typed) => draft.type(typed)} onSave={() => void draft.flush()} findTitles={findTitles} onFiles={onFiles} onOpenLink={(title) => openNote({ title })} plain={mode === 'markdown'} handle={view} />
+              <MarkdownEditor text={text} onType={(typed) => draft.type(typed)} onSave={() => void draft.flush()} findTitles={findTitles} onFiles={onFiles} onOpenLink={(title, inNewTab) => openNote({ title }, { newTab: inNewTab })} plain={mode === 'markdown'} handle={view} />
             )}
           </div>
         </div>
-        <div className="wa-bar is-foot wa-note-foot"><span>{counted(words, 'word')}</span><span>{counted(outgoing, 'link')} out, {count(incoming)} in</span><span className="wa-spring" /><span className="wa-foot-hint">Edits made in Obsidian or any editor show here as they are saved.</span></div>
+        <div className="wa-bar is-foot wa-note-foot"><span>{counted(words, 'word')}</span><span>{counted(outgoing, 'link')} out, {count(incoming)} in</span><span className="wa-spring" /><span className="wa-foot-hint">Edits saved in Obsidian or another editor show up here.</span></div>
       </div>
       {rail === 'open' && <NoteRail note={note} headings={headings} onShowHeading={(heading, index) => showHeading(heading.line, index)} onOpen={openNote} />}
       {dialog === 'delete' && <DeleteNote note={{ id: note.id, title: note.title }} onClose={() => setDialog(null)} onDeleted={() => gone(href('note'))} />}
@@ -247,20 +265,38 @@ function Named({ title }: { title: string }) {
   if (id || found.loading) return <div className="is-body"><Loading /></div>;
   return (
     <div className="is-body wa-note-page">
-      <Quiet>There is no note named “{title}” yet.</Quiet>
-      <div className="wa-actions is-start"><Button look="primary" icon="plus" onClick={() => setCreating(true)}>Write it…</Button><Button onClick={found.reload}>Look again</Button></div>
+      <Quiet>There is no node named “{title}” yet.</Quiet>
+      <div className="wa-actions is-start"><Button look="primary" icon="plus" onClick={() => setCreating(true)}>Create it…</Button><Button onClick={found.reload}>Check again</Button></div>
       {creating && <NewNote title={title} onClose={() => setCreating(false)} onCreated={(made) => openNote({ nodeId: made })} />}
     </div>
   );
 }
 
+/** "Today", "Yesterday" or "Earlier", where the reader is. */
+export function editedDay(at: number, now = new Date()): 'Today' | 'Yesterday' | 'Earlier' {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return at >= start ? 'Today' : at >= new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime() ? 'Yesterday' : 'Earlier';
+}
+
 function Recent({ treeButton }: { treeButton: ReactNode }) {
-  const read = useRead('recent-notes', () => engine.run<{ nodes: NodeRow[] }>('query-nodes', { select: ['id', 'title', 'file_path', 'types', 'file_mtime'], sort_by: 'file_mtime', sort_order: 'desc', limit: 30 }));
+  useEffect(emptied, []);
+  const { map: { settingsDir, vault: { wikiType } }, settings } = useVault();
+  // The suite writes settings, wiki pages and the notes it marks (its journal), and a night's work would fill the list.
+  const [all, setAll] = useKept<'yes' | 'no'>('remembrancer.recent-all', 'no');
+  const query = { ...(all === 'yes' ? {} : { without_path_prefix: `${settingsDir}/`, without_fields: ['vault_engine_projection'], ...(wikiType ? { without_types: [wikiType] } : {}) }), select: ['id', 'title', 'file_path', 'types', 'file_mtime'], sort_by: 'file_mtime', sort_order: 'desc', limit: 30 };
+  const read = useRead(settings.loading ? null : `recent-notes:${JSON.stringify(query)}`, () => engine.run<{ nodes: NodeRow[] }>('query-nodes', query));
+  const when = (at: number, day: string): string => (day === 'Yesterday' ? new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : day === 'Today' ? ago(at) : dayText(at));
   return (
     <div className="is-body wa-note-page">
-      <div className="wa-bar">{treeButton}<strong>Edited lately</strong></div>
-      <div className="wa-note-scroll"><Shown read={read} empty={(data) => data.nodes.length === 0 && 'No notes yet. Write the first one.'}>{(data) => (
-        <>{data.nodes.map((note) => <Row key={note.id} icon="file" title={<Link className="wa-link" to={noteHref({ nodeId: note.id })}>{note.title ?? note.file_path}</Link>} note={`${note.types.join(', ') || 'no kind'} · ${note.file_path}`}><span className="wa-dim">{ago(Number(note.file_mtime))}</span></Row>)}</>
+      <div className="wa-bar">{treeButton}<strong>Recently edited</strong><span className="wa-spring" /><Button pressed={all === 'yes'} onClick={() => setAll(all === 'yes' ? 'no' : 'yes')}>Include settings and wiki pages</Button></div>
+      <div className="wa-note-scroll"><Shown read={read} empty={(data) => data.nodes.length === 0 && 'No nodes yet. Create the first one.'}>{(data) => (
+        <>{(['Today', 'Yesterday', 'Earlier'] as const).map((day) => {
+          const notes = data.nodes.filter((note) => editedDay(Number(note.file_mtime)) === day);
+          return notes.length > 0 && <section key={day} className="wa-day"><h2>{day}</h2>{notes.map((note) => (
+            <Row key={note.id} icon="file" title={<Link className="wa-link" to={noteHref({ nodeId: note.id })}>{note.title ?? note.file_path}</Link>} note={[note.types.join(', ') || 'no type', note.file_path.split('/').slice(0, -1).join('/')].filter(Boolean).join(' · ')}>
+              <span className="wa-dim" title={timeText(Number(note.file_mtime))}>{when(Number(note.file_mtime), day)}</span></Row>
+          ))}</section>;
+        })}</>
       )}</Shown></div>
     </div>
   );
@@ -275,9 +311,8 @@ export default function NotePage() {
   const path = useNote(id ? { node_id: id } : null).data?.file_path ?? null;
   const treeButton = <Button icon="folder" label={tree === 'open' ? 'Hide folders' : 'Show folders'} pressed={tree === 'open'} onClick={() => setTree(tree === 'open' ? 'shut' : 'open')} />;
   return (
-    <div className="wa-page is-full">
-      <header className="wa-head"><h1>Notes</h1><OpenNotes current={id} /><span className="wa-spring" />
-        <Button icon="plus" look="outline" onClick={() => setCreating(true)}>New note</Button></header>
+    <div className="wa-page is-full" {...middleClicks}>
+      <Head title="Nodes" row={<OpenTabs current={id} />} rowFirst actions={[{ label: 'New node', icon: 'plus', look: 'outline', run: () => setCreating(true), keep: true }]} />
       <div className="wa-split">
         {tree === 'open' && <div className="is-list"><FolderTree current={id} path={path} /></div>}
         {id ? <OpenedNote key={id} id={id} treeButton={treeButton} /> : title ? <Named key={title} title={title} /> : <Recent treeButton={treeButton} />}

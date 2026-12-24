@@ -40,7 +40,7 @@ export function linkCountKindOf(column: LinkCountColumn): LinkCountKind {
   return LINK_COUNT_KINDS.find((kind) => LINK_COUNT_COLUMN[kind] === column)!;
 }
 
-/** Every order query-nodes can apply to a whole result. */
+/** The columns query-nodes can order a whole result by. Its `sort_by` also takes any field's name. */
 export type ServerSortBy = "title" | "file_mtime" | "indexed_at" | "created_at" | LinkCountColumn;
 export const SERVER_SORT_BYS: readonly ServerSortBy[] = ["title", "file_mtime", "indexed_at", "created_at", ...LINK_COUNT_COLUMNS];
 export function isServerSortBy(value: unknown): value is ServerSortBy {

@@ -641,7 +641,7 @@ chat material. It is deliberately independent of the personal-memory sweep: capt
 content remains available to normal search and wiki curation, but well-formed generated
 capture blocks are excluded only from personal-memory extraction.
 
-The notes it creates are of the vault map's `journalType` (`note` by default), the kind of
+The notes it creates are of the vault map's `journalType` (`note` by default), the type of
 Curator's own notes; with `journalType` none capture is off. It never writes in the settings
 folder Engine reports (`settingsDir`, `Settings/` by default).
 
@@ -812,7 +812,8 @@ The daily sweep runs in a single queue and performs these phases in order:
 10. Refresh the canonical memory projection.
 11. Append the Curator journal entry: what the memory check changed that is news, up to three questions
     only you can settle, then what each function did. The other memory changes are folded at the end.
-    While the memory check is off and memories wait for it, a line says so, once a month.
+    While the memory check is off or can't run and memories wait for it, a line says so and why, once a
+    month and when the reason changes.
 
 Phases 3 to 5 run only when `wikiReconciliationMode` is `live`. Its default is `off` (see
 [Scheduled wiki mutation safety](#scheduled-wiki-mutation-safety)), so with default
@@ -832,8 +833,8 @@ run, then older notes it has never read (`linkSweepBacklog`, below), and finds t
 - **`report`** (the default): each note's proposed links go to the Curator Journal, and no note
   changes.
 - **`apply`**: it also writes a narrow set of them, and lists the rest as before:
-  - a person (the person kind) named by two or more words, in any letter case;
-  - a company (the company kind) named by its title or one of its aliases exactly as written,
+  - a person (the person type) named by two or more words, in any letter case;
+  - a company (the company type) named by its title or one of its aliases exactly as written,
     letter case included, so a lowercase phrase that spells a company's name is only listed;
   - only where one note has that title (letter case aside), and never around a line break or a
     name holding link syntax, to a title that ends like a file name (`Northwind.ai`, which a
@@ -860,10 +861,10 @@ run, then older notes it has never read (`linkSweepBacklog`, below), and finds t
   hashes, which the sweep moves forward as it moves the ledgers.
 
 - **What it looks for:** the titles and aliases of notes of `linkSweepTargetTypes`, by default
-  the project, person and company kinds in `Settings/Vault.md`. A one-word name must match its
+  the project, person and company types in `Settings/Vault.md`. A one-word name must match its
   capitalization; a longer name matches in any case. Names under 3 characters, and names more
   than one note answers to, are skipped.
-- **Kept out to avoid wrong links:** a person (a note of the person kind) matches only by a name
+- **Kept out to avoid wrong links:** a person (a note of the person type) matches only by a name
   of two or more words, since a first name alone often meant someone else; a person's first name
   still makes a note of the same name ambiguous. A mention followed by another capitalized word is
   part of a longer name ("Acme Cloud") and is skipped. A name found in at least 5% of the vault's
@@ -880,7 +881,7 @@ run, then older notes it has never read (`linkSweepBacklog`, below), and finds t
   run. Each note is reported once.
 - **Older notes** (`linkSweepBacklog: fewest-links`, the default; #697): in whatever room the
   cap leaves after the new notes, the notes held over and the rereads, the sweep reads notes it has
-  never read, the same kinds of note as above, after any note whose earlier read failed. Those with the fewest links go first: the notes
+  never read, the same types of note as above, after any note whose earlier read failed. Those with the fewest links go first: the notes
   that link to it and the notes it links to, added together, as the Engine counts them (body links
   and fields alike), so a note that nothing links to and that links to nothing comes first. Among
   notes with the same count, the newest goes first. A note it leaves for the cap or the quiet
@@ -1061,7 +1062,7 @@ run on one shared runner (`src/on-demand/`). What is its own:
   another. Omit `query` for every untyped note.
 - **The sample** is spread evenly through the scope, not its newest few: notes that
   sit together in a listing are often alike, and a sample of look-alikes would not show
-  whether the model tells the kinds in the set apart.
+  whether the model tells the types in the set apart.
 - **The types on offer.** Every type with a schema, or the ones named in `types`. Fewer
   types make a surer choice. A type that does not exist is refused: create it first.
 - **What the model sees.** Each offered type's name, display name, folder and field names
@@ -1125,9 +1126,9 @@ run on one shared runner (`src/on-demand/`). What is its own:
 A memory's subjects are the people, companies and projects it is about, and what put it in
 a note's set (`list-memories subject_of`). The nightly sweeps write them as they write a
 memory (#554). For older memories the owner chose (2026-11-20) "free match, then model":
-the Engine's `backfill-memory-subjects` gives a memory the notes its text names in full,
-with no model, and `guess-memory-subjects` asks a model about the live memories that
-still have none: a first name, a company named in one word, someone with no note yet.
+the Engine's `tidy-memories` gives a memory the notes its text names in full, with no model,
+and `guess-memory-subjects` asks a model about the live memories that still have none: a
+first name, a company named in one word, someone with no note yet.
 
 It has the same four actions as `type-notes` (`preview`, `start`, `status`, `undo`) and
 runs on the same runner: its own limit, the day's ceiling, one run at a time (whatever the
@@ -1272,7 +1273,7 @@ job), stopping and continuing, and the journal all hold. What is its own (owner'
 decisions, 2026-11-20):
 
 - **Scope.** query-nodes filters (`types`, `path_prefix`, `node_ids` and the rest; no
-  search, no joins), newest first. When the owner has named the kinds or folders the
+  search, no joins), newest first. When the owner has named the types or folders the
   memory sweep reads (`memorySweepTypes`, `memorySweepPaths`), a run reads only those
   notes too. When both are empty, as on a new install, where the installer turns the
   nightly sweep off, the query alone decides. Wiki pages, notes in the settings folder and
@@ -1311,9 +1312,9 @@ decisions, 2026-11-20):
   every note, plus, where the Engine compares each memory as it is saved, about 20 seconds for each expected fact: the Engine writes a run's
   memories one at a time, each with its check, and the sample times only the model's
   calls. The first two production runs took 14 and 26 seconds a memory (#707).
-- **`types` means all of them.** query-nodes reads several kinds in `types` as a note
-  having every one, so `types: ["meeting", "note"]` usually matches nothing. Give one kind,
-  or leave `types` out to take every kind the sweep reads; when such a query matches
+- **`types` means all of them.** query-nodes reads several types in `types` as a note
+  having every one, so `types: ["meeting", "note"]` usually matches nothing. Give one type,
+  or leave `types` out to take every type the sweep reads; when such a query matches
   nothing, `scope_note` says why (#707).
 - **The Engine's key running out** stops the run, as it stops the sweep: the rest would be
   added unchecked. Memories already added that way wait for the memory check
@@ -1352,9 +1353,9 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   title. A wiki page among them is passed over for the next. The dry run's `reads.read_in_full`
   counts them, and its size and estimate include them.
 - **Live facts, dated and sourced.** The model writes one fact a line, in the sections of the
-  note's kind (built in: a person gets Who, Relationships, Preferences, History, Open items; a
+  note's type (built in: a person gets Who, Relationships, Preferences, History, Open items; a
   company What it is, People, Relationships, Preferences & terms, History, Open items; any other
-  kind What it is, Relationships, History, Open items), each citing the memories
+  type What it is, Relationships, History, Open items), each citing the memories
   and notes it rests on. Code writes each line as
   `- text · noted 2026-03-04 · [[Kickoff call]] <!-- memory:812 -->`: the day the newest cited
   memory was noted, and where each came from ("from a chat" for a chat memory). A memory drawn
@@ -1391,10 +1392,10 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   true. A line citing one anywhere else is left out, and so is a past fact whose replacement
   can't be read. Both memories are recorded as the page's inputs, and a newly contradicted memory
   puts the page behind. The dry run counts them (`reads.memories.past`).
-- **Sections per kind** (#716; owner, 2026-11-21: a Curator setting). `dossierSections` in
-  `Settings/Curator/Wikis.md` gives a kind its own list: a `kind:` line, then one
-  `- Name: what goes in it` line per section, in page order, at most 12. A note's own kind is
-  looked for first, then `person` or `company` for the vault map's person and company kinds,
+- **Sections per type** (#716; owner, 2026-11-21: a Curator setting). `dossierSections` in
+  `Settings/Curator/Wikis.md` gives a type its own list: a line with its name, such as `person:`, then one
+  `- Name: what goes in it` line per section, in page order, at most 12. A note's own type is
+  looked for first, then `person` or `company` for the vault map's person and company types,
   then `other`, the setting's list before the built-in one at each step, so a setting that
   lists only `vendor:` changes vendors' dossiers alone. Blank uses the built-in lists, which the
   settings note shows. "Last contact" and "Rules on what to say" are code's and can't be named.
@@ -1444,9 +1445,9 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   by the cap leaves the rest for another night. A new meeting it never read is not a change
   on its own; the memories drawn from it are. A dossier built before this is recorded at its
   next build.
-- **Refused:** a project (its dossier is its project wiki), a wiki page, a note of a kind
-  that is not one of the vault map's entity kinds (`entityTypes`, else the person and
-  company kinds), the vault owner's own note (`ownerNote`), and a note that already has a
+- **Refused:** a project (its dossier is its project wiki), a wiki page, a note of a type
+  that is not one of the vault map's entity types (`entityTypes`, else the person and
+  company types), the vault owner's own note (`ownerNote`), and a note that already has a
   wiki.
 - **Cost.** `dry_run` (the default) makes no model call: it returns what would be read and
   left out, the page it would create or rebuild, the model (`wikiHomeModel`, else `model`)

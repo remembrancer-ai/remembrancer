@@ -147,6 +147,15 @@ async function openQuestions(engine: Engine): Promise<QuestionForOwner[]> {
   }
 }
 
+/** The entry stands by now, so a failure here is told as what it is (#928): these are put to the owner once more. */
+async function markAsked(engine: Engine, questions: readonly QuestionForOwner[]): Promise<void> {
+  try {
+    await engine.markQuestionsAsked(questions);
+  } catch (err) {
+    console.warn(`[journal] the entry was written, but its questions were not marked as asked, so the next one can repeat them: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /**
  * Write one journal entry covering `scope`, best-effort end to end: any failure
  * warns and returns — events stay unjournaled and roll into the next entry.
@@ -198,9 +207,8 @@ export async function writeJournalEntry(
       await deps.engine.appendNodeBody(nodeId, `\n${entry}\n`);
     });
     stampJournaled(deps.db, events.map((e) => e.id), new Date().toISOString());
-    // Should this fail, they are put to the owner once more.
-    if (questions.length > 0) await deps.engine.markQuestionsAsked(questions.map(({ memory_id }) => memory_id));
     markJournalFallbacksReported(deps.db, fallbacks);
+    if (questions.length > 0) await markAsked(deps.engine, questions);
   } catch (err) {
     console.warn(`[curator] journal entry not written: ${err instanceof Error ? err.message : String(err)}`);
   }

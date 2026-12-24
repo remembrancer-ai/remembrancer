@@ -3,7 +3,8 @@ import type { TableSort, VizRow } from './viz-spec.js';
 import { fieldText, groupRows, sortRows } from './viz-state.js';
 import type { PreviewRef } from './preview-ref.js';
 import { RefValue } from './RefValue.js';
-import { SectionHead, StatusPill, type RowSections } from './VizTable.js';
+import { SectionHead, type RowSections } from './VizTable.js';
+import { StatusPill } from './StatusPill.js';
 import { useStatusScale, useVizVocabulary } from './viz-client-context.js';
 import { namedFields, taskCheckboxOn } from './view-vocabulary.js';
 

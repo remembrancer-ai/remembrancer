@@ -25,7 +25,7 @@ export interface JobRun {
 
 interface Job {
   title: string;
-  of: 'note' | 'memory';
+  of: 'node' | 'memory';
   /** What the run does, before anyone pays for it. */
   what: string;
   sample: (row: Record<string, unknown>, index: number) => ReactNode;
@@ -39,40 +39,40 @@ const note = (row: Record<string, unknown>): ReactNode => <Link className="wa-li
 
 export const JOBS: Record<JobName, Job> = {
   'extract-memories': {
-    title: 'Collect memories from notes', of: 'note',
-    what: 'A model reads each note for facts worth keeping, as the nightly sweep does, and drops earlier facts the note no longer supports. A note is not read again until it changes.',
+    title: 'Collect memories from notes', of: 'node',
+    what: 'A model collects facts worth keeping from each node, and drops earlier ones the node no longer supports. A node is read again only after it changes.',
     sample: (row, i) => {
       const facts = row['facts'] as Array<{ content: string; subjects?: string[] }>;
       return <Row key={i} title={note(row)} note={facts.length === 0 ? 'Nothing worth keeping' : <ul className="wa-plain-list">{facts.map((fact) => <li key={fact.content}>{fact.content}{fact.subjects && fact.subjects.length > 0 && <span className="wa-faint"> · about {fact.subjects.join(', ')}</span>}</li>)}</ul>} />;
     },
-    did: (c) => words([`${counted(n(c, 'created') + n(c, 'replaced'), 'memory', 'memories')} from ${counted(n(c, 'asked'), 'note')}`, n(c, 'retired') > 0 && `${n(c, 'retired')} no longer supported`, n(c, 'errors') > 0 && counted(n(c, 'errors'), 'error')]),
+    did: (c) => words([`${counted(n(c, 'created') + n(c, 'replaced'), 'memory', 'memories')} from ${counted(n(c, 'asked'), 'node')}`, n(c, 'retired') > 0 && `${n(c, 'retired')} no longer supported`, n(c, 'errors') > 0 && counted(n(c, 'errors'), 'error')]),
   },
   'guess-memory-subjects': {
-    title: 'Name who memories are about', of: 'memory',
-    what: 'A model names the people, companies and projects in each memory that has none. Names set another way stay as they are.',
+    title: 'Find who memories are about', of: 'memory',
+    what: 'A model finds the people, companies and projects in memories that aren’t linked to any. Existing links stay as they are.',
     sample: (row, i) => {
       const subjects = row['subjects'] as Array<{ name: string; title: string | null; status: string }>;
-      return <Row key={i} title={String(row['content'])} note={subjects.length === 0 ? 'Names no one' : `About ${subjects.map((subject) => (subject.status === 'linked' ? subject.title ?? subject.name : `${subject.name} (no note yet)`)).join(', ')}`} />;
+      return <Row key={i} title={String(row['content'])} note={subjects.length === 0 ? 'No one found' : `About ${subjects.map((subject) => (subject.status === 'linked' ? subject.title ?? subject.name : `${subject.name} (no node yet)`)).join(', ')}`} />;
     },
-    did: (c) => words([`${counted(n(c, 'given'), 'memory', 'memories')} given a subject`, n(c, 'none') > 0 && `${n(c, 'none')} name no one`, n(c, 'errors') > 0 && counted(n(c, 'errors'), 'error')]),
+    did: (c) => words([`${counted(n(c, 'given'), 'memory', 'memories')} matched`, n(c, 'none') > 0 && `${n(c, 'none')} with no one found`, n(c, 'errors') > 0 && counted(n(c, 'errors'), 'error')]),
   },
   'fill-fields': {
-    title: 'Fill empty fields', of: 'note',
-    what: 'A model reads each note and writes only what the note clearly says. A field that holds a value is left alone.',
+    title: 'Fill empty fields', of: 'node',
+    what: 'A model reads each node and fills in only what its text clearly says. Fields that already have a value are left alone.',
     sample: (row, i) => {
       const set = Object.entries(row['set'] as Record<string, unknown>);
       const replaces = (row['replaces'] ?? {}) as Record<string, unknown>;
-      return <Row key={i} title={note(row)} note={set.length === 0 ? 'The note doesn’t say' : set.map(([field, value]) => `${field}: ${field in replaces ? `${text(replaces[field])} → ` : ''}${text(value)}`).join(' · ')} />;
+      return <Row key={i} title={note(row)} note={set.length === 0 ? 'Not in the text' : set.map(([field, value]) => `${field}: ${field in replaces ? `${text(replaces[field])} → ` : ''}${text(value)}`).join(' · ')} />;
     },
-    did: (c) => words([`${counted(n(c, 'fields_set'), 'value')} in ${counted(n(c, 'filled'), 'note')}`, n(c, 'fields_replaced') > 0 && `${n(c, 'fields_replaced')} replaced`, n(c, 'left_empty') > 0 && `${n(c, 'left_empty')} left empty`, n(c, 'errors') > 0 && counted(n(c, 'errors'), 'error')]),
+    did: (c) => words([`${counted(n(c, 'fields_set'), 'value')} in ${counted(n(c, 'filled'), 'node')}`, n(c, 'fields_replaced') > 0 && `${n(c, 'fields_replaced')} replaced`, n(c, 'left_empty') > 0 && `${n(c, 'left_empty')} left empty`, n(c, 'errors') > 0 && counted(n(c, 'errors'), 'error')]),
   },
   'type-notes': {
-    title: 'Give notes a type', of: 'note',
-    what: 'A model reads each note without a type and picks one of your types, or none when nothing clearly fits. It moves nothing.',
+    title: 'Give nodes a type', of: 'node',
+    what: 'A model reads each node without a type and picks one of your types, or none if nothing clearly fits. No files move.',
     sample: (row, i) => <Row key={i} title={<>{note(row)} <span className="wa-dim">→ {row['type'] === null ? 'none' : String(row['type'])}</span></>} note={row['refused'] ? `Not possible: ${String(row['refused'])}` : String(row['reason'] ?? '')} />,
     did: (c) => {
       const kinds = Object.entries((c['by_type'] ?? {}) as Record<string, number>).map(([type, count]) => `${count} ${type}`).join(', ');
-      return words([`${counted(n(c, 'typed'), 'note')} typed${kinds && ` (${kinds})`}`, n(c, 'left_untyped') > 0 && `${n(c, 'left_untyped')} left without`, n(c, 'errors') > 0 && counted(n(c, 'errors'), 'error')]);
+      return words([`${counted(n(c, 'typed'), 'node')} given a type${kinds && ` (${kinds})`}`, n(c, 'left_untyped') > 0 && `${n(c, 'left_untyped')} left without one`, n(c, 'errors') > 0 && counted(n(c, 'errors'), 'error')]);
     },
   },
 };

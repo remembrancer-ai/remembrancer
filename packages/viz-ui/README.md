@@ -39,7 +39,11 @@ A table has one sort (`tableSortOf`), shown by both the header arrow and the too
 Sort, and saved with the view. Clicking the Name header or picking a toolbar order sets
 `query.sort_by` / `sort_order`, so the Engine orders every row. Clicking any other column
 saves `column_sort: { field, order }`, which sorts the loaded rows on the client; when the
-limit cut the result off, a note says so. A toolbar pick or a Name click clears
+limit cut the result off, a note says so. `query.sort_by` can also be a field's name, which
+the Engine orders the whole result by, notes without it last. Chat and "Describe a view" write
+both when asked for such an order: the Engine then loads the first rows of all, the column sort
+draws the arrow and puts statuses and priorities in the order of what they mean, and the note
+is left out while the two are sure to agree (not in a search, nor by a status or priority). A toolbar pick or a Name click clears
 `column_sort`; clicking the sorted column again flips its direction. A table with no saved
 sort shows rows in the order the query returned them. While a search's rows come back ranked
 by relevance (each hit carries a `score`), query-nodes ignores `sort_by`, so every header sorts
@@ -60,8 +64,8 @@ field holding any other word sorts as text.
 
 `NoteEditor` (#802) is one note, editable in place: the editor the Engine's `edit-note` MCP App
 shows. It reads the note itself (`target`: `node_id`, `file_path` or `title`). Fields are those
-the note's kinds claim, in their schemas' order (`editorFields`: a field two kinds claim takes the
-first kind's definition), then any other field it holds, as text; each is edited with a board
+the note's types claim, in their schemas' order (`editorFields`: a field two types claim takes the
+first type's definition), then any other field it holds, as text; each is edited with a board
 cell's editors through `useVizCellEdit`, so the dry run, the decision and the version check are a
 table's. The field rows are drawn afresh for each version read, so the hook's overlay never
 outlives a reload. The body is Markdown in a text box with a preview, saved with the version and
@@ -78,7 +82,7 @@ keeps the button.
 
 `BoardCardSpec` extends query visualizations with:
 
-- `node` — one node preview (the board's One note view, `NodeCard`): its types as pills, its fields
+- `node` — one node preview (the board's One node view, `NodeCard`): its types as pills, its fields
   as label/value rows (a `[[wikilink]]` in a field is a preview link), and its body rendered as
   Markdown by the shared vault renderer (`@vault/chat-ui/markdown`, #637): headings, paragraphs,
   lists and read-only task lists, tables, code, quotes and callouts, highlights, strikethrough,
@@ -149,7 +153,7 @@ and the MCP app; `presentation="pane"` fills its host flush and leaves naming to
 
 `VizClientProvider` also takes `vocabulary`, the names in Engine's vault map
 (`Settings/Vault.md`, read with `get-settings` and `vaultSettingsFrom`) that the views
-read: the task kind, its status field and values, the tick and untick values, and the
+read: the task type, its status field and values, the tick and untick values, and the
 due/date/scheduled fields. Without it the views use the map's defaults (`task`, `status`,
 `done`/`open`, `due`, `date`, `scheduled`). It sets the kanban's column field when a spec
 names no `group_by` (and the field always fetched for it), the list's checkbox (ticked for a
@@ -219,10 +223,10 @@ contracts to provide:
 - Reference autocomplete and reference-aware cell rendering.
 - Kanban status movement and list completion toggles.
 - Task chips (#564): when the host gives a `TaskChipProvider` a source, a link to a task (a
-  reference cell, a link in the One note view's body, and under `TaskChipLinks` any vault
+  reference cell, a link in the One node view's body, and under `TaskChipLinks` any vault
   Markdown) is drawn as a chip: a box that ticks it, its title, which opens it as the link did,
   a priority dot and its due day, red once past. `taskChipState` reads it all from the vault
-  map (the task kind, status field and values, tick and untick values, priority and due fields),
+  map (the task type, status field and values, tick and untick values, priority and due fields),
   with the List view's rules. The host supplies the notes, the writes and a right-click menu
   (`TaskChipSource`); without one every link stays a link. A host whose source answers
   `details()` with true gets fuller chips (#814): the scheduled day, the due day as "due
@@ -236,7 +240,7 @@ contracts to provide:
   the vault map (`noteChipState`). The chip is attributes (`noteChipAttributes`) that the
   stylesheet draws, on the link or an element around it, so a host that draws its own links (the
   Obsidian plugin, in a rendered note and in the editor) gets the same chip without a component for
-  each. The One note view's field links are chips then as well. With `types` absent or null, only
+  each. The One node view's field links are chips then as well. With `types` absent or null, only
   links to tasks are chips.
 - A task's status change sends the status alone (#841). What follows from it, the completed day
   the vault map may name (`taskCompletedField`), is not decided in a view: a chip's tick hands
@@ -292,14 +296,17 @@ state and its own **Rebuild…** (paid, confirmed in the host's dialog; the row 
 gets `mod-cta`). With a `WikiControlApi` (`curator-status` and `set-wiki-paused`),
 `useWikiStatus` reads the wiki's live status and `WikiSection` shows its controls: a **Scheduled
 builds** toggle (pause and resume), the last full build and today's budget. Below come collapsible
-sections: **Changed since this build**, **Sources** (Read, Listed, Memoranda, Your corrections, Wiki
-context, Instructions & format), **Pages built from this note** (`PagesBuiltFrom`, which reads
-`find-affected-outputs` only while open; **See what it was built from** goes to the host's
-`onReviewBuild`, which shows that build with `backTo`), **History** and Technical details. On a
-note that isn't part of a wiki, the panel offers the host's create actions.
+sections: **Changed since this build**, **Sources** (Read, Listed, Memoranda, Your corrections, This wiki,
+Instructions), **Pages built from this node** (`PagesBuiltFrom`, which reads
+`find-affected-outputs`; **Show its sources** goes to the host's `onReviewBuild`, which shows that
+build with `backTo`), **History** and Technical details. On a node that isn't a wiki page
+`PagesBuiltFrom` stays hidden until its `onKnown` says there is something to show; on a wiki page it
+isn't mounted until the header's button or `focusImpact` asks for it (#951). On a
+note that isn't part of a wiki, **Start a wiki…** runs the host's create action.
+`failedBuild` puts a failed build in words and `FailureDetails` keeps the Curator's own message.
 
 A dossier (#554) is found the same way: with no wiki registered for the root note, a home whose
-root is of a kind the host's `dossierKind` names (a person, a company or another entity kind) is
+root is of a type the host's `dossierKind` names (a person, a company or another entity type) is
 that note's dossier, and the note is its subject. The panel then shows one **This dossier** row
 on the page, or a **Dossier** row on the subject, from `dossierState`: Curator's status under the
 page title (`useDossierStatus`, which reads a build in flight again every `DOSSIER_POLL_MS` and calls
@@ -307,10 +314,10 @@ page title (`useDossierStatus`, which reads a build in flight again every `DOSSI
 *<Name> Dossier* its first build gives it), the page's `wiki_status`, and on the page the sources that changed
 plus the memories recorded about the subject since the build (`useDossierNews`: `list-memories`, read
 page by page because it comes by the day each memory became true).
-`DossierSection` holds **Rebuild nightly when behind**, which writes the subject's `dossier` field
+`DossierSection` holds **Rebuild at night**, which writes the subject's `dossier` field
 with `update-node` (dry run first), the last build and today's budget. A subject with no dossier
 gets **Build a dossier** in place of the wiki card, or a **Dossier** row while its first build is
-queued or running or after it failed; **Rebuild…** and **Build dossier…** go to the
+queued or running or after it failed; **Rebuild…** and **Build a dossier…** go to the
 host's `onBuildDossier`, which shows `DossierBuild`. Its heading asks the question until the build
 is sent, then says what is happening: building, queued behind the build `queue.current` names, ready,
 or not written. Sources name a dossier's selections and keep
@@ -377,7 +384,7 @@ direct dependency coverage.
 | `src/ProvenanceInspector.tsx`, `src/provenance-inspector.ts`, `src/provenance-sources.ts`, `src/use-provenance-inspector.ts` | The wiki panel: the note's wiki lookup, retained-input inspection state, reader-facing grouping, and UI |
 | `src/WikiSection.tsx` | The wiki panel's wiki: its live status from Curator, its state on the status board, and its controls (scheduled builds, last build, budget) |
 | `src/DossierSection.tsx`, `src/DossierBuild.tsx`, `src/use-dossier-build.ts` | The wiki panel's dossier: its status, what is new since its build, its controls (nightly rebuilds, last build, budget), and building or rebuilding it in the host's dialog |
-| `src/PagesBuiltFrom.tsx`, `src/use-source-impact-review.ts` | Pages built from this note: bounded source-first impact review and exact-generation handoff |
+| `src/PagesBuiltFrom.tsx`, `src/use-source-impact-review.ts` | Pages built from this node: bounded source-first impact review and exact-generation handoff |
 | `src/HomeRefresh.tsx`, `src/WikiRebuild.tsx` | Rebuild one page or the whole wiki: a free check, then a paid confirm, shown in the host's dialog |
 | `src/use-viz-*.ts` | Query, schema, edit, draft, bulk, expansion, and mutation state |
 | `src/cell-editors/` | Type-aware inline editors |

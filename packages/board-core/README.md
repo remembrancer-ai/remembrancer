@@ -74,7 +74,7 @@ should parse it through `parseBoardCardSpec()` from `@vault/viz-ui` before rende
 | `resizeCard(cards, cardId, size)` | Updates optional width/height without changing other layout data |
 | `TABLE_PRESET` | Recent-nodes table seed |
 | `KANBAN_PRESET` | Task board grouped by status, with the vault map at its defaults |
-| `kanbanPreset(vocabulary)` | The task board for a vault's own task kind and status field; `null` when it has none |
+| `kanbanPreset(vocabulary)` | The task board for a vault's own task type and status field; `null` when it has none |
 | `pickFollowBoard(summaries)` | Returns the most recently updated linked board ID or `null` |
 
 The exported `DocScope` interface is the host seam for resolving and subscribing to

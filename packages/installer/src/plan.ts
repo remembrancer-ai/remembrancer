@@ -16,7 +16,7 @@ import {
   SETUP_MODE_QUESTION,
 } from './quick.js';
 import { checkTally, SETUP_STEPS } from './tui.js';
-import { hasKey, MODEL_PROVIDERS, runProvidersStage, type ProviderKey } from './providers.js';
+import { hasKey, MODEL_PROVIDERS, openRouterModelIds, runProvidersStage, type ProviderKey } from './providers.js';
 import {
   buildPlanReport,
   renderChecks,
@@ -138,7 +138,14 @@ export async function planInstall(context: PlanContext): Promise<PlannedInstall>
     structure = { ...structure, journalType: await chooseJournalType(prompter, plannedTypeNames(structure), structure.journalType) };
   }
   step('models');
-  const models = await runModelsStage({ prompter: defaults, keys, curatorInstalled: installCurator });
+  const openRouterIds = context.checkNetwork && hasKey(keys, 'openrouter') ? await openRouterModelIds(host) : null;
+  const models = await runModelsStage({ prompter: defaults, keys, curatorInstalled: installCurator, openRouterIds });
+  // Its list was read and has none of the installer's models, and no other key brings any.
+  if (openRouterIds && models.available.length === 0) {
+    const problem = 'OpenRouter no longer lists any AI model this version of the installer knows. Update Remembrancer, or start again with a key from another AI service.';
+    if (context.installing) throw new InstallRefusedError(problem);
+    prompter.warn(problem);
+  }
   if (quick) prompter.info(describeQuickModels(models));
   if (vault) step('backup');
   const backup = vault ? await runBackupChoice({ host, prompter: defaults, vaultPath: vault.path, dataDir }) : null;
@@ -200,7 +207,7 @@ function showDetails(prompter: Prompter, report: PlanReport): void {
     prompter.note([
       renderStructure(report.structure),
       ...(report.vault_map ? [renderVaultMap(report.vault_map)] : []),
-    ].join('\n'), '2 · Kinds of notes');
+    ].join('\n'), '2 · Note types');
   }
   prompter.note(renderProviders(report.providers), '3 · AI services');
   prompter.note(renderCurator(report.curator, report.vault?.settings_dir ?? null), '4 · Curator');

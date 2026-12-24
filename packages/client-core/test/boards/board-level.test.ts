@@ -44,6 +44,6 @@ describe('instantiateTemplateCards', () => {
     expect(instantiateTemplateCards([viz])).toEqual([viz.spec]);
   });
   it('node templates throw without a hit (sanitize prevents this upstream)', () => {
-    expect(() => instantiateTemplateCards([{ kind: 'node' }])).toThrow(/target note/);
+    expect(() => instantiateTemplateCards([{ kind: 'node' }])).toThrow(/target node/);
   });
 });

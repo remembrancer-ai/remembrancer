@@ -294,13 +294,13 @@ describe("BulkBar — Apply button", () => {
 // ── Pending state ─────────────────────────────────────────────────────────────
 
 describe("BulkBar — pending state", () => {
-  it('shows "N row(s) would change"', () => {
+  it('shows "N would change"', () => {
     const api = makeAPI({
       pending: { wouldApply: 5, warnings: [] },
       plan: { kind: "setField", field: "status", value: "done" },
     });
     render(<BulkBar bulk={api} schema={TASK_SCHEMA} />);
-    expect(screen.getByText(/5 row\(s\) would change/)).toBeTruthy();
+    expect(screen.getByText(/5 would change/)).toBeTruthy();
   });
 
   it("shows skippedNoVersion count when present", () => {
@@ -309,7 +309,7 @@ describe("BulkBar — pending state", () => {
       plan: { kind: "setField", field: "status", value: "done" },
     });
     render(<BulkBar bulk={api} schema={TASK_SCHEMA} />);
-    expect(screen.getByText(/2 skipped/i)).toBeTruthy();
+    expect(screen.getByText(/2 can't be changed here/)).toBeTruthy();
   });
 
   it("does NOT show skippedNoVersion when skippedNoVersion is 0 or absent", () => {
@@ -411,10 +411,10 @@ describe("BulkBar — failed state", () => {
 // ── Outcome banner ────────────────────────────────────────────────────────────
 
 describe("BulkBar — outcome banner", () => {
-  it("shows N applied in outcome banner", () => {
+  it("shows N changed in outcome banner", () => {
     const api = makeAPI({ outcome: { applied: 4, stale: 0 } });
     render(<BulkBar bulk={api} schema={TASK_SCHEMA} />);
-    expect(screen.getByText(/4 applied/i)).toBeTruthy();
+    expect(screen.getByText(/4 changed/)).toBeTruthy();
   });
 
   it("shows M skipped (changed elsewhere) when stale > 0", () => {

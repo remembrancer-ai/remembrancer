@@ -2,10 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_VIEW_VOCABULARY } from '@vault/viz-ui';
 import { neighbours } from '../src/note/panels.js';
-import { queryText, viewFromAddress } from '../src/pages/explore.js';
+import { engine } from '../src/lib/server.js';
+import { VaultProvider } from '../src/lib/vault.js';
+import Explore, { queryText, viewFromAddress } from '../src/pages/explore.js';
 import { useBoardPicker } from '../src/ui/board-picker.js';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const VIEW = { kind: 'table', title: '', query: { types: ['task'], limit: 50 }, display_fields: ['status'] };
 
@@ -55,4 +57,42 @@ it('picks a board that exists, or names a new one', async () => {
   fireEvent.change(await screen.findByLabelText('Board name'), { target: { value: 'Garden' } });
   fireEvent.submit(screen.getByLabelText('Board name'));
   await waitFor(() => expect(onChoice).toHaveBeenLastCalledWith({ kind: 'new', name: 'Garden' }));
+});
+
+it('has one set of layouts and one New button, and Back returns to the last layout', async () => {
+  vi.spyOn(engine, 'run').mockResolvedValue({ data: { domains: {} } as never, warnings: [] });
+  vi.spyOn(engine, 'call').mockResolvedValue({ content: [{ type: 'text', text: JSON.stringify({ ok: true, data: { nodes: [], total: 0, schemas: [] } }) }] } as never);
+  history.replaceState(null, '', '/app/explore?type=task');
+  render(<VaultProvider session={{ signedIn: true, curator: false, providers: [] }}><Explore /></VaultProvider>);
+  const kinds = await screen.findAllByRole('button', { name: /^(Table|Kanban|List|Calendar)$/ });
+  expect(kinds).toHaveLength(4);
+  expect(screen.getAllByRole('button', { name: /^New/ }).map((button) => button.textContent)).toEqual(['New task']);
+  const before = history.length;
+  fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
+  // A kanban groups by the vault's status field, which a table had no use for.
+  await waitFor(() => expect(viewFromAddress(new URLSearchParams(location.search).get('view'))).toMatchObject({ kind: 'kanban', group_by: 'status', query: { types: ['task'] } }));
+  expect(history.length).toBe(before + 1);
+});
+
+it('makes a node that belongs in the view it was made from', async () => {
+  const made: object[] = [];
+  vi.spyOn(engine, 'run').mockImplementation(async (name, args) => {
+    if (name === 'create-node') made.push(args as object);
+    const data = name === 'list-schemas' ? [{ name: 'task', has_schema: true }, { name: 'event', has_schema: true }] : name === 'create-node' ? { node_id: 'n9' } : { domains: {} };
+    return { data: data as never, warnings: [] };
+  });
+  const schema = { name: 'task', display_name: null, fields: [{ name: 'status', type: 'enum', field_type: 'enum', required: false, enum_values: ['open', 'done'], global_field: 'status' }] };
+  vi.spyOn(engine, 'call').mockImplementation(async ({ name }) => ({ content: [{ type: 'text', text: JSON.stringify({ ok: true, data: name === 'describe-schema' ? schema : { nodes: [], total: 0, schemas: [] } }) }] }) as never);
+  const view = { kind: 'table', title: '', query: { types: ['task'], fields: { status: { eq: 'open' } }, limit: 50 }, display_fields: ['status'] };
+  history.replaceState(null, '', `/app/explore?view=${encodeURIComponent(JSON.stringify(view))}`);
+  render(<VaultProvider session={{ signedIn: true, curator: false, providers: [] }}><Explore /></VaultProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'New task' }));
+  expect(await screen.findByText('From this view’s filters: status open')).toBeTruthy();
+  // Another type may have no such field.
+  fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'event' } });
+  expect(screen.queryByText(/From this view/)).toBeNull();
+  fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'task' } });
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call Dana' } });
+  fireEvent.click(screen.getByText('Create node'));
+  await waitFor(() => expect(made).toEqual([{ title: 'Call Dana', types: ['task'], fields: { status: 'open' }, dry_run: false }]));
 });

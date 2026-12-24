@@ -3,7 +3,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { VizClientProvider } from '../src/viz-client-context.js';
-import { NoteEditor, editorFields } from '../src/NoteEditor.js';
+import { NoteEditor, NoteFields, editorFields } from '../src/NoteEditor.js';
 import type { Schema } from '@vault/query-core';
 
 afterEach(() => cleanup());
@@ -87,12 +87,12 @@ describe('NoteEditor: one note, editable in place (#802)', () => {
     await screen.findByText('Ship the editor');
     expect(e.state.calls[0]).toEqual({ name: 'get-node', args: { title: 'Ship the editor', include_embeds: false } });
     await waitFor(() => expect(screen.getAllByRole('term').map(t => t.textContent)).toEqual(['status *', 'due', 'owner_note']));
-    expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe('First line.\n\nSecond.');
+    expect((screen.getByLabelText('Node text') as HTMLTextAreaElement).value).toBe('First line.\n\nSecond.');
   });
 
   it('saves the body with the version and content hash it read, then offers to undo it', async () => {
     const e = open();
-    const box = await screen.findByLabelText('Note body');
+    const box = await screen.findByLabelText('Node text');
     fireEvent.change(box, { target: { value: 'Rewritten.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved.');
@@ -103,27 +103,27 @@ describe('NoteEditor: one note, editable in place (#802)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo the body change' }));
     await screen.findByText('Undid the body change.');
     expect(e.state.calls.find(c => c.name === 'undo-operations')!.args).toEqual({ operation_ids: ['op4'], dry_run: false });
-    await waitFor(() => expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe('First line.\n\nSecond.'));
+    await waitFor(() => expect((screen.getByLabelText('Node text') as HTMLTextAreaElement).value).toBe('First line.\n\nSecond.'));
   });
 
   it('refuses to save over a change made elsewhere, and keeps the text typed to copy after a reload', async () => {
     const e = open(engine({ conflictOnBody: true }));
-    const box = await screen.findByLabelText('Note body');
+    const box = await screen.findByLabelText('Node text');
     fireEvent.change(box, { target: { value: 'My careful rewrite.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByText(/changed since you started editing it/);
+    await screen.findByText(/changed elsewhere while you were editing/);
     expect(e.state.body).toBe('First line.\n\nSecond.');
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reload the latest' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load the new text' }));
     await screen.findByText('Your unsaved text');
     expect(screen.getByText('My careful rewrite.').tagName).toBe('PRE');
-    expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe('First line.\n\nSecond.');
+    expect((screen.getByLabelText('Node text') as HTMLTextAreaElement).value).toBe('First line.\n\nSecond.');
   });
 
   it('edits a field with a dry run before the commit, keeping text typed in the body', async () => {
     const e = open();
-    const box = await screen.findByLabelText('Note body');
+    const box = await screen.findByLabelText('Node text');
     fireEvent.change(box, { target: { value: 'Unsaved words.' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit status' }));
     fireEvent.mouseDown(await screen.findByRole('option', { name: 'done' }));
@@ -132,7 +132,7 @@ describe('NoteEditor: one note, editable in place (#802)', () => {
     expect(updates.map(c => c.args.dry_run)).toEqual([true, false]);
     expect(updates[1]!.args).toMatchObject({ set_fields: { status: 'done' }, expected_version: 3 });
     await screen.findByRole('button', { name: 'Undo the field change' });
-    expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe('Unsaved words.');
+    expect((screen.getByLabelText('Node text') as HTMLTextAreaElement).value).toBe('Unsaved words.');
   });
 
   it('says why when the note can\'t be found', async () => {
@@ -142,11 +142,11 @@ describe('NoteEditor: one note, editable in place (#802)', () => {
   });
   it('says when an undo was refused because the note changed since, and keeps the button (Codex, #823)', async () => {
     const e = open(engine({ undoConflict: true }));
-    fireEvent.change(await screen.findByLabelText('Note body'), { target: { value: 'Rewritten.' } });
+    fireEvent.change(await screen.findByLabelText('Node text'), { target: { value: 'Rewritten.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved.');
     fireEvent.click(screen.getByRole('button', { name: 'Undo the body change' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('Not undone: the note changed after the body change, so it was left as it is.');
+    expect((await screen.findByRole('alert')).textContent).toBe('Not undone: the node was changed again after the body change.');
     expect(screen.getByRole('button', { name: 'Undo the body change' })).toBeTruthy();
     expect(e.state.body).toBe('Rewritten.');
   });
@@ -160,74 +160,74 @@ describe('NoteEditor: one note, editable in place (#802)', () => {
       return plain(req);
     });
     open(e);
-    const box = await screen.findByLabelText('Note body');
+    const box = await screen.findByLabelText('Node text');
     fireEvent.change(box, { target: { value: 'Rewritten.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(release).toBeTypeOf('function'));
-    fireEvent.change(screen.getByLabelText('Note body'), { target: { value: 'Rewritten. And more.' } });
+    fireEvent.change(screen.getByLabelText('Node text'), { target: { value: 'Rewritten. And more.' } });
     release();
     await screen.findByText('Saved.');
-    expect(screen.queryByText(/changed since you started editing it/)).toBeNull();
-    expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe('Rewritten. And more.');
+    expect(screen.queryByText(/changed elsewhere while you were editing/)).toBeNull();
+    expect((screen.getByLabelText('Node text') as HTMLTextAreaElement).value).toBe('Rewritten. And more.');
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
     expect(e.state.body).toBe('Rewritten.');
   });
 
   it('keeps text typed while an undo runs, and says the undo changed the text under it (Codex, #823)', async () => {
     const e = open();
-    fireEvent.change(await screen.findByLabelText('Note body'), { target: { value: 'Rewritten.' } });
+    fireEvent.change(await screen.findByLabelText('Node text'), { target: { value: 'Rewritten.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved.');
     const gate = holdNext(e, name => name === 'undo-operations');
     fireEvent.click(screen.getByRole('button', { name: 'Undo the body change' }));
     await waitFor(() => expect(gate.release).toBeTypeOf('function'));
-    fireEvent.change(screen.getByLabelText('Note body'), { target: { value: 'A new thought.' } });
+    fireEvent.change(screen.getByLabelText('Node text'), { target: { value: 'A new thought.' } });
     gate.release!();
     await screen.findByText('Undid the body change.');
-    await screen.findByText(/changed since you started editing it/);
-    expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe('A new thought.');
+    await screen.findByText(/changed elsewhere while you were editing/);
+    expect((screen.getByLabelText('Node text') as HTMLTextAreaElement).value).toBe('A new thought.');
     expect(e.state.body).toBe('First line.\n\nSecond.');
   });
 
   it('keeps for copying the text as it stands when the latest arrives, typing during the reload included (Codex, #823)', async () => {
     const e = open(engine({ conflictOnBody: true }));
-    fireEvent.change(await screen.findByLabelText('Note body'), { target: { value: 'Mine.' } });
+    fireEvent.change(await screen.findByLabelText('Node text'), { target: { value: 'Mine.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByText(/changed since you started editing it/);
+    await screen.findByText(/changed elsewhere while you were editing/);
     const gate = holdNext(e, name => name === 'get-node');
-    fireEvent.click(screen.getByRole('button', { name: 'Reload the latest' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load the new text' }));
     await waitFor(() => expect(gate.release).toBeTypeOf('function'));
-    fireEvent.change(screen.getByLabelText('Note body'), { target: { value: 'Mine. And more.' } });
+    fireEvent.change(screen.getByLabelText('Node text'), { target: { value: 'Mine. And more.' } });
     gate.release!();
     await screen.findByText('Your unsaved text');
     expect(document.querySelector('.vz-note-editor-kept pre')!.textContent).toBe('Mine. And more.');
-    expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe('First line.\n\nSecond.');
-    expect(screen.queryByText(/changed since you started editing it/)).toBeNull();
+    expect((screen.getByLabelText('Node text') as HTMLTextAreaElement).value).toBe('First line.\n\nSecond.');
+    expect(screen.queryByText(/changed elsewhere while you were editing/)).toBeNull();
   });
 
   it('lets the user try again when a save never reaches the Engine (Codex, #823)', async () => {
     open(engine({ dropBodySave: true }));
-    fireEvent.change(await screen.findByLabelText('Note body'), { target: { value: 'Rewritten.' } });
+    fireEvent.change(await screen.findByLabelText('Node text'), { target: { value: 'Rewritten.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Not saved: connection lost. Your text is still here; try again.');
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     expect(save.disabled).toBe(false);
-    expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe('Rewritten.');
+    expect((screen.getByLabelText('Node text') as HTMLTextAreaElement).value).toBe('Rewritten.');
   });
 
   it('stops a save when a reload finds the body changed elsewhere under unsaved text (Codex, #823)', async () => {
     const e = open();
-    fireEvent.change(await screen.findByLabelText('Note body'), { target: { value: 'My draft.' } });
+    fireEvent.change(await screen.findByLabelText('Node text'), { target: { value: 'My draft.' } });
     // Someone else changes the body, then a field edit reloads the note.
     e.state.body = 'Changed elsewhere.'; e.state.version++; e.state.hash = `h${e.state.version}`;
     fireEvent.click(await screen.findByRole('button', { name: 'Edit status' }));
     fireEvent.mouseDown(await screen.findByRole('option', { name: 'done' }));
     // The field edit hits the version the other change moved: reloading reads the new body.
     fireEvent.click(await screen.findByRole('button', { name: 'Reload' }));
-    await screen.findByText(/changed since you started editing it/);
+    await screen.findByText(/changed elsewhere while you were editing/);
     expect(e.state.status).toBe('open');
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe('My draft.');
+    expect((screen.getByLabelText('Node text') as HTMLTextAreaElement).value).toBe('My draft.');
     expect(e.state.body).toBe('Changed elsewhere.');
   });
 
@@ -241,7 +241,7 @@ describe('NoteEditor: one note, editable in place (#802)', () => {
     await screen.findByText('Undid the field change.');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Edit status' }).textContent).toBe('open'));
 
-    fireEvent.change(screen.getByLabelText('Note body'), { target: { value: 'Rewritten.' } });
+    fireEvent.change(screen.getByLabelText('Node text'), { target: { value: 'Rewritten.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved.');
     fireEvent.click(screen.getByRole('button', { name: 'Edit status' }));
@@ -263,4 +263,19 @@ describe('editorFields', () => {
     expect(fields[0]!.type).toBe('enum');
     expect(fields[3]).toMatchObject({ name: 'alpha', type: 'string', required: false });
   });
+});
+
+it('puts a field\'s links in one run of text, so they wrap instead of each taking a column', () => {
+  const field = { name: 'people', type: 'list', list_item_type: 'reference', required: false, default_value: null, ui: null } as unknown as Schema['fields'][number];
+  const node = { id: 'n1', title: 'Kickoff', file_path: 'Kickoff.md', types: ['meeting'], version: 1, fields: {}, body: '' } as unknown as Parameters<typeof NoteFields>[0]['node'];
+  const onOpenPreview = vi.fn();
+  render(<VizClientProvider call={engine().call}>
+    <NoteFields node={node} fields={[field]} values={{ people: ['Dana Whitfield', 'Priya Raman'] }} onCommitted={() => {}} onReload={() => {}} onOpenPreview={onOpenPreview} />
+  </VizClientProvider>);
+  const value = screen.getByRole('button', { name: 'Edit people' });
+  // The value is a flex row: whatever sits straight in it is laid out as a column of its own.
+  expect(value.children).toHaveLength(1);
+  expect(value.children[0]!.textContent).toBe('Dana Whitfield, Priya Raman');
+  fireEvent.click(screen.getByText('Priya Raman'));
+  expect(onOpenPreview).toHaveBeenCalledWith({ title: 'Priya Raman' });
 });

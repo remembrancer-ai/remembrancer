@@ -4,9 +4,10 @@ import { STOPWORDS } from '../search/stopwords.js';
 import { EntityIndex, addSubjects, isOneWord, sourceLinks, type ResolvedSubject } from './subjects.js';
 
 /**
- * Subjects for memories written before they had any (#554, slice 2), with no model: the free
- * half of the owner's choice (2026-11-20, "free match, then model"). A model pass in the Curator
- * reads only the memories this leaves without subjects.
+ * Subjects by the names a memory's text holds (#554, slice 2), with no model: the free half of the
+ * owner's choice (2026-11-20, "free match, then model"). A new memory saved with none gets them at
+ * once (`matchNewMemorySubjects`), and `tidyMemories` gives them to the others that have none. A
+ * model pass in the Curator then adds the names this misses.
  *
  * A memory with no subjects gets:
  * - each note of an entity kind whose title or alias appears in its text, as whole words. A name
@@ -16,8 +17,7 @@ import { EntityIndex, addSubjects, isOneWord, sourceLinks, type ResolvedSubject 
  * - its source note, when that is a note of an entity kind: a memory drawn from a person's note
  *   is about that person.
  * The vault owner's note (`ownerNote`) is never one. Memories that have any subject are left as
- * they are, and what this writes is marked `set_by: 'match'`, so `clearMatchedSubjects` can take
- * it all back out.
+ * they are, and what this writes is marked `set_by: 'match'`.
  */
 
 /** A memory's text as words, each without the punctuation around it or a possessive `'s`. */
@@ -183,10 +183,17 @@ function matchedSubjects(db: Database.Database, index: EntityIndex, names: TextN
   return found.size === 0 ? [] : storedNames(index, [...found.values()]);
 }
 
+/** The free match as a function of the memory: the names are read once, for many. */
+export function subjectMatcher(db: Database.Database): (memory: { readonly content: string; readonly evidence_node_id: string | null }) => ResolvedSubject[] {
+  const index = EntityIndex.build(db);
+  const names = new TextNames(index);
+  return (memory) => matchedSubjects(db, index, names, memory);
+}
+
 /**
  * The free match for one memory just written with no subjects (#738): chat, wiki builds and the
- * memory note's new blocks name none, and the backfill above runs only when someone starts it, so
- * their memories stayed out of every subject set. The same rules, written `set_by: 'match'`;
+ * memory note's new blocks name none, and tidying runs only when someone starts it, so their
+ * memories stayed out of every subject set. The same rules, written `set_by: 'match'`;
  * nothing when the memory has any subject. Returns how many it added.
  */
 export function matchNewMemorySubjects(db: Database.Database, memoryId: number, now = new Date().toISOString()): number {
@@ -198,92 +205,4 @@ export function matchNewMemorySubjects(db: Database.Database, memoryId: number, 
   const index = EntityIndex.build(db);
   const subjects = matchedSubjects(db, index, new TextNames(index), memory);
   return subjects.length === 0 ? 0 : addSubjects(db, memoryId, subjects, 'match', now);
-}
-
-export interface SubjectBackfillResult {
-  dry_run: boolean;
-  /** Memories with no subjects, the ones read. */
-  memories_read: number;
-  /** Of those, the ones that get subjects. */
-  memories_matched: number;
-  /** Subjects added, over all of them. */
-  subjects: number;
-  /** The notes the most memories get as a subject, most first. */
-  top_notes: Array<{ node_id: string; title: string; memories: number }>;
-  /** A few of the memories and what they get. */
-  samples: Array<{ memory_id: number; content: string; subjects: string[] }>;
-}
-
-/** Find, and unless `dryRun` write, subjects for every memory that has none. */
-export function backfillMemorySubjects(
-  db: Database.Database,
-  opts: { dryRun: boolean; samples?: number; /** The chat client running it, marked on each memory it changes (#532). */ changedBy?: string | undefined },
-): SubjectBackfillResult {
-  const index = EntityIndex.build(db);
-  const names = new TextNames(index);
-  const memories = db.prepare(
-    `SELECT id, content, evidence_node_id FROM memories m
-      WHERE NOT EXISTS (SELECT 1 FROM memory_subjects s WHERE s.memory_id = m.id) ORDER BY id`,
-  ).all() as Array<{ id: number; content: string; evidence_node_id: string | null }>;
-
-  const now = new Date().toISOString();
-  const perNote = new Map<string, number>();
-  const samples: SubjectBackfillResult['samples'] = [];
-  const wanted = opts.samples ?? 10;
-  let matched = 0;
-  let subjects = 0;
-  const plans: Array<{ id: number; subjects: ResolvedSubject[] }> = [];
-  for (const memory of memories) {
-    const stored = matchedSubjects(db, index, names, memory);
-    if (stored.length === 0) continue;
-    matched++;
-    subjects += stored.length;
-    for (const hit of stored) perNote.set(hit.node_id!, (perNote.get(hit.node_id!) ?? 0) + 1);
-    if (samples.length < wanted) {
-      const content = memory.content.length > 200 ? `${memory.content.slice(0, 199)}…` : memory.content;
-      samples.push({ memory_id: memory.id, content, subjects: stored.map(subject => subject.name) });
-    }
-    plans.push({ id: memory.id, subjects: stored });
-  }
-  if (!opts.dryRun) {
-    db.transaction(() => {
-      for (const plan of plans) {
-        if (addSubjects(db, plan.id, plan.subjects, 'match', now) > 0 && opts.changedBy !== undefined) {
-          db.prepare('UPDATE memories SET changed_by = ? WHERE id = ?').run(opts.changedBy, plan.id);
-        }
-      }
-    })();
-  }
-  const top = [...perNote.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 15);
-  return {
-    dry_run: opts.dryRun,
-    memories_read: memories.length,
-    memories_matched: matched,
-    subjects,
-    top_notes: top.map(([nodeId, count]) => ({ node_id: nodeId, title: index.title(nodeId) ?? nodeId, memories: count })),
-    samples,
-  };
-}
-
-/** Take back out every subject the backfill wrote (`set_by: 'match'`), and say how many. */
-export function clearMatchedSubjects(
-  db: Database.Database,
-  opts: { dryRun: boolean; /** The chat client running it, marked on each memory it changes (#532). */ changedBy?: string | undefined },
-): { dry_run: boolean; memories: number; subjects: number } {
-  const counts = db.prepare(
-    "SELECT COUNT(DISTINCT memory_id) AS memories, COUNT(*) AS subjects FROM memory_subjects WHERE set_by = 'match'",
-  ).get() as { memories: number; subjects: number };
-  if (!opts.dryRun && counts.subjects > 0) {
-    const now = new Date().toISOString();
-    db.transaction(() => {
-      // Each memory's revision moves, as for any subject change.
-      db.prepare(`UPDATE memories SET updated_at = ? WHERE updated_at < ?
-        AND id IN (SELECT memory_id FROM memory_subjects WHERE set_by = 'match')`).run(now, now);
-      if (opts.changedBy !== undefined) {
-        db.prepare("UPDATE memories SET changed_by = ? WHERE id IN (SELECT memory_id FROM memory_subjects WHERE set_by = 'match')").run(opts.changedBy);
-      }
-      db.prepare("DELETE FROM memory_subjects WHERE set_by = 'match'").run();
-    })();
-  }
-  return { dry_run: opts.dryRun, ...counts };
 }

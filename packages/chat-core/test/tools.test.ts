@@ -18,6 +18,10 @@ describe('parseEnvelope', () => {
     expect(env.ok).toBe(false);
     expect(env.error.code).toBe('BAD_JSON');
   });
+  it('says why a call was refused before the tool ran', () => {
+    const text = 'MCP error -32602: Input validation error: Invalid input: expected array, received string at types';
+    expect(parseEnvelope({ isError: true, content: [{ type: 'text', text }] })).toMatchObject({ ok: false, error: { code: 'TOOL_REFUSED', message: text } });
+  });
   it('returns an EMPTY_RESULT envelope when no text content', () => {
     const env = parseEnvelope({ content: [] }) as { ok: boolean; error: { code: string } };
     expect(env.error.code).toBe('EMPTY_RESULT');

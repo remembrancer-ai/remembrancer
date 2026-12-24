@@ -193,7 +193,7 @@ describe('find-duplicate-nodes', () => {
     expect(chain.groups[0].similarity).toBeLessThan(0.9);
 
     // Forty copies that differ in one word each: more than are compared pair by pair.
-    for (let i = 0; i < 40; i++) seed(db, { id: `f${String(i).padStart(2, '0')}`, path: `Family/Soup ${i}.md`, body: RECIPE.replace('35 minutes', `${10 + i} minutes`) });
+    for (let i = 0; i < 40; i++) seed(db, { id: `f${String(i).padStart(2, '0')}`, path: `Family/Sync ${i}.md`, body: MEETING.replace('by region', `by region ${10 + i}`) });
     const family = (await call({ path_prefix: 'Family/' })).data;
     expect(family).toMatchObject({ total_groups: 1, total_notes: 40, scope: { near_incomplete: false } });
   });
@@ -209,6 +209,43 @@ describe('find-duplicate-nodes', () => {
     expect(data).toMatchObject({ scope: { notes: 13, compared: 0 }, total_groups: 1 });
     expect(data.groups[0]).toMatchObject({ kind: 'exact' });
     expect(idsOf(data.groups[0])).toEqual(['short1', 'short2']);
+  });
+
+  it('does not offer to merge different notes that hold one template or sentence, and still finds a short note held twice (#961)', async () => {
+    const template = '## Biography\n\n*Add details here.*';
+    const sentence = 'Named in the discovery notes as an owner of the rollout, and a likely sponsor for it, alongside the two people from finance who joined the second call.';
+    for (let i = 0; i < 12; i++) {
+      seed(db, { id: `t${i}`, path: `People/Person ${'abcdefghijkl'[i]}.md`, body: template });
+      seed(db, { id: `s${i}`, path: `Team/Member ${'abcdefghijkl'[i]}.md`, body: sentence });
+      // Nearly the same: one word differs in each.
+      seed(db, { id: `n${i}`, path: `Visitors/Visitor ${'abcdefghijkl'[i]}.md`, body: sentence.replace('finance', `team ${i}`) });
+    }
+    expect((await call()).data).toMatchObject({ total_groups: 0, total_notes: 0 });
+    expect(exactDuplicateIds(db, 'Settings')).toEqual([]);
+
+    // The same title says it is one person held twice, also with what an app adds to a second file's name.
+    seed(db, { id: 'copy1', path: 'Contacts/person A.md', body: template });
+    seed(db, { id: 'copy2', path: 'People/Person b 1.md', body: template });
+    seed(db, { id: 'copy3', path: 'People/Person b(person).md', body: template });
+    seed(db, { id: 'copy4', path: 'Contacts/Visitor f.md', body: sentence.replace('finance', 'sales') });
+    const { data } = await call();
+    expect((data.groups as Group[]).map(group => [group.kind, idsOf(group)])).toEqual(expect.arrayContaining([
+      ['exact', ['copy1', 't0']], ['exact', ['copy2', 'copy3', 't1']], ['near', ['copy4', 'n5']],
+    ]));
+    expect(data).toMatchObject({ total_groups: 3 });
+    expect(exactDuplicateIds(db, 'Settings').sort()).toEqual(['copy1', 'copy2', 'copy3', 't0', 't1']);
+  });
+
+  it('finds a copy of a short note among many notes that hold the same sentence, and a copy of a copy (#961)', async () => {
+    const sentence = 'Named in the discovery notes as an owner of the rollout, and a likely sponsor for it, alongside the two people from finance who joined the second call.';
+    for (const name of ['Aaron', 'Alice', 'Alice Finch', 'Bob', 'Carl', 'Dana', 'Evan', 'Fran']) seed(db, { id: name, path: `Team/${name}.md`, body: sentence });
+    seed(db, { id: 'again', path: 'Team/Alice copy.md', body: sentence.replace(', and', ',  and') });
+    for (const title of ['Reminder', 'Reminder 1', 'Reminder 1 (1)', 'Reminder 7 (2)']) seed(db, { id: title, path: `Inbox/${title}.md`, body: 'Call the dentist about the appointment on Tuesday.' });
+    const { data } = await call();
+    expect((data.groups as Group[]).map(group => [group.kind, idsOf(group)])).toEqual([
+      ['exact', ['Reminder', 'Reminder 1', 'Reminder 1 (1)']], ['near', ['Alice', 'again']],
+    ]);
+    expect(exactDuplicateIds(db, 'Settings').sort()).toEqual(['Reminder', 'Reminder 1', 'Reminder 1 (1)']);
   });
 
   it('compares the user\'s own notes: not the suite\'s, settings, wiki pages, transcripts or daily notes', async () => {
@@ -262,7 +299,7 @@ describe('find-duplicate-nodes', () => {
 
     const report = JSON.parse(((await client.callTool({ name: 'cleanup-report', arguments: {} })).content as Array<{ text: string }>)[0]!.text);
     const row = report.data.rows.find((entry: { id: string }) => entry.id === 'duplicates');
-    expect(row).toMatchObject({ title: 'Notes with the same text as another note', notes: 4, out_of: 7 });
+    expect(row).toMatchObject({ title: 'Nodes with the same text as another node', notes: 4, out_of: 7 });
     expect(row.next.map((step: { tool: string }) => step.tool)).toEqual(['find-duplicate-nodes', 'cleanup-report', 'merge-nodes']);
 
     // The row's own listing, newest first, is the notes of the tool's exact copies.

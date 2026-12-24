@@ -43,7 +43,7 @@ export function costWith(preview: DossierPreview, web: boolean | undefined): Dos
 
 const fitsWith = (preview: DossierPreview, web: boolean | undefined): boolean => costWith(preview, web).fits;
 
-const NO_SIGN_YET = 'No sign of it yet: it isn\'t running and no new build is recorded. Check again shortly. To try again, close this and run the command again.';
+const NO_SIGN_YET = 'It hasn\'t shown up yet. Check again in a moment, or close this and start over.';
 
 /**
  * "Build dossier" (#715): the free dry run of build-dossier, the paid build on confirm, then the
@@ -83,7 +83,7 @@ export function useDossierBuild(props: DossierBuildProps) {
         setTitle(found.title);
         const checked = await api.check(found.id);
         if (turn !== epoch.current) return;
-        if (checked.status === 'refused') { setBlocked(checked.message || `Curator refused it (${checked.code}).`); setPhase('blocked'); return; }
+        if (checked.status === 'refused') { setBlocked(checked.message || `Curator couldn't do it (${checked.code}).`); setPhase('blocked'); return; }
         setPreview(checked);
         const current = await api.status(checked.page_title);
         if (turn !== epoch.current) return;
@@ -92,7 +92,7 @@ export function useDossierBuild(props: DossierBuildProps) {
         setPhase(current.in_progress ? 'running' : 'ready');
       } catch {
         if (turn !== epoch.current) return;
-        setBlocked('Cannot check this note. Check the Engine and Curator connections, token scopes and versions.');
+        setBlocked('This couldn\'t be checked. Check the Engine and Curator connections.');
         setPhase('blocked');
       }
     })();
@@ -105,7 +105,7 @@ export function useDossierBuild(props: DossierBuildProps) {
     const turn = epoch.current;
     const timer = setTimeout(() => {
       void api.status(pageTitle).then(next => follow(next, turn)).catch(() => {
-        if (turn === epoch.current) setError('Cannot read its status. It may still be running.');
+        if (turn === epoch.current) setError('Its status couldn\'t be read. It may still be running.');
       });
     }, POLL_MS);
     return () => clearTimeout(timer);
@@ -126,13 +126,13 @@ export function useDossierBuild(props: DossierBuildProps) {
         : rebuild !== undefined ? await api.start(nodeId.current, rebuild) : await api.start(nodeId.current);
       if (turn !== epoch.current) return;
       switch (started.status) {
-        case 'refused': setBlocked(started.message || `Curator refused it (${started.code}).`); setPhase('blocked'); return;
+        case 'refused': setBlocked(started.message || `Curator couldn't do it (${started.code}).`); setPhase('blocked'); return;
         case 'answered': setEnded({ kind: 'answered', outcome: started.outcome, detail: started.detail }); setPhase('finished'); return;
         case 'queued': case 'in_progress': setPhase('running'); return;
       }
     } catch {
       if (turn !== epoch.current) return;
-      setError('Couldn\'t confirm it started. Check its status before trying again.');
+      setError('No answer came back, so it may have started. Check its status before you try again.');
       setPhase('unconfirmed');
     }
   };
@@ -152,7 +152,7 @@ export function useDossierBuild(props: DossierBuildProps) {
       if (phase === 'unconfirmed') { setError(NO_SIGN_YET); return; }
       follow(next, turn);
     } catch {
-      if (turn === epoch.current) setError('Cannot read its status. It may still be running.');
+      if (turn === epoch.current) setError('Its status couldn\'t be read. It may still be running.');
     }
   };
 

@@ -42,7 +42,7 @@ export const BUILD_DOSSIER_DESCRIPTION =
   + 'With web true (or "dossier_web: true" on the note), a build also makes one web search through the Engine and keeps only the pages that name the subject '
   + '(a person: with their company); what those add goes in a section "From the web", each line linking its page, and the vault wins where they disagree. '
   + 'Searching sends the name (and company) to the search provider; the dry run shows the query and counts the larger request in the cost. '
-  + 'Refused for a project (its dossier is its project wiki), a wiki page, a note of another kind, the vault owner\'s own note, and a note that already has a wiki. '
+  + 'Refused for a project (its dossier is its project wiki), a wiki page, a note of another type, the vault owner\'s own note, and a note that already has a wiki. '
   + 'Requires the curate:trigger scope.';
 
 /** A refusal or failure as the tool reports it. */

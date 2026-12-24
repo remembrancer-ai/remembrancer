@@ -36,8 +36,8 @@ export function NotePreview({ target, onOpen, onClose }: { target: PreviewRef; o
     if (!('nodeId' in target)) onOpen({ nodeId: note.id });
   }, [note, target, onOpen]);
   return (
-    <aside className="is-side wa-preview" aria-label="Note">
-      <div className="wa-bar"><strong className="wa-spring">{note?.title ?? ('title' in target ? target.title : 'Note')}</strong><Button icon="refresh" label="Read again" onClick={read.reload} /><Button icon="close" label="Close" onClick={onClose} /></div>
+    <aside className="is-side is-over wa-preview" aria-label="Node">
+      <div className="wa-bar"><strong className="wa-spring">{note?.title ?? ('title' in target ? target.title : 'Node')}</strong><Button icon="refresh" label="Reload" onClick={read.reload} /><Button icon="close" label="Close" onClick={onClose} /></div>
       {read.error && <Trouble retry={read.reload}>{read.error}</Trouble>}
       {read.loading && <Loading />}
       {note && (
@@ -51,7 +51,7 @@ export function NotePreview({ target, onOpen, onClose }: { target: PreviewRef; o
       )}
       {note && (
         <div className="wa-bar is-foot">
-          <ButtonLink to={noteHref({ nodeId: note.id })} icon="file" look="outline">Open note</ButtonLink>
+          <ButtonLink to={noteHref({ nodeId: note.id })} icon="file" look="outline">Open node</ButtonLink>
           <Button icon="pencil" onClick={() => setDialog('rename')}>Rename…</Button>
           <ButtonLink to={href('chat', { about: note.id })} icon="chat">Ask</ButtonLink>
           <span className="wa-spring" /><Button icon="trash" look="danger" onClick={() => setDialog('delete')}>Delete…</Button>

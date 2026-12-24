@@ -14,7 +14,7 @@ function setup(over: Record<string, unknown> = {}) {
     ...over,
   };
   render(<Composer {...(props as never)} />);
-  const ta = screen.getByPlaceholderText('Ask the vault…') as HTMLTextAreaElement;
+  const ta = screen.getByPlaceholderText('Ask about your vault…') as HTMLTextAreaElement;
   return { props, ta };
 }
 

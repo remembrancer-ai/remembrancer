@@ -54,7 +54,7 @@ describe('grouped by a list field (#285)', () => {
     const { getByText } = render(
       <VizKanban rows={listRows} groupBy="company" displayFields={[]} onSetStatus={vi.fn()} />,
     );
-    expect(getByText('A').closest('.kcard')?.getAttribute('title')).toMatch(/Edit them in the note/);
+    expect(getByText('A').closest('.kcard')?.getAttribute('title')).toMatch(/Edit them in the node/);
   });
 
   it('adds no hint on a board that was read-only anyway', () => {

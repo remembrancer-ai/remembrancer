@@ -51,7 +51,7 @@ export function quickDefaults(real: Prompter): Prompter {
 export const ADJUST_QUESTION: ConfirmQuestion = {
   message: 'Change how your notes are sorted, then see the plan again?',
   initialValue: false,
-  active: 'Adjust the kinds of notes',
+  active: 'Adjust the note types',
   inactive: 'No, stop here',
 };
 
@@ -129,7 +129,7 @@ export async function runQuickNotes(deps: StructureStageDeps, installing: boolea
   const plan = await detectStructure(deps, { sortByFolders: false });
   deps.prompter.note(renderMapScreen(deps.vault, plan, { quick: true }), 'What Remembrancer found in your notes');
   const unsorted = plan.source === 'none' && defaultSource(deps.vault.discovery) === 'folders'
-    ? 'No line in your notes says what kind each one is, so quick setup leaves them without kinds rather than sorting them by folder. '
+    ? 'No line in your notes says what type each one is, so quick setup leaves them without a type rather than sorting them by folder. '
     : '';
   deps.prompter.info(said(installing
     ? `${unsorted}To change how your notes are sorted, answer No when asked to install; you can then adjust it.`

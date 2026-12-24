@@ -37,7 +37,7 @@ const MEETING = { 'Attendees': 1, 'Company': 1, 'Date': 1 };
 const BOOK = { 'Author': 1, 'Finished': 1, 'Rating': 1 };
 
 describe('summarizeSurvey', () => {
-  it('lists one kind once, though the survey split it by the app it came from', () => {
+  it('lists one type once, though the survey split it by the app it came from', () => {
     const lines = summarizeSurvey(survey([
       group(1, 20, 'Northwind sync on pricing', { folders: { 'Evernote Export': 1 }, lines: MEETING }),
       group(2, 18, 'Signal and Tide notes', { folders: { 'Bear Notes': 1 }, lines: BOOK, headings: { Highlights: 0.9 } }),
@@ -46,7 +46,7 @@ describe('summarizeSurvey', () => {
     ]), 'ready');
 
     expect(lines).toEqual([
-      '60 notes have no kind. Grouped by how alike they are (no AI model), they share:',
+      '60 notes have no type. Grouped by how alike they are (no AI model), they share:',
       // The groups' folders differ, and a heading only one of them has is left out.
       '  32 notes: "Attendees:", "Company:" and "Date:" lines, e.g. "Northwind sync on pricing"',
       '  28 notes: "Author:", "Finished:" and "Rating:" lines, e.g. "Signal and Tide notes"',
@@ -71,7 +71,7 @@ describe('summarizeSurvey', () => {
     ], { ungrouped: 50 }), 'ready');
 
     expect(lines).toEqual([
-      '2,000 notes have no kind. Grouped by how alike they are (no AI model), they share:',
+      '2,000 notes have no type. Grouped by how alike they are (no AI model), they share:',
       // Groups 2 and 4 both read "field project" once the folder and date field most notes have are left out.
       '  650 notes: field project, e.g. "Product charter"',
       '  600 notes: titles like "… <date> …"; field context, e.g. "Pricing review - 2030-04-02 - Update"',
@@ -136,7 +136,7 @@ describe('summarizeSurvey', () => {
     ], { notIndexed: 4, truncated: true }), 'ready');
 
     expect(lines).toEqual([
-      '64 notes have no kind. Grouped by how alike they are (no AI model), no group shares anything that sets it apart.',
+      '64 notes have no type. Grouped by how alike they are (no AI model), no group shares anything that sets it apart.',
       '  4 notes not in the search index are left out.',
       '  Only the first 60 were surveyed.',
       `To sort them, ask Claude Code: "${SORTING_REQUEST}"`,
@@ -147,12 +147,12 @@ describe('summarizeSurvey', () => {
     const embedding = survey([group(1, 12, 'Half done', { lines: MEETING })], { notIndexed: 30 });
     const off = { scope: { notes: 40, surveyed: 0, not_indexed: 40, truncated: false }, groups: [], ungrouped: { notes: 0 } };
 
-    expect(summarizeSurvey(embedding, 'indexing')[0]).toBe('42 notes have no kind. What they have in common is listed here once search has embedded them.');
-    expect(summarizeSurvey(off, 'indexing')[0]).toBe('40 notes have no kind. What they have in common is listed here once search has embedded them.');
-    expect(summarizeSurvey(off, 'disabled')[0]).toBe('40 notes have no kind. Listing what they have in common needs semantic search, which is off.');
+    expect(summarizeSurvey(embedding, 'indexing')[0]).toBe('42 notes have no type. What they have in common is listed here once search has embedded them.');
+    expect(summarizeSurvey(off, 'indexing')[0]).toBe('40 notes have no type. What they have in common is listed here once search has embedded them.');
+    expect(summarizeSurvey(off, 'disabled')[0]).toBe('40 notes have no type. Listing what they have in common needs semantic search, which is off.');
   });
 
-  it('prints nothing for fewer than ten notes with no kind', () => {
+  it('prints nothing for fewer than ten notes with no type', () => {
     expect(summarizeSurvey(survey([group(1, 9, 'Few', { lines: MEETING })]), 'ready')).toEqual([]);
   });
 });
@@ -177,6 +177,6 @@ describe('untypedSummary', () => {
       throw new EngineToolError('INTERNAL_ERROR', 'survey-nodes failed: Unable to survey notes.');
     };
 
-    expect(await untypedSummary(call)).toEqual(['Notes with no kind could not be surveyed: survey-nodes failed: Unable to survey notes.']);
+    expect(await untypedSummary(call)).toEqual(['Notes with no type could not be surveyed: survey-nodes failed: Unable to survey notes.']);
   });
 });

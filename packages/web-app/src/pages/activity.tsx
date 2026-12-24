@@ -5,6 +5,7 @@ import { Journal } from '../activity/journal.js';
 import { CuratorRuns } from '../activity/runs.js';
 import { go, href, usePlace } from '../lib/router.js';
 import { useVault } from '../lib/vault.js';
+import { Head } from '../ui/head.js';
 import { Tabs } from '../ui/parts.js';
 
 const TABS = [{ id: 'changes', label: 'Changes', icon: 'undo' }, { id: 'files', label: 'Files', icon: 'file' }, { id: 'runs', label: 'Curator', icon: 'sparkles' }, { id: 'journal', label: 'Journal', icon: 'book' }, { id: 'health', label: 'Health', icon: 'activity' }] as const;
@@ -18,7 +19,7 @@ export default function ActivityPage() {
   const tab: Tab = tabs.find((entry) => entry.id === parts[1])?.id ?? 'changes';
   return (
     <div className="wa-page">
-      <header className="wa-head"><h1>Activity</h1><span className="wa-dim">What changed, what ran, and whether it all works</span><span className="wa-spring" /><Tabs label="Activity" value={tab} tabs={tabs} onChange={(next) => go(next === 'changes' ? href('activity') : href('activity', next))} /></header>
+      <Head title="Activity" note="History and health of your vault" row={<Tabs label="Activity" value={tab} tabs={tabs} onChange={(next) => go(next === 'changes' ? href('activity') : href('activity', next))} />} />
       {tab === 'changes' ? <Changes /> : tab === 'files' ? <Files /> : tab === 'runs' ? <CuratorRuns /> : tab === 'journal' ? <Journal /> : <Health />}
     </div>
   );

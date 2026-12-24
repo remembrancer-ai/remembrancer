@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DossierApi, ProvenanceInputMetadata, WikiControlApi } from '@vault/query-core';
 import { useProvenanceInspector, type DossierKind, type FindWiki, type NoteKind } from './use-provenance-inspector.js';
 import { useWikiChanges, useWikiStatus, wikiState, WikiSection, type RowState } from './WikiSection.js';
 import { DossierSection, dossierPageState, dossierState, useDossierNews, useDossierStatus } from './DossierSection.js';
 import { shortDay } from './wiki-build-text.js';
+import { FailureDetails } from './FailureDetails.js';
 import { PagesBuiltFrom } from './PagesBuiltFrom.js';
 import type { ImpactCandidate } from './use-source-impact-review.js';
 import { Icon, type IconName } from './icon.js';
@@ -80,11 +81,11 @@ type Inspector = ReturnType<typeof useProvenanceInspector>;
 
 const omissionLabels: Record<string, string> = {
   note_read_count_cap:
-    'Curator reads a limited number of notes per build. Lower-ranked notes were only listed or left out.',
+    'A build reads a limited number of nodes. The others were only listed, or left out.',
   task_bucket_count_cap: 'Long task lists were shortened.',
-  node_field_count_cap: 'Notes with many fields had some fields left out.',
-  memory_limit: 'Curator reads a limited number of memories per dossier: rules and preferences first, then the newest. Older ones were left out.',
-  source_body_unavailable: 'A note it meant to read in full couldn’t be read, so only its title was shown.',
+  node_field_count_cap: 'Some fields of nodes with many fields were left out.',
+  memory_limit: 'A dossier reads a limited number of memories: rules and preferences first, then the newest. Older ones were left out.',
+  source_body_unavailable: 'One node couldn’t be read, so only its title was used.',
 };
 
 /** The kicker's icon for a dossier's subject, by its kind. */
@@ -103,7 +104,7 @@ function ReadNotice({
       {page.error && (
         <p role="alert" className="vp-hint">
           {page.error}
-          {page.stale ? ' — showing the previous details' : ''}
+          {page.stale ? ' These are the details from before.' : ''}
         </p>
       )}
       {page.warnings.map((w, i) => (
@@ -163,7 +164,7 @@ function FullText({ state, inputId }: { state: Inspector; inputId: string }) {
   if (state.selectedInputId !== inputId) return null;
   return (
     <div className="vp-excerpt">
-      <ReadNotice page={state.text} loadingText="Loading the captured text…" />
+      <ReadNotice page={state.text} loadingText="Loading the text…" />
       {state.text.data?.segments.map((s, i) => (
         <pre key={i} className="vp-input-text">
           {s.text}
@@ -266,7 +267,7 @@ function SourceRowView({
         {openable ? (
           <button
             className="vp-link"
-            title="Open this note"
+            title="Open this node"
             onClick={() => open(row.source!.native_id)}
           >
             {title}
@@ -289,12 +290,12 @@ function SourceRowView({
           <>
             {' · '}
             <button className="vp-text-toggle" aria-expanded={expanded} onClick={onToggle}>
-              {expanded ? 'Hide captured text' : 'Show captured text'}
+              {expanded ? 'Hide text' : 'Show text'}
             </button>
           </>
         )}
       </div>
-      {matched && <p className="vp-hint">The note you came from.</p>}
+      {matched && <p className="vp-hint">The node you came from.</p>}
       {onToggle && expanded &&
         (readsText ? (
           <FullText state={state} inputId={row.primary.id} />
@@ -324,12 +325,12 @@ function WhatsNew({
     <section aria-label="Changes from the previous build">
       <ul className="vp-diff">
         <li>Since the previous build{since ? ` (${since})` : ''}:</li>
-        {nothing && <li>the same notes and memories</li>}
+        {nothing && <li>the same nodes and memories</li>}
         {diff.addedNotes.length > 0 && (
-          <li className="vp-chip vp-chip--new">+{plural(diff.addedNotes.length, 'note')}</li>
+          <li className="vp-chip vp-chip--new">+{plural(diff.addedNotes.length, 'node')}</li>
         )}
         {diff.removedNotes.length > 0 && (
-          <li className="vp-chip">−{plural(diff.removedNotes.length, 'note')}</li>
+          <li className="vp-chip">−{plural(diff.removedNotes.length, 'node')}</li>
         )}
         {diff.addedMemories > 0 && (
           <li className="vp-chip vp-chip--new">+{plural(diff.addedMemories, 'memory', 'memories')}</li>
@@ -365,7 +366,7 @@ function Section({
   count,
   open,
   onToggle,
-  lazy = false,
+  hidden = false,
   children,
 }: {
   id: string;
@@ -373,8 +374,8 @@ function Section({
   count?: string | number | null;
   open: boolean;
   onToggle: (id: string, open: boolean) => void;
-  /** Mount the body only while open, so it reads nothing until asked. */
-  lazy?: boolean;
+  /** Keep it out of sight while its body finds out whether there is anything to show. */
+  hidden?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -383,6 +384,7 @@ function Section({
       id={`vp-section-${id}`}
       aria-label={title}
       open={open}
+      hidden={hidden}
       onToggle={(event) => {
         const next = event.currentTarget.open;
         if (next !== open) onToggle(id, next);
@@ -393,7 +395,7 @@ function Section({
         <span>{title}</span>
         {count != null && count !== '' && <span className="vp-flair">{count}</span>}
       </summary>
-      {(!lazy || open) && <div className="vp-section-body">{children}</div>}
+      <div className="vp-section-body">{children}</div>
     </details>
   );
 }
@@ -422,16 +424,20 @@ function StatusRow({
           {state.detail}
         </div>
       )}
+      {state.raw && <div className="vp-state-detail"><FailureDetails raw={state.raw} /></div>}
     </div>
   );
 }
 
 function PaidButton({
   label,
+  text = 'Rebuild…',
   cta,
   onClick,
 }: {
   label: string;
+  /** What the button shows; `label` says which page or wiki it is for. */
+  text?: string;
   cta?: boolean;
   onClick: () => void;
 }) {
@@ -439,11 +445,11 @@ function PaidButton({
     <button
       className={`vp-row-action${cta ? ' mod-cta' : ''}`}
       aria-label={`${label} (paid)`}
-      title={`${label} Uses Curator's budget; you confirm first.`}
+      title="Uses the Curator’s budget. You confirm first."
       onClick={onClick}
     >
       <Icon name="b-coins" />
-      Rebuild…
+      {text}
     </button>
   );
 }
@@ -475,12 +481,12 @@ function pageState({
   const built = `Built ${friendlyTime(committed)}.`;
   const erased =
     availability !== 'retained'
-      ? ` Its saved text was ${availability}, so you can see which sources were used but not what Curator read.`
+      ? ' The text of its sources is no longer kept, only their names.'
       : '';
   if (!isLatest)
     return {
       dot: 'paused',
-      label: 'Viewing an older build',
+      label: 'Older build',
       detail: `${built}${replacedAt ? ` Replaced ${friendlyTime(replacedAt)}.` : ''}${erased}`,
       needsYou: false,
     };
@@ -492,7 +498,7 @@ function pageState({
     return {
       dot: 'warn',
       label: 'Edited after this build',
-      detail: `Curator's sections were changed by you or another tool. Rebuilding rewrites them.${
+      detail: `The Curator's sections were edited. A rebuild writes them again.${
         inputsComplete && attentionCount > 0
           ? ` ${plural(attentionCount, 'source has', 'sources have')} also changed.`
           : ''
@@ -505,7 +511,7 @@ function pageState({
     return {
       dot: 'muted',
       label: checkedCount > 0 ? `Checked ${plural(checkedCount, 'source')} so far` : 'Not checked yet',
-      detail: `${built} Load the rest under Sources to check them all.${erased}`,
+      detail: `${built} Load the other sources below to check them all.${erased}`,
       needsYou: false,
     };
   }
@@ -519,7 +525,7 @@ function pageState({
   return {
     dot: 'warn',
     label: `${plural(attentionCount, 'source')} changed`,
-    detail: `${built} This page doesn't reflect ${attentionCount === 1 ? 'it' : 'them'} yet.${unknown}${erased}`,
+    detail: `${built} The next build picks up the ${attentionCount === 1 ? 'change' : 'changes'}.${unknown}${erased}`,
     needsYou: true,
   };
 }
@@ -565,8 +571,21 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
   };
   const isOpen = (id: string, fallback: boolean) => opened[id] ?? fallback;
   const toggle = (id: string, next: boolean) => setOpened((all) => ({ ...all, [id]: next }));
+  // "Pages built from this node" shows once there are some, or when it is asked for (#951).
+  const [impactAsked, setImpactAsked] = useState(false);
+  const [impactKnown, setImpactKnown] = useState<string | null>(null);
+  const targetId = props.target?.nodeId ?? null;
+  const onImpactKnown = useCallback((something: boolean) => setImpactKnown(something ? targetId : null), [targetId]);
+  // Another node starts without it. A host can ask before it knows the node (Obsidian's command clears the
+  // target while it looks the note up), and that request is for the node that then arrives.
+  const lastTarget = useRef(targetId);
+  useEffect(() => {
+    if (lastTarget.current !== null) setImpactAsked(false);
+    lastTarget.current = targetId;
+  }, [targetId]);
   useEffect(() => {
     if (!props.focusImpact) return;
+    setImpactAsked(true);
     setOpened((all) => ({ ...all, impact: true }));
     // Wait for the section to open before bringing it into view.
     const timer = setTimeout(() => {
@@ -713,6 +732,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
     setWikiKey((key) => key + 1);
     state.refresh();
   };
+  const impactByDefault = plainNote || unknownNote || wiki?.role === 'root' || dossier?.role === 'subject';
   const ready = !!props.target && state.capability === 'ready';
   const impactAvailable = ready && !!props.hasImpactTool;
   const sectionIds = ['wiki', 'dossier', 'changed', 'sources', 'impact', 'history'];
@@ -737,7 +757,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
         Dossier for{' '}
         <button
           className="vp-crumb-link"
-          title="Open the note this dossier is about"
+          title={`Open ${dossier.subjectTitle}`}
           onClick={() => void open(dossier.subjectId)}
         >
           {dossier.subjectTitle}
@@ -763,7 +783,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
     const name = linkTo ? (
       <button
         className="vp-crumb-link"
-        title={wiki.role === 'page' ? 'Open the wiki home' : 'Open the note this wiki is about'}
+        title={wiki.role === 'page' ? 'Open the wiki’s home page' : 'Open what this wiki is about'}
         onClick={() => void open(linkTo)}
       >
         {wiki.name}
@@ -778,25 +798,25 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
         <>Home of the wiki for {name} {kindFlair} {webFlair}</>
       );
   } else if (wiki?.role === 'root') {
-    kicker = { icon: 'b-file', text: wiki.kind === 'project' ? 'Project note' : 'Topic note' };
+    kicker = { icon: 'b-file', text: wiki.kind === 'project' ? 'Project' : 'Topic' };
     crumb = (
       <>
         Has a wiki {kindFlair} {webFlair}
         {wiki.homeId && (
           <button className="vp-crumb-link" onClick={() => void open(wiki.homeId!)}>
-            Open its home
+            Open it
           </button>
         )}
       </>
     );
   } else if (selected || outputs.length > 0) {
     kicker = roleKicker.page;
-    if (state.rebuildProject) crumb = <>Built by Curator for the {state.rebuildProject} wiki</>;
+    if (state.rebuildProject) crumb = <>Page in the {state.rebuildProject} wiki</>;
   } else if (plainNote) {
-    kicker = { icon: 'b-file', text: 'Note' };
+    kicker = { icon: 'b-file', text: 'Node' };
     crumb = <>Not part of a wiki</>;
   } else if (unknownNote) {
-    kicker = { icon: 'b-file', text: 'Note' };
+    kicker = { icon: 'b-file', text: 'Node' };
   }
 
   // ---- status board ----
@@ -830,7 +850,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
     const unavailable: RowState = {
       dot: 'muted',
       label: 'Status unavailable',
-      detail: 'Connect Curator in the plugin settings to see this dossier’s status and rebuild it.',
+      detail: 'Connect the Curator in the plugin settings to rebuild this dossier.',
     };
     if (dossier.role === 'page') {
       const counted = isLatest && inputsComplete && !news.loading && !news.error
@@ -844,7 +864,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
       else if (pageRow && (pageRow.label === 'Deleted' || pageRow.label === 'Edited after this build')) row = pageRow;
       else if (known.dot === 'warn') row = known;
       else if (pageRow?.dot === 'ok' && counted && news.complete)
-        row = { ...pageRow, detail: `${pageRow.detail} Nothing new has been recorded about ${dossier.subjectTitle}.` };
+        row = { ...pageRow, detail: `${pageRow.detail} There is nothing new about ${dossier.subjectTitle}.` };
       else row = pageRow ?? known;
       rows.push(
         <StatusRow
@@ -860,7 +880,8 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
               </button>
             ) : onBuild && row.dot !== 'busy' ? (
               <PaidButton
-                label={row.dot === 'error' ? 'Retry the dossier build…' : 'Rebuild this dossier…'}
+                label={row.dot === 'error' ? 'Try again: build this dossier' : 'Rebuild this dossier…'}
+                {...(row.dot === 'error' ? { text: 'Try again…' } : {})}
                 cta={row.dot === 'warn'}
                 onClick={onBuild}
               />
@@ -876,7 +897,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
           label="Dossier"
           state={firstBuild}
           alert={firstBuild.dot === 'error'}
-          action={onBuild && firstBuild.dot === 'error' ? <PaidButton label="Retry the dossier build…" onClick={onBuild} /> : null}
+          action={onBuild && firstBuild.dot === 'error' ? <PaidButton label="Try again: build this dossier" text="Try again…" onClick={onBuild} /> : null}
         />,
       );
     } else if (dossier.pageId) {
@@ -890,7 +911,8 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
           action={
             onBuild && row.dot !== 'busy' ? (
               <PaidButton
-                label={row.dot === 'error' ? 'Retry the dossier build…' : 'Rebuild the dossier…'}
+                label={row.dot === 'error' ? 'Try again: build this dossier' : 'Rebuild this dossier…'}
+                {...(row.dot === 'error' ? { text: 'Try again…' } : {})}
                 onClick={onBuild}
               />
             ) : null
@@ -927,14 +949,14 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
             untraced.kind === 'topic'
               ? {
                   dot: 'paused',
-                  label: 'No build of its own',
-                  detail: 'Topic wikis rebuild as a whole, so their pages don’t keep separate build records.',
+                  label: 'Built with its wiki',
+                  detail: 'The pages of a topic wiki are always built together.',
                 }
               : {
                   dot: 'muted',
                   label: 'No build record',
                   detail:
-                    'The wiki hasn’t been built yet, or this page was written before build records were kept.',
+                    'The wiki isn’t built yet, or this page was written before build records were kept.',
                 }
           }
         />,
@@ -943,13 +965,13 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
       rows.push(
         <StatusRow
           key="page"
-          label="This note"
+          label="This node"
           state={{
             dot: 'muted',
             label: 'No build record',
             detail:
               state.history[0]?.data?.current_provenance === 'unknown_legacy'
-                ? 'It is either a regular note or a page written before build records were kept.'
+                ? 'Either it isn’t a wiki page, or it was written before build records were kept.'
                 : currentProvenanceLabels[state.history[0]!.data!.current_provenance],
           }}
         />,
@@ -967,7 +989,8 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
           action={
             onRebuildWiki && w.dot !== 'busy' ? (
               <PaidButton
-                label={w.dot === 'error' ? 'Retry the wiki build…' : 'Rebuild the whole wiki…'}
+                label={w.dot === 'error' ? 'Try again: build the whole wiki' : 'Rebuild the whole wiki…'}
+                {...(w.dot === 'error' ? { text: 'Try again…' } : {})}
                 onClick={() => onRebuildWiki(wiki.name)}
               />
             ) : null
@@ -982,7 +1005,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
           state={{
             dot: 'muted',
             label: 'Status unavailable',
-            detail: 'Connect Curator in the plugin settings to see this wiki’s status and rebuild it.',
+            detail: 'Connect the Curator in the plugin settings to rebuild this wiki.',
           }}
         />,
       );
@@ -991,7 +1014,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
         <StatusRow
           key="wiki"
           label="Wiki"
-          state={{ dot: 'muted', label: state.rebuildProject, detail: 'Its status isn’t available here.' }}
+          state={{ dot: 'muted', label: state.rebuildProject, detail: 'Its status can’t be read here.' }}
           action={
             <PaidButton
               label="Rebuild the whole wiki…"
@@ -1030,9 +1053,10 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
         {impactAvailable && (
           <button
             className="vp-icon-button"
-            aria-label="Pages built from this note"
-            title="Pages built from this note"
+            aria-label="Pages built from this node"
+            title="Pages built from this node"
             onClick={() => {
+              setImpactAsked(true);
               toggle('impact', true);
               setTimeout(() => rootRef.current?.querySelector('#vp-section-impact')?.scrollIntoView?.({ block: 'start' }), 0);
             }}
@@ -1061,11 +1085,10 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
       {!props.target && !props.targetError && (
         <div className="vp-empty">
           <Icon name="b-book-open" />
-          <h3>Open a note to see its wiki</h3>
+          <h3>Nothing is open</h3>
           <p>
-            This panel follows the note you’re viewing. On a wiki page it shows
-            whether the page is current, what it was built from, and lets you
-            rebuild it.
+            For a wiki page, this panel shows whether it is up to date and what
+            it was built from, and can rebuild it.
           </p>
         </div>
       )}
@@ -1078,7 +1101,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
             </div>
           )}
           <h2>
-            <button className="vp-title" title="Open this note" onClick={() => void open(props.target!.nodeId)}>
+            <button className="vp-title" title="Open this node" onClick={() => void open(props.target!.nodeId)}>
               {title}
             </button>
           </h2>
@@ -1086,12 +1109,12 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
         </div>
       )}
       {state.capability === 'loading' && props.target && (
-        <p role="status" className="vp-hint">Checking what Engine supports…</p>
+        <p role="status" className="vp-hint">Checking…</p>
       )}
       {state.capability === 'unsupported' && (
         <div className="vp-empty">
-          <h3>Update Engine to use this panel</h3>
-          <p>This Engine version doesn’t keep wiki build records.</p>
+          <h3>Update the Engine to use this panel</h3>
+          <p>This version keeps no build records.</p>
         </div>
       )}
       {state.capability === 'error' && (
@@ -1104,7 +1127,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
           )}
           {state.wikiLookupFailed && (
             <p role="alert" className="vp-hint">
-              Couldn’t reach Curator to find this note’s wiki. Check the Curator connection, then choose Check again.
+              The Curator didn’t answer. Check its connection, then choose Check again.
             </p>
           )}
           {rows.length > 0 && (
@@ -1121,41 +1144,23 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
 
           {dossier?.role === 'subject' && !dossier.pageId && !firstBuild && props.onBuildDossier && (
             <div className="vp-card">
-              <h3>
-                <Icon name="b-contact" />
-                Build a dossier
-              </h3>
               <p className="vp-hint">
-                One page about {dossier.subjectTitle}, written from the memories and notes about them. Each line says
-                where it came from and the day it became true. You see what it reads and costs before anything is spent.
+                A dossier is one page about {dossier.subjectTitle}, written from your notes and memories.
               </p>
               <div className="vp-actions">
                 <button onClick={() => props.onBuildDossier!({ nodeId: dossier.subjectId, title: dossier.subjectTitle })}>
-                  Build dossier…
+                  Build a dossier…
                 </button>
               </div>
             </div>
           )}
 
           {plainNote && !dossier && (props.onCreateProjectWiki || props.onCreateTopicWiki) && (
-            <div className="vp-card">
-              <h3>
+            <div className="vp-actions">
+              <button onClick={props.onCreateProjectWiki ?? props.onCreateTopicWiki}>
                 <Icon name="b-library" />
-                Start a wiki from this note
-              </h3>
-              <p className="vp-hint">
-                {props.onCreateProjectWiki
-                  ? 'Curator plans the wiki’s pages and keeps them current. You confirm before anything is spent.'
-                  : 'Curator suggests a topic from this note, then builds a wiki from related notes, and from the web if you choose.'}
-              </p>
-              <div className="vp-actions">
-                {props.onCreateProjectWiki && (
-                  <button onClick={props.onCreateProjectWiki}>Create project wiki…</button>
-                )}
-                {props.onCreateTopicWiki && (
-                  <button onClick={props.onCreateTopicWiki}>Create topic wiki…</button>
-                )}
-              </div>
+                Start a wiki…
+              </button>
             </div>
           )}
 
@@ -1203,8 +1208,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
               )}
               {attention.length > 0 && renderRows(attention, false)}
               <p className="vp-hint">
-                Behind doesn’t mean wrong. Curator just hasn’t read {dossier ? 'them' : 'the newer versions'} yet.
-                {news.memories.length > 0 && dossier && ` New memories are ones recorded about ${dossier.subjectTitle} since this build.`}
+                The next build picks these up.
               </p>
             </Section>
           )}
@@ -1221,10 +1225,6 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
               {state.outputPages.map((p, i) => (
                 <ReadNotice key={i} page={p} loadingText="Loading sources…" />
               ))}
-              <p className="vp-hint">
-                What Curator was given for this build. It shows what was read,
-                not which sentence came from where.
-              </p>
               {diff && (
                 <WhatsNew
                   diff={diff}
@@ -1235,21 +1235,17 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
                 <p className="vp-hint" role="status">Comparing with the previous build…</p>
               )}
               {state.previous.error && (
-                <p className="vp-hint">Couldn’t compare with the previous build: {state.previous.error}</p>
+                <p className="vp-hint">The previous build couldn’t be read: {state.previous.error}</p>
               )}
               {previous && !previous.complete && (
                 <p className="vp-hint">
-                  The previous build used too many sources to compare here.
+                  The previous build has too many sources to compare.
                 </p>
               )}
               <Group
                 title="Read"
                 count={groups.read.length}
-                hint={
-                  dossier
-                    ? 'Curator read the text of these notes: the note itself, and the newest meetings and notes that link to it (the beginning of long ones).'
-                    : 'Curator read the text of these notes (the beginning of long ones).'
-                }
+                hint="Read in full, or the beginning of long ones."
                 defaultOpen
               >
                 {renderRows(groups.read)}
@@ -1259,8 +1255,8 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
                 count={groups.mentioned.length}
                 hint={
                   dossier
-                    ? 'Seen only as a title in a list: the meetings and notes that link to it, its tasks, and the people and companies around it. Their text wasn’t read.'
-                    : 'Seen only as a title or a few fields in a list: the timeline, task list or most-active ranking. Their text wasn’t read.'
+                    ? 'Only their titles were used.'
+                    : 'Only their titles and a few fields were used.'
                 }
                 defaultOpen={hasMatch(groups.mentioned)}
               >
@@ -1271,8 +1267,8 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
                 count={groups.memories.length}
                 hint={
                   inBuildOrder(groups.memories)
-                    ? 'Your memories: facts and preferences, in the order Curator was given them.'
-                    : 'Your memories: facts and preferences, newest first.'
+                    ? 'Facts and preferences, in the order they were used.'
+                    : 'Facts and preferences, newest first.'
                 }
                 defaultOpen={hasMatch(groups.memories)}
                 onOpen={() => state.loadSnippets(groups.memories.map((row) => row.primary.id))}
@@ -1282,7 +1278,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
               <Group
                 title="Past facts"
                 count={groups.past.length}
-                hint="Memories a newer one contradicted, given to Curator as what used to be true, for the dossier’s History."
+                hint="Facts that used to be true, for the dossier’s History."
                 defaultOpen={hasMatch(groups.past)}
                 onOpen={() => state.loadSnippets(groups.past.map((row) => row.primary.id))}
               >
@@ -1291,23 +1287,23 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
               <Group
                 title="Your corrections"
                 count={groups.corrections.length}
-                hint="Corrections you gave Curator for this wiki."
+                hint="The corrections you added to this wiki."
                 defaultOpen
               >
                 {renderRows(groups.corrections)}
               </Group>
               <Group
-                title="Wiki context"
+                title="This wiki"
                 count={groups.pages.length}
-                hint="This page’s own previous text and the titles of its sibling pages, so Curator updates rather than starts over."
+                hint="The page’s earlier text and the titles of the wiki’s other pages."
                 defaultOpen={hasMatch(groups.pages)}
               >
                 {renderRows(groups.pages)}
               </Group>
               <Group
-                title="Instructions & format"
+                title="Instructions"
                 count={groups.internal.length}
-                hint="Instructions, the required format and list headings. They aren’t tied to one note, so they can’t be checked for changes."
+                hint="The Curator’s instructions, and the headings of the lists."
               >
                 <ul className="vp-rows">
                   {groups.internal.map((input) => (
@@ -1325,8 +1321,8 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
                             }
                           >
                             {state.selectedInputId === input.id
-                              ? 'Hide captured text'
-                              : 'Show captured text'}
+                              ? 'Hide text'
+                              : 'Show text'}
                           </button>
                         </div>
                       )}
@@ -1338,25 +1334,25 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
               {moreInputs && !inputsLoading && (
                 <div className="vp-actions">
                   <button disabled={loading} onClick={state.loadMoreInputs}>
-                    {state.outputPages.at(-1)?.error ? 'Retry loading sources' : 'Load more sources'}
+                    {state.outputPages.at(-1)?.error ? 'Try again' : 'Load more sources'}
                   </button>
                 </div>
               )}
               {omissionCodes.map((code) => (
                 <p key={code} className="vp-hint">
-                  {omissionLabels[code] ?? `Some inputs were left out (${code}).`}
+                  {omissionLabels[code] ?? `Some sources were left out (${code}).`}
                 </p>
               ))}
             </Section>
           )}
 
-          {impactAvailable && props.target && (
+          {impactAvailable && props.target && (impactAsked || impactByDefault) && (
             <Section
               id="impact"
-              title="Pages built from this note"
-              open={isOpen('impact', plainNote || unknownNote || wiki?.role === 'root' || dossier?.role === 'subject')}
+              title="Pages built from this node"
+              open={isOpen('impact', impactByDefault)}
               onToggle={toggle}
-              lazy
+              hidden={!impactAsked && impactKnown !== props.target.nodeId}
             >
               <PagesBuiltFrom
                 target={props.target}
@@ -1364,6 +1360,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
                 hasInspectionTool={props.hasInspectionTool}
                 hasImpactTool={!!props.hasImpactTool}
                 onOpen={(id) => void open(id)}
+                onKnown={onImpactKnown}
                 onReview={props.onReviewBuild}
               />
             </Section>
@@ -1400,7 +1397,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
               {moreHistory && (
                 <div className="vp-actions">
                   <button disabled={loading} onClick={state.loadOlder}>
-                    {state.history.at(-1)?.error ? 'Retry older builds' : 'Show older builds'}
+                    {state.history.at(-1)?.error ? 'Try again' : 'Show older builds'}
                   </button>
                 </div>
               )}

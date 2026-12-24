@@ -81,13 +81,51 @@ export function sanitizeVizInput(input: unknown): { spec: VizSpec; pin: boolean 
   };
 }
 
-/** What present-viz shows: its input made safe, with several types read as notes of any of them. The tool's
- *  own check and the card go through this one function, so they count and draw the same notes. */
+/** A view's order by a field, such as "due": `sort_by` naming none of the note columns. */
+export interface FieldSort { field: string; order: 'asc' | 'desc' }
+
+/** The field a query is sorted by, if it is one. */
+export function fieldSortOf(query: unknown): FieldSort | null {
+  if (typeof query !== 'object' || query === null) return null;
+  const { sort_by, sort_order } = query as Record<string, unknown>;
+  if (typeof sort_by !== 'string' || sort_by === '' || SORT_BY_VALUES.includes(sort_by as (typeof SORT_BY_VALUES)[number])) return null;
+  return { field: sort_by, order: sort_order === 'desc' ? 'desc' : 'asc' };
+}
+
+/**
+ * The view sorted by a field. The query says so to Engine, which picks the first rows of the whole result
+ * by it. A table or list also gets its column sort (viz-ui), which draws the arrow, and puts statuses and
+ * priorities in the order of what they mean. A table keeps that sort only while the field's column is shown
+ * (Codex, #895); a view that names no columns is left to pick its own.
+ */
+export function withFieldSort(spec: VizSpec, sort: FieldSort): VizSpec {
+  const query = { ...spec.query, sort_by: sort.field, sort_order: sort.order };
+  if (spec.kind !== 'table' && spec.kind !== 'list') return { ...spec, query };
+  const shown = spec.display_fields;
+  const display_fields = shown.length === 0 || shown.includes(sort.field) ? shown : [...shown.slice(0, MAX_DISPLAY_FIELDS - 1), sort.field];
+  return { ...spec, query, display_fields, column_sort: { field: sort.field, order: sort.order } };
+}
+
+/** present-viz input with the query's arguments in `query`: a model sometimes writes one beside it, such as
+ *  `sort_by`, and the view then ignored it. Null when there is no query to put them in. */
+function withQueryArgsInside(input: unknown): (Record<string, unknown> & { query: Record<string, unknown> }) | null {
+  const given = input as { query?: unknown } | null;
+  if (typeof given?.query !== 'object' || given.query === null || Array.isArray(given.query)) return null;
+  const beside = Object.fromEntries(Object.entries(given).filter(([key]) => key !== 'query' && (QUERY_KEYS as readonly string[]).includes(key)));
+  return { ...given, query: { ...beside, ...given.query } };
+}
+
+/** What present-viz shows: its input made safe, with several types read as notes of any of them and a sort
+ *  by a field as the view's own. The tool's own check and the card go through this one function, so they
+ *  count and draw the same notes. */
 export function presentedViz(input: unknown): { spec: VizSpec; pin: boolean } | { error: string } {
-  const v = sanitizeVizInput(input);
+  const given = withQueryArgsInside(input);
+  const sort = fieldSortOf(given?.query);
+  const v = sanitizeVizInput(sort ? { ...given, query: { ...given!.query, sort_by: undefined } } : given ?? input);
   if ('error' in v) return v;
   if (viewTypes(v.spec.query).length > MAX_VIEW_TYPES) return { error: `a view can show at most ${MAX_VIEW_TYPES} types` };
-  return { ...v, spec: { ...v.spec, query: anyTypesQuery(v.spec.query) } };
+  const spec = { ...v.spec, query: anyTypesQuery(v.spec.query) };
+  return { ...v, spec: sort ? withFieldSort(spec, sort) : spec };
 }
 
 export function deriveVizTitle(query: Record<string, unknown>): string {
@@ -120,10 +158,12 @@ export function synthesizeVizSpec(input: unknown): VizSpec | null {
     : [];
   // select itself is dropped (the card picks its own columns), but a count it asked for stays shown.
   const selectsLinkCounts = Array.isArray(i.select) && i.select.some((col) => LINK_COUNT_COLUMNS.includes(col as string));
-  return {
+  const spec: VizSpec = {
     kind: 'table', title: deriveVizTitle(query), query, display_fields: display,
     ...(selectsLinkCounts ? { show_link_counts: true } : {}),
   };
+  const sort = fieldSortOf(query);
+  return sort ? withFieldSort(spec, sort) : spec;
 }
 
 export function vizArgs(spec: VizSpec, vault: VizVaultNames = DEFAULT_VAULT_NAMES): Record<string, unknown> {
@@ -155,7 +195,7 @@ export const PRESENT_VIZ_SCHEMA = {
         fields: { type: 'object' },
         path_prefix: { type: 'string' },
         path_dir: { type: 'string' },
-        sort_by: { type: 'string', enum: [...SORT_BY_VALUES] },
+        sort_by: { type: 'string', description: `Any field, such as "due" (notes without it come last), or ${SORT_BY_VALUES.join(', ')}.` },
         sort_order: { type: 'string', enum: [...SORT_ORDER_VALUES] },
         limit: { type: 'number' },
         offset: { type: 'number' },
@@ -183,6 +223,7 @@ export const PRESENT_VIZ_SCHEMA = {
     date_field: { type: 'string', description: 'Calendar date field to plot by (e.g. "due"). Required when kind is "calendar".' },
     end_date_field: { type: 'string', description: 'Calendar only, optional: the date field where each item ends. An item with both dates shows on every day from its date_field date to this one.' },
     pin: { type: 'boolean', description: 'Pin the card to the canvas immediately. Only when the user explicitly asked to pin.' },
+    replace: { type: 'boolean', description: 'Take the place of the card you showed just before in this answer. Use it to correct or narrow that card, not to show a second set of notes.' },
   },
 } as const;
 
@@ -214,7 +255,8 @@ export function presentVizSchema(vault?: VizVaultNames): typeof PRESENT_VIZ_SCHE
 export interface VizDataPart {
   type: 'data-viz';
   id: string;
-  data: { toolCallId: string; spec: VizSpec; collapsed?: boolean };
+  /** `replace`: the model showed it in place of the card before it in the answer. */
+  data: { toolCallId: string; spec: VizSpec; collapsed?: boolean; replace?: boolean };
 }
 
 /** Write data-viz parts for successful present-viz results; the host supplies the pin side-effect. */
@@ -228,7 +270,8 @@ export function emitVizParts(
     if (!(typeof tr.output === 'object' && tr.output !== null && (tr.output as { ok?: unknown }).ok === true)) continue;
     const v = presentedViz(tr.input);
     if ('error' in v) continue;
-    writer.write({ type: 'data-viz', id: tr.toolCallId, data: { toolCallId: tr.toolCallId, spec: v.spec } });
+    const replace = (tr.input as { replace?: unknown }).replace === true;
+    writer.write({ type: 'data-viz', id: tr.toolCallId, data: { toolCallId: tr.toolCallId, spec: v.spec, ...(replace ? { replace } : {}) } });
     pinViz(tr.toolCallId, v.spec);
   }
 }
@@ -246,6 +289,9 @@ export function emitSynthesizedVizParts(
     writer.write({ type: 'data-viz', id: tr.toolCallId, data: { toolCallId: tr.toolCallId, spec, collapsed: true } });
   }
 }
+
+/** Read by the model just before it answers, where the same rule in its instructions is often forgotten. */
+const PRESENTED_NOTE = 'The user now sees these notes in the card, so do not write them out again, as a table, bullets or a numbered list. If the card holds notes that do not belong in the answer, such as finished tasks, call present-viz again with a filter that leaves them out and replace: true, which puts it in the place of this one. Then add only what the card does not say, in a sentence or two.';
 
 /**
  * Local tool: validate a viz spec, run its query once to verify it resolves,
@@ -283,6 +329,7 @@ export function createPresentVizTool(call: EngineCall, vault?: VizVaultNames): T
             count: env.data?.total ?? nodes.length,
             sample: nodes.slice(0, 5).map((n) => n.title ?? ''),
             pinned: v.pin,
+            note: PRESENTED_NOTE,
           },
           warnings: env.warnings ?? [],
           _ms: Date.now() - started,

@@ -29,7 +29,7 @@ export function Confirm({ title, action, danger, look, act, said, onClose, onDon
   return (
     <Dialog title={title} onClose={onClose}>
       <div className="wa-form">
-        {found === null && !error ? <Loading>Looking at what it changes…</Loading> : found}
+        {found === null && !error ? <Loading>Checking what would change…</Loading> : found}
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button look={danger ? 'danger' : 'primary'} disabled={busy || found === null} onClick={go}>{action}</Button></div>
       </div>

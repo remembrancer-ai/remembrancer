@@ -23,7 +23,7 @@ Engine (see [Task tools](#task-tools)) in Obsidian's `data.json`.
 | Note integration | Preview node links, bind a chat or board to the active note, and carry explicit note/board/node context into a turn |
 | Task chips | Draw links to tasks as chips with a box, priority and due day: in chat replies and board views always, in notes (Live Preview and Reading view) when the setting is on |
 | Chips for every type | Draw links to notes of every type your vault defines as chips: the type's icon, a project's status, a meeting's day. Right-click one to change its fields. Off until the setting is on |
-| Task tools | Make a task from the line the cursor is on, create one in a dialog, and edit one without opening its note; set a task's due and scheduled days from its chip's menu. A task gets the task kind's folder, fields and defaults. All of that works without Engine. Save a starter board of task views ("Create the Tasks board"). Off until the setting is on |
+| Task tools | Make a task from the line the cursor is on, create one in a dialog, and edit one without opening its note; set a task's due and scheduled days from its chip's menu. A task gets the task type's folder, fields and defaults. All of that works without Engine. Save a starter board of task views ("Create the Tasks board"). Off until the setting is on |
 | Related notes | A side panel with every note linked to or from the one you are editing, as chips, grouped by type; a note's tasks first, and for a task what it waits on. Works without Engine |
 | Provenance | Inspect retained inputs and current-source comparisons for generated project-home and subpage contributions without copying captures into plugin state |
 
@@ -143,7 +143,7 @@ The plugin registers four ribbon actions and these command-palette entries:
 | Discover models | Searches a catalog provider (Fireworks, Anthropic, OpenRouter, or OpenAI) and adds a model to `Settings/Models/`. Also offers **Refresh prices of the catalog models…** |
 | Manage models | Lists catalog entries and changes their enabled state. Also offers **Refresh prices of the catalog models…** |
 | Open wiki panel | Opens the wiki panel on the current note: the wiki it belongs to, whether the page is up to date, how it was built, and rebuilding |
-| Show pages built from current note | Opens the wiki panel on the current note with **Pages built from this note** open |
+| Show pages built from current note | Opens the wiki panel on the current note with **Pages built from this node** open |
 | Create project wiki | On a project note with no wiki, checks for free, then registers the wiki and runs its first build once you confirm. Also in the note's context menu |
 | Create topic wiki from this note | On any note, checks for free, makes one small paid call to suggest the topic the note is about, then creates a paused topic wiki (or adds the note to a matching one) once you accept or edit it. Also in the note's context menu |
 | Build dossier for this note | On a person or company note, previews for free what a dossier would read and cost, then builds (or rebuilds) it once you confirm and offers to open the page. **Also search the web** (#745) sets `dossier_web: true` on the note with the build, shows the cost with the search, and is greyed out with the reason for a person whose note names no company. Also in the note's context menu as **Build dossier** |
@@ -162,9 +162,9 @@ The model catalog and behavioral chat settings come from Engine:
 - **Refresh prices of the catalog models…** (in both model windows) runs Engine's
   `refresh-model-pricing` over every enabled model. It first shows a dry run: each
   model's price now, where it came from and when it was checked, the listed price and
-  what changes, grouped into prices to write, hand-set prices kept, and models with no
+  what changes, grouped into prices to write, prices set by hand and kept, and models with no
   listed price or a failed lookup (with Engine's reason). Nothing is written until you
-  press **Write N prices**. **Also replace hand-set prices** checks again with
+  press **Write N prices**. **Also replace prices set by hand** checks again with
   `overwrite_manual`; a replaced price then follows its provider at later refreshes.
   After a write the window lists what was written and offers **Undo this refresh**
   (`undo-operations` for the run, kept for a day). If the write's answer does not
@@ -212,8 +212,8 @@ the streaming relay adapter.
 - The names the views, presets and prompts use come from Engine's vault map
   (`Settings/Vault.md`), read with one `get-settings` call in the background and reused
   for ten minutes; until it is read, and against an Engine older than the map, they are
-  today's names. The Boards **Kanban** and **List** presets query the map's task kind
-  and write its status, priority and due fields into the view; with no task kind neither
+  today's names. The Boards **Kanban** and **List** presets query the map's task type
+  and write its status, priority and due fields into the view; with no task type neither
   is offered, and with no task status field Kanban isn't. The List checkbox is ticked for
   the map's done statuses and writes its tick and untick values; where those cannot work
   (no done tick value, or a value the field's enum does not take) each task shows its
@@ -233,54 +233,57 @@ Obsidian's own parts and theme variables, so it takes on your theme's colours, f
 From the top:
 
 - **The note.** Its title (click to open it) and what it is to its wiki: a page, the wiki's home,
-  the project or topic note the wiki is about, or not part of a wiki.
+  the project or topic the wiki is about, or not part of a wiki.
 - **The status board.** One row for this page and one for its wiki, each with its state and its
   own **Rebuild…**. The page is *Up to date*, has *N sources changed*, was *Edited after this
-  build*, or is an older build you're viewing. A wiki page reads its own earlier text when it is
+  build*, or is an *Older build* you're viewing. A wiki page reads its own earlier text when it is
   built; that row is listed with its sources but never counted as a changed source, and a wiki's
-  pause, resume or behind status is no change to a page that read it (#787). The wiki is *Up to date*, *Behind* (its notes
+  pause, resume or behind status is no change to a page that read it (#787). The wiki is *Up to date*, *Out of date* (its sources
   changed since its last build), *Paused*, *Building now*, *Queued*, *Not built yet* or *Last build
   failed*. The row that needs you gets the accent button; the coins icon marks a paid action.
-  A project wiki that is *Behind* (or *Paused, and behind*) says what moved since its build (#781):
-  "1 new meeting since its Nov 29 build: Weekly sync." or "2 notes edited and 1 task done since its
+  A project wiki that is *Out of date* (or *Paused, out of date*) says what moved since its build (#781):
+  "1 new meeting since its Nov 29 build: Weekly sync." or "2 nodes edited and 1 task done since its
   Nov 29 build." It names the notes when one kind of change has three or fewer, and counts by kind
   past that. A meeting's date passing doesn't put a wiki behind (#795). It comes from `get-node`
   `include_wiki_changes` on the home, read only while the home says behind. A wiki built before the
-  Engine kept its evidence, or an older Engine, says only that notes have changed.
+  Engine kept its evidence, or an older Engine, says only that its sources have changed. A failed
+  build says in words what went wrong, whether anything was written and what it cost, with the
+  Curator's own message under **Details** (#951).
 - **Wiki.** A **Scheduled builds** toggle (pausing is free and takes effect at once: scheduled
   builds skip a paused wiki, and it changes only when it is rebuilt on request), the last full
-  build with its estimated cost, today's Curator budget, **What changed since the last build**
+  build with its estimated cost, today's Curator budget, **Changes since the last build**
   (each change with its note, when the wiki is behind) and **Open wiki home**.
 - **Changed since this build**, **Sources** and **History**: see below.
-- **Pages built from this note**: the reverse question, below. It reads nothing until opened; it
-  is open from the start on a note that isn't a wiki page.
+- **Pages built from this node**: the reverse question, below. On a note that isn't a wiki page it
+  shows once there are such pages; elsewhere, when you ask for it with the header's button or the
+  command, and it reads nothing until then.
 
-A note that isn't part of a wiki gets **Create project wiki…** and **Create topic wiki…** where the
-command palette would offer them.
+A note that isn't part of a wiki gets one button, **Start a wiki…**: a project wiki on a project
+that has none, else a topic wiki. Both stay in the command palette.
 
 **Dossiers** (#554) get the same panel. A dossier page reads *Dossier for Jordan Ellis · Person*, and
-its one **This dossier** row is *Up to date*, *Behind*, *Building now*, *Queued* or *Last build
-failed*, with **Rebuild…**. *Behind* counts the memories recorded about the person since the build
+its one **This dossier** row is *Up to date*, *Out of date*, *Building now*, *Queued* or *Last build
+failed*, with **Rebuild…**. *Out of date* counts the memories recorded about the person since the build
 that it didn't read, and the sources it read that have changed; both are listed under **Changed since
-this build**. The person's or company's own note shows the kind (*Person*, *Company*, or the vault
+this build**. The person's or company's own note shows the type (*Person*, *Company*, or the vault
 map's name for it), *Has a dossier* with a **Dossier** row, or *No dossier yet* with **Build a
 dossier** in place of the wiki card. While a first build is queued or running, or after one failed,
 *No dossier yet* has a **Dossier** row in place of that card, read under the title the build gives
 the page (*Jordan Ellis Dossier*); *Queued* names the build ahead of it. A build in flight is read
 again every 5 seconds, and when it ends the panel reads the note again, so a new page shows without
 reopening it. Closing **Build dossier for this note** makes an open panel read its status again. The
-**Dossier** section has **Rebuild nightly when behind**, the
+**Dossier** section has **Rebuild at night**, the
 last build with its estimated cost, today's budget, and a link to the page or the note. **Sources**
-names what a dossier read: the note itself, the meetings and notes read in full, the lists, its
+names what a dossier read: the node itself, the meetings and nodes read in full, the lists, its
 memories and rules on what to say, and its **Past facts**.
 
 | Element | MCP call | Notes |
 |---|---|---|
-| Is it a dossier? | `get-node` and `curator-status` with `project` = the note's title | A page whose `wiki_for` names one note and which has no `wiki_parent`, when Curator has no wiki registered for that note and the note is one of the vault map's entity kinds but its project kind; the note's dossier is found the same way as a wiki's home |
+| Is it a dossier? | `get-node` and `curator-status` with `project` = the note's title | A page whose `wiki_for` names one note and which has no `wiki_parent`, when Curator has no wiki registered for that note and the note is one of the vault map's entity types but its project type; the note's dossier is found the same way as a wiki's home |
 | Its state | `curator-status` with `project` = the page title (on a note with no page yet, *&lt;Name&gt; Dossier*), and the page's `wiki_status` | Curator writes `behind` or `current` as it checks dossiers every 30 minutes; a build in flight is read again every 5 seconds until it ends |
 | New memories | `list-memories` with `subject_of` = the note, 200 a page, up to 1,000 | Those recorded after the build that it didn't read. The list comes by the day each memory became true, not when it was recorded, so it is read in full; past 1,000 the panel says *at least* and makes no claim that nothing is new |
-| Rebuild nightly | `update-node` on the note's `dossier` field, dry run first | `on-change`, or removed. The note changes, so the dossier shows that note as changed until its next build, and the panel reads it all again to say so; the rebuild dialog sets it as part of the build instead |
-| Rebuild… / Build dossier… | `build-dossier`, then `curator-status` | The same dialog as **Build dossier for this note**, below |
+| Rebuild at night | `update-node` on the note's `dossier` field, dry run first | `on-change`, or removed. The note changes, so the dossier shows that note as changed until its next build, and the panel reads it all again to say so; the rebuild dialog sets it as part of the build instead |
+| Rebuild… / Build a dossier… | `build-dossier`, then `curator-status` | The same dialog as **Build dossier for this note**, below |
 
 The wiki needs a Curator endpoint and token. It is found from the note's `wiki_for` (the root
 note, read with `get-node`), or from the note itself, by asking Curator's `curator-status` whether
@@ -299,8 +302,8 @@ On a page Curator built, the panel answers three questions about the page:
   came and went, at the top of **Sources**.
 - **What was it built from?** One row per source, grouped as notes Curator **read**, notes only
   **listed** (timeline, task list, most-active ranking), **memories** (shown as their text), your
-  **corrections**, **wiki context** (this wiki's own pages) and **instructions & format**. Each row
-  says how the source was used. **Show captured text** shows the retained text — for a listed note,
+  **corrections**, **this wiki** (its own pages) and **instructions**. Each row
+  says how the source was used. **Show text** shows the retained text — for a listed note,
   just the lines that mention it.
 
 **History** shows earlier builds; choosing one shows that build, and its row offers **Latest** to
@@ -347,17 +350,17 @@ budget, and it starts only when you confirm. Closing the dialog doesn't stop it;
 shows it building.
 
 The page, wiki and dossier dialogs and **Create project wiki** say beside their paid button that
-nothing has started yet (the topic wiki dialog says nothing is created until you confirm). Every
-build dialog leads with "Started" or "Queued in Curator" once Curator has the build, and says that
-closing it is safe. A click outside a build dialog leaves it open: only its Cancel or Close, its ×,
+nothing starts until you press it. Every
+build dialog leads with "Started" or "Queued" once Curator has the build, and says that
+closing it is safe. After a failed build, **Try again…** goes back to the free check. A click outside a build dialog leaves it open: only its Cancel or Close, its ×,
 or Esc closes it.
 
 A topic wiki's pages keep no build records. On one of them the panel names the topic wiki, and
-the page row says topic wikis rebuild as a whole. The rebuild dialog's check also says when the
+the page row says its pages are always built together. The rebuild dialog's check also says when the
 rebuild searches the web, and a paused wiki stays paused afterwards.
 
 A project wiki's empty home has no build records either until its first build runs, and a pause
-left from before the wiki was created stops that build. The wiki row says it hasn't been built
+left from before the wiki was created stops that build. The wiki row says it isn't built
 yet, and the page row says the page has no build record.
 
 **Create project wiki** is offered on a project note, from the command palette or the note's
@@ -367,9 +370,8 @@ command is never offered. The project wikis come from
 `curator-status`. Both are read in the background and reused for five minutes (the type for ten),
 so the command can show or hide at once; a wiki created elsewhere may take that long to hide it, and
 the panel's check still says so. The panel runs a free `create-project-wiki` dry run and shows
-what will happen: the wiki is registered (free), then its first build runs, which is paid and counts
-against today's Curator budget. It names the planning, page and home models and today's budget,
-and says when the budget is spent or the wiki is paused. Creating starts only when you confirm.
+what will happen and what is left of today's Curator budget, which the first build uses, and it
+says when that budget is spent or the wiki is paused. Creating starts only when you confirm.
 When a pause left from before the wiki was created still holds, the panel says before you confirm
 that creating also runs the first build once. The create asks for it (`build_if_paused`), and the
 wiki stays paused.
@@ -392,9 +394,9 @@ implies, which may not be its headline: a clipping titled "Why the Owls fired th
 | Step | MCP call | Notes |
 |---|---|---|
 | Free check | `propose-topic-wiki` with `dry_run`, and `curator-status` | Refuses a wiki page, a topic wiki's own note and a note with too little text. Names the model and today's budget |
-| Suggest | `propose-topic-wiki` | Only on **Suggest a topic (paid)**: one small paid call, which creates nothing |
+| Suggest | `propose-topic-wiki` | Only on **Suggest a topic**: one small paid call, which creates nothing |
 | Accept or edit | none | The topic, brief, confidence and alternatives are shown. The topic and brief can be edited, and picking an alternative fills them in. The name can't be the note's own title, since the wiki gets a topic note of its own, nor a matched wiki's name |
-| Create, or add | `create-or-update-wiki` | Create sends the proposal's ready arguments with the edited topic and brief: a `vault+web` wiki with the note as its source, `paused: true`. When the topic matches a topic wiki, **Add this note to …** sends `add_source_node_ids` instead, beside **Create a new wiki anyway** |
+| Create, or add | `create-or-update-wiki` | Create sends the proposal's ready arguments with the edited topic and brief: a `vault+web` wiki with the note as its source, `paused: true`. When the topic matches a topic wiki, **Add to …** sends `add_source_node_ids` instead, beside **Create a new wiki** |
 | Follow | `curator-status` with `project`, every 3 seconds | Queued, then building, then built with its estimated cost, or why not |
 
 The note becomes a source of the topic wiki only; it isn't linked to any project wiki. The wiki
@@ -408,15 +410,15 @@ taken name, a spent budget or a failed suggestion read as plain sentences; a tak
 to the form. A paid call is never repeated automatically: a create with no clear reply is settled by
 reading status. Closing the panel doesn't stop the build.
 
-**Build dossier for this note** (#715) is offered on a note of one of the vault map's entity kinds
-(`entityTypes`, else its person and company kinds) that is neither a project nor a wiki page, from the
+**Build dossier for this note** (#715) is offered on a note of one of the vault map's entity types
+(`entityTypes`, else its person and company types) that is neither a project nor a wiki page, from the
 command palette or the note's context menu (**Build dossier**), when a Curator token is set. The
 panel finds the note's id on Engine with `get-node` by its path, then:
 
 | Step | MCP call | Notes |
 |---|---|---|
 | Free preview | `build-dossier` with `dry_run`, and `curator-status` with the page title | What it reads (memories about the note, linking notes and meetings, how many in full), the page it writes or rebuilds, the model, one or two paid calls (two when the note has rules on what may be said), the estimate and the most it could cost, today's budget, and whether the note asks for nightly rebuilds (`dossier: on-change`). Refusals are the Curator's own words |
-| Build | `build-dossier` | Only on **Build dossier**, or **Rebuild dossier** when the page exists, and only when the most it could cost fits today's budget. **Rebuild it nightly when it falls behind** sends `rebuild` when it differs from the note's mode, so the Curator sets the note's field before the build reads it |
+| Build | `build-dossier` | Only on **Build dossier**, or **Rebuild dossier** when the page exists, and only when the most it could cost fits today's budget. **Rebuild it at night when it is out of date** sends `rebuild` when it differs from the note's mode, so the Curator sets the note's field before the build reads it |
 | Follow | `curator-status` with the page title, every 3 seconds | Queued, then building, then written with its estimated cost, or why not; **Open the dossier** once written |
 
 The wiki panel opens the same dialog from a dossier or its person's or company's note, with the note's
@@ -449,13 +451,12 @@ Success links to the new and previous captured versions. Token usage is shown on
 when known. An uncertain model outcome requires a new explicit preview/confirmation;
 it never automatically triggers a second paid call.
 
-After editing a note, open **Pages built from this note** in the wiki panel (or run **Vault
+After editing a note, open **Pages built from this node** in the wiki panel (or run **Vault
 Engine: Show pages built from current note**). It answers one question about the note, by its
 stable Engine node ID: is any current wiki page still built from an earlier version of it? Engine reports only
 recorded uses whose source has since changed, been deleted, or can't be checked, so
-an empty result reads **No wiki page is behind on this note** (with the number of
-recorded uses checked), or **No recorded build has used this note** when there are
-none. A wiki page is never listed as behind on itself (#787). Each page row says when it was built and whether the curator read or only
+an empty result reads **Every page built from this is up to date**, or **No wiki page was built
+from this** when there are none. A wiki page is never listed as behind on itself (#787). Each page row says when it was built and whether the curator read or only
 listed the note; the exact receipt, comparison, role and coverage stay in
 **Technical details**.
 
@@ -484,7 +485,7 @@ from the command palette or the note's context menu.
    on those that are pinned or hold text outside the generated sections.
 3. **Choose between values that differ.** The kept note's value is selected. A link you choose from
    the other note stays a link.
-4. **Merge notes.** Until then nothing changes.
+4. **Merge nodes.** Until then nothing changes.
 
 **Undo** in the same dialog puts back the removed note, its wiki pages and every link. Memories,
 boards, chats and transcripts that moved stay with the kept note. A note that changed since the
@@ -503,7 +504,7 @@ whole merge, and leaves the second wiki's pages for the clean-up report.
 
 ## Task chips
 
-A link to a task (a note whose types hold the vault map's task kind) is drawn as a chip: a
+A link to a task (a note whose types hold the vault map's task type) is drawn as a chip: a
 box that ticks it, its title, which opens it as the link did, a priority dot and its due day,
 red once past. Right-click a chip to set its status or priority, or open the note. Chat replies
 and board views always draw chips; notes draw them in Live Preview and Reading view when
@@ -585,7 +586,7 @@ fills in with a time stamp. It saves only what you changed, and asks before it d
 ![The Edit fields dialog for a project, with fictional content](docs/images/edit-fields.png)
 
 - **Nothing to edit:** a note whose type has no fields only opens, and so does a wiki page, which
-  Engine writes. A schema says so with `engine_managed` in its metadata; the vault map's wiki kind
+  Engine writes. A schema says so with `engine_managed` in its metadata; the vault map's wiki type
   counts too.
 - **Where it is written** is as for [task chips](#task-chips): from a note or the related-notes panel,
   into the note itself, which works without Engine; from chat and Boards, Edit fields included, through Engine, which
@@ -655,15 +656,15 @@ hotkey; bind them under Hotkeys.
 
 ### The task dialog
 
-One dialog makes a task and edits one without opening its note. Its fields are the task kind's
+One dialog makes a task and edits one without opening its note. Its fields are the task type's
 own, read from Engine's schema, so it fits whatever your tasks hold.
 
 ![The task dialog on an existing task, with fictional content](docs/images/task-dialog.png)
 
 - **On top:** the title, then the status, priority, scheduled day and due day, each when the
-  vault map names the field and the task kind has it.
-- **Then** every other field of the kind, in the schema's order, by its type: a list of choices
-  as boxes, a link as a picker over the notes in your vault (notes of the kind the field links
+  vault map names the field and the task type has it.
+- **Then** every other field of the type, in the schema's order, by its type: a list of choices
+  as boxes, a link as a picker over the notes in your vault (notes of the type the field links
   to first, and for a field that links to tasks, tasks still to do first), a list of words as
   its items, each removable, with a box to add more (Enter or a comma adds), and text, a
   number, a day or yes/no.
@@ -699,7 +700,7 @@ drawn as a chip when **Task chips in notes** is on.
 - **Any line with text** is taken: a checkbox, a bullet, a numbered item, a heading, plain text,
   and any of those inside a quote. What is in front of the text stays (indentation, quote marks,
   the list marker, the heading marks); the checkbox does not, since the chip has its own box.
-- **The title** is the line's text. `#tags` move to the task's `tags` when the task kind has a
+- **The title** is the line's text. `#tags` move to the task's `tags` when the task type has a
   `tags` list. Links in the line are written as the words they show, and listed in the task's
   body so the task still links to them (a Markdown link whole, with its address, and an address
   written out, which a file name can't hold). A ticked box
@@ -711,10 +712,10 @@ drawn as a chip when **Task chips in notes** is on.
   it is in, so one that would lead somewhere else from the task's folder (a relative address,
   a heading of the note the line was in) is written again for the task, as Obsidian would write
   it there. Every other link is left as typed.
-- **The note** goes in the task kind's folder under the title as its file name (characters a
+- **The note** goes in the task type's folder under the title as its file name (characters a
   file name can't hold become `-`). A title that is taken gets a number ("Call the buyer 2"),
   and a notice says so.
-- **Its fields** are the task kind's own, in the schema's order: every field with a default
+- **Its fields** are the task type's own, in the schema's order: every field with a default
   gets it (`$now` as the day or time in your configured time zone), required or not. The type
   key comes first, as Engine writes it. A task made over MCP with `create-node` holds the same
   fields (#842): Engine fills in every default too, and both read a default through one
@@ -724,22 +725,22 @@ drawn as a chip when **Task chips in notes** is on.
 
 The note is written inside Obsidian, so the command works when Engine can't be reached. What it
 needs from Engine, it keeps: the plugin stores its last read of the vault map, the type key, the
-task kind's schema and (for chips) the types your vault defines in `data.json`, uses that copy
+task type's schema and (for chips) the types your vault defines in `data.json`, uses that copy
 until a newer read lands, and drops it when the Engine address changes. Chips use the same copy,
 so after a restart with Engine unreachable they still know your status names. Until the plugin
 has connected once, and until the vault map and the type key it uses are this Engine's (read
 from it, or the kept copy), the command says so and makes nothing: a note written under a
-guessed type key would not be a task to Engine. A task kind whose schema names its files by a
+guessed type key would not be a task to Engine. A task type whose schema names its files by a
 template (`filename_template`, such as `{date} - {title}.md`) names the note by it, as
 `create-node` does (#845): the title, today in the vault's zone, and the task's own text fields.
 A template that needs a field the task has no value for is refused, naming the field.
 
-A task an AI caller makes with `create-node` gets every default the task kind has, as one
+A task an AI caller makes with `create-node` gets every default the task type has, as one
 made here does (#842): both read a default's date tokens (`$now`) with the same rule.
 
 ### The Tasks board
 
-**Create the Tasks board** saves one board named Tasks, with these views of your task kind,
+**Create the Tasks board** saves one board named Tasks, with these views of your task type,
 built from the vault map's names, and shows it in the Boards pane, opening the pane when it
 is closed. Run again, it shows the board it made. It is a board like any other: change its
 views, remove them, add your own. A board is Engine's, so this command needs Engine.
@@ -800,7 +801,7 @@ Not here, on purpose: recurring tasks, time tracking, a pomodoro timer, reminder
 tag, and parsing dates or contexts out of a converted line. The fields such a plugin wrote
 stay in your notes untouched.
 
-To switch over, once Engine has the vault-map change and your task kind's schema holds the
+To switch over, once Engine has the vault-map change and your task type's schema holds the
 defaults you want (a scheduled day of `$now`, for one):
 
 1. Name your task fields in the vault map: `taskProjectField`, `taskBlockedByField`,
@@ -818,7 +819,7 @@ defaults you want (a scheduled day of `$now`, for one):
 Reading view and rendered wiki previews (including embeds) show headings for known
 Engine section markers and inset paragraphs beginning **Existing wiki action
 (retained verbatim):**. This presentation uses existing `types: [wiki]` frontmatter
-(the wiki kind, `wikiType`, in Engine's vault map; when it is none nothing is presented)
+(the wiki type, `wikiType`, in Engine's vault map; when it is none nothing is presented)
 and renderer source context. It preserves prose, links, action text, order and stored
 Markdown; it makes no Engine or model calls and does not change freshness results.
 Source editing keeps the existing marker text. Headings are skipped for unknown,
@@ -834,7 +835,7 @@ callback/source-range behavior and theme compatibility still need a host check.
 | Path | Responsibility |
 | --- | --- |
 | `src/main.ts` | Plugin lifecycle, views, commands, pings, and model-management entrypoints |
-| `src/engine/` | MCP transport, typed clients, settings/catalog access, active-document scope, and what is known of Engine without waiting: the vault map, the type key, the task kind's schema, the types and their fields, and the copy of them kept across restarts |
+| `src/engine/` | MCP transport, typed clients, settings/catalog access, active-document scope, and what is known of Engine without waiting: the vault map, the type key, the task type's schema, the types and their fields, and the copy of them kept across restarts |
 | `src/chat/` | Chat view, in-process AI SDK transport, context assembly, persistence, and tool wiring |
 | `src/boards/` | Board view, composition, interpretation, persistence, note-following, and operations; the starter Tasks board (`tasks-board.ts`) |
 | `src/provenance/` | Current-note resolution and Obsidian sidebar integration for retained provenance |

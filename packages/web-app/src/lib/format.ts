@@ -62,23 +62,5 @@ export function tokens(n: number | null | undefined): string {
   return String(total);
 }
 
-/** "update-node" → what a person calls it. */
-const TOOL_WORDS: Record<string, string> = {
-  'create-node': 'Created', 'update-node': 'Changed', 'edit-note': 'Edited', 'delete-node': 'Deleted', 'batch-mutate': 'Changed several notes',
-  'merge-nodes': 'Merged', 'wiki-write': 'Wrote wiki page', 'create-schema': 'Added type', 'update-schema': 'Changed type', 'delete-schema': 'Removed type',
-  'create-global-field': 'Added field', 'update-global-field': 'Changed field', 'rename-global-field': 'Renamed field', 'delete-global-field': 'Removed field',
-  'recover-dates': 'Recovered dates', 'materialize-transcript': 'Made transcript note', 'archive-source': 'Archived recording', 'refresh-model-pricing': 'Refreshed model prices',
-};
-
-/** An undo record's description without the tool's name in front: `update-node: set 'x'` → `Changed: set 'x'`. */
-export function changeText(description: string, tool: string): string {
-  const said = TOOL_WORDS[tool];
-  if (!said) return description;
-  const rest = description.startsWith(`${tool}:`) ? description.slice(tool.length + 1).trim() : description;
-  const many = /^update-node query: updating (\d+) node/.exec(rest);
-  if (many) return `Changed ${counted(Number(many[1]), 'note')}`;
-  return rest ? `${said}: ${rest.replace(/ \([+~\-/\d]+ claims\)$/, '')}` : said;
-}
-
 /** A note's name from its path. */
 export const noteTitle = (path: string): string => path.split('/').pop()!.replace(/\.md$/, '');

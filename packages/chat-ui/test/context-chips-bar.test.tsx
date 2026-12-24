@@ -20,29 +20,37 @@ function setup(over: Record<string, unknown> = {}) {
 describe('ContextChipsBar', () => {
   afterEach(() => cleanup());
 
-  it('renders doc chip, board select, node chips, + add', () => {
-    setup();
-    // The doc chip shows the doc's NAME (basename, no .md) so it's clear what joins the context.
-    expect(screen.getByTitle('toggle document context').textContent).toBe('Doc');
-    expect(screen.getByLabelText('board context')).toBeTruthy();
-    expect(screen.getByText('Alpha')).toBeTruthy();
-    expect(screen.getByText('+ add')).toBeTruthy();
+  it('says in one line what the chat reads, each with a way out', () => {
+    const p = setup();
+    // The node's NAME (basename, no .md), so it is clear what joins the context.
+    expect(document.querySelector('.ctx-bar')!.textContent).toBe('DocNo boardBoard 1Alpha');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop sharing Doc with the chat' }));
+    expect(p.onToggleDoc).toHaveBeenCalled();
+    expect(screen.getByLabelText('Board the chat reads')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add a node' })).toBeTruthy();
+  });
+  it('offers to share a node it does not read', () => {
+    const p = setup({ chips: { ...CHIPS, doc: false } });
+    fireEvent.click(screen.getByRole('button', { name: 'Share Doc' }));
+    expect(p.onToggleDoc).toHaveBeenCalled();
+  });
+  it('has no board list where the node has no boards', () => {
+    setup({ boards: [], activeBoardId: undefined });
+    expect(screen.queryByLabelText('Board the chat reads')).toBeNull();
+  });
+  it('names the board the chat reads when no node is open', () => {
+    setup({ docPath: null });
+    expect((screen.getByLabelText('Board the chat reads') as HTMLSelectElement).value).toBe('b1');
   });
   it('× removes a node chip', () => {
     const p = setup();
-    fireEvent.click(screen.getByTitle('remove from context'));
+    fireEvent.click(screen.getByRole('button', { name: 'Take Alpha out of this chat' }));
     expect(p.onRemoveNode).toHaveBeenCalledWith('n1');
   });
   it('empty board select value fires onSelectBoard(null)', () => {
     const p = setup();
-    fireEvent.change(screen.getByLabelText('board context'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Board the chat reads'), { target: { value: '' } });
     expect(p.onSelectBoard).toHaveBeenCalledWith(null);
-  });
-  it('board-follow eye renders only when a handler is provided', () => {
-    setup();
-    expect(screen.queryByLabelText("follow active note's board")).toBeNull();
-    setup({ followBoard: true, onToggleFollowBoard: vi.fn() });
-    expect(screen.getByLabelText("follow active note's board")).toBeTruthy();
   });
   it('adding=true shows the picker and a pick calls onAddPick', async () => {
     const p = setup({ adding: true });
@@ -50,10 +58,12 @@ describe('ContextChipsBar', () => {
     fireEvent.click(screen.getByText('Beta'));
     expect(p.onAddPick).toHaveBeenCalledWith({ id: 'n2', title: 'Beta', type: 'note' });
   });
-  it('no docPath → unbound label, no doc chip or board select', () => {
-    setup({ docPath: null });
-    expect(screen.getByText('unbound conversation')).toBeTruthy();
-    expect(screen.queryByTitle('toggle document context')).toBeNull();
-    expect(screen.queryByLabelText('board context')).toBeNull();
+  it('without a note open, shows only what was added and the add button', () => {
+    setup({ docPath: null, boards: [], activeBoardId: undefined });
+    expect(document.querySelector('.ctx-bar')!.textContent).toBe('Alpha');
+    expect(screen.queryByLabelText('Board the chat reads')).toBeNull();
+    cleanup();
+    setup({ docPath: null, boards: [], activeBoardId: undefined, chips: { ...CHIPS, nodes: [] } });
+    expect(document.querySelector('.ctx-bar')!.textContent).toBe('Add a node');
   });
 });

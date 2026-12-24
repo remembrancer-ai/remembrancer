@@ -33,7 +33,7 @@ afterEach(cleanup);
 
 const SOURCE = { nodeId: 'source-input', title: 'Source', path: 'Source.md' };
 
-/** "Pages built from this note" as the wiki panel hosts it: "See what it was built from" shows that
+/** "Pages built from this node" as the wiki panel hosts it: "See what it was built from" shows that
  *  build in the panel, with the note's inputs highlighted and a way back (#545). */
 function Review({ call }: { call: CallFn }) {
   const [review, setReview] = useState<{ candidate: ImpactCandidate; namespace: string | null } | null>(null);
@@ -66,9 +66,9 @@ function Review({ call }: { call: CallFn }) {
   );
 }
 
-/** Open "Older builds that used it", as a click on its summary does. */
+/** Open "Older builds", as a click on its summary does. */
 async function openOlder() {
-  const older = screen.getByText('Older builds that used it').closest('details')!;
+  const older = screen.getByText('Older builds').closest('details')!;
   await act(async () => {
     older.open = true;
     fireEvent(older, new Event('toggle'));
@@ -143,9 +143,9 @@ it('shows an unknown candidate as uncertainty and inspects its exact revision', 
     impactOutput('revision-a', 'generated-home', 'comparison_unknown'),
   );
   expect(await screen.findByText("can't check")).toBeTruthy();
-  expect(screen.queryByText('note changed since')).toBeNull();
-  expect(screen.getByText(/Only builds with saved records are checked/)).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'See what it was built from' }));
+  expect(screen.queryByText('changed since')).toBeNull();
+  expect(screen.getByText(/isn’t necessarily wrong/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show its sources' }));
   expect(await screen.findByText('revision-a', { selector: 'code' })).toBeTruthy();
 });
 
@@ -158,11 +158,10 @@ it('continues a zero-result page before saying no page is behind', async () => {
     throw Error(`Unexpected tool ${request.name}`);
   };
   render(<Review call={call} />);
-  expect(await screen.findByText(/Nothing found yet/)).toBeTruthy();
-  expect(screen.queryByText(/No wiki page is behind/)).toBeNull();
+  expect(await screen.findByText(/None found so far/)).toBeTruthy();
+  expect(screen.queryByText(/Every page built from this is up to date/)).toBeNull();
   fireEvent.click(await screen.findByRole('button', { name: 'Keep checking' }));
-  expect(await screen.findByText('No wiki page is behind on this note.')).toBeTruthy();
-  expect(screen.getByText(/Checked 1000 recorded uses\.$/)).toBeTruthy();
+  expect(await screen.findByText('Every page built from this is up to date.')).toBeTruthy();
   expect(calls).toBe(2);
 });
 
@@ -180,12 +179,12 @@ it('says when no older build used an earlier version', async () => {
     throw Error(`Unexpected tool ${request.name}`);
   };
   render(<Review call={call} />);
-  await screen.findByText('note changed since');
-  expect(screen.queryByText(/No older build used/)).toBeNull();
+  await screen.findByText('changed since');
+  expect(screen.queryByText(/^None\.$/)).toBeNull();
 
   await openOlder();
   expect(
-    await screen.findByText('No older build used an earlier version of this note.'),
+    await screen.findByText('None.'),
   ).toBeTruthy();
 });
 
@@ -199,10 +198,10 @@ it('summarizes why a note needs review and preserves exact audit data in technic
   candidate.inputs_truncated = true;
   candidate.dependency_coverage = 'direct_with_opaque_components';
   renderSourceReview(candidate);
-  expect(await screen.findByText('1 wiki page is behind on this note')).toBeTruthy();
+  expect(await screen.findByText('1 page was built from an older version of this')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
-  expect(screen.getByText('note changed since')).toBeTruthy();
-  expect(screen.getByText(/used it as a correction/)).toBeTruthy();
+  expect(screen.getByText('changed since')).toBeTruthy();
+  expect(screen.getByText(/used as a correction/)).toBeTruthy();
   const details = screen.getByText('Technical details').closest('details') as HTMLDetailsElement;
   expect(details.open).toBe(false);
   fireEvent.click(screen.getByText('Technical details'));
@@ -211,10 +210,10 @@ it('summarizes why a note needs review and preserves exact audit data in technic
   expect(screen.getByText(/Created 2026-09-19/)).toBeTruthy();
   expect(screen.getByText(/Review snapshot 2026-09-20/)).toBeTruthy();
   expect(screen.getByText(/Read /)).toBeTruthy();
-  expect(screen.getByText('Role: Human correction')).toBeTruthy();
+  expect(screen.getByText('Role: Your correction')).toBeTruthy();
   expect(screen.getByText('Reason: captured digest differs')).toBeTruthy();
-  expect(screen.getByText(/Some matching source records were left out/)).toBeTruthy();
-  expect(screen.getByText(/Some recorded inputs cannot be checked individually/)).toBeTruthy();
+  expect(screen.getByText(/Some matching sources are not listed/)).toBeTruthy();
+  expect(screen.getByText(/Some of its sources can't be checked one by one/)).toBeTruthy();
 });
 
 it('keeps same-node revisions separate and keeps the raw node ID out of the title', async () => {
@@ -223,7 +222,7 @@ it('keeps same-node revisions separate and keeps the raw node ID out of the titl
     { hydrate: false },
   );
   const buttons = await screen.findAllByRole('button', {
-    name: 'See what it was built from',
+    name: 'Show its sources',
   });
   expect(buttons).toHaveLength(2);
   expect(screen.getAllByRole('button', { name: 'Untitled page' })).toHaveLength(2);
@@ -237,7 +236,7 @@ it('keeps same-node revisions separate and keeps the raw node ID out of the titl
 it('loads historical uses only on action', async () => {
   const impact = vi.fn();
   renderSourceReview(impactOutput(), { onImpact: impact });
-  await screen.findByText('note changed since');
+  await screen.findByText('changed since');
   expect(impact).toHaveBeenCalledTimes(1);
   await openOlder();
   await waitFor(() => expect(impact).toHaveBeenCalledTimes(2));
@@ -250,16 +249,16 @@ it('returns to loaded impact results and labels the reviewed source input', asyn
     onImpact: impact,
   });
   fireEvent.click(
-    await screen.findByRole('button', { name: 'See what it was built from' }),
+    await screen.findByRole('button', { name: 'Show its sources' }),
   );
-  expect(await screen.findByText('The note you came from.')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Show captured text' }));
+  expect(await screen.findByText('The node you came from.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show text' }));
   expect(
     await screen.findByText('<img src=x onerror=alert(1)>'),
   ).toBeTruthy();
   expect(container.querySelector('img')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Back to Source' }));
-  expect(await screen.findByRole('button', { name: 'See what it was built from' })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: 'Show its sources' })).toBeTruthy();
   // Back shows the note's section afresh, which reads its pages again (a free query).
   expect(impact).toHaveBeenCalledTimes(2);
 });
@@ -281,10 +280,10 @@ it('rejects a replacement vault before inspecting a loaded candidate', async () 
     throw Error(`Unexpected tool ${request.name}`);
   };
   render(<Review call={call} />);
-  const review = await screen.findByRole('button', { name: 'See what it was built from' });
+  const review = await screen.findByRole('button', { name: 'Show its sources' });
   vaultNamespace = 'replacement';
   fireEvent.click(review);
-  expect((await screen.findByRole('alert')).textContent).toMatch(/vault changed/i);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/serves another vault now/i);
   expect(wrongVaultReads).toBe(0);
 });
 
@@ -305,13 +304,13 @@ it('does not look for pages built from a note that could not be resolved', () =>
   expect(screen.getByRole('alert').textContent).toContain(
     'Current note could not be resolved',
   );
-  expect(screen.queryByRole('group', { name: 'Pages built from this note' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Pages built from this node' })).toBeNull();
   expect(call.mock.calls.map(([request]) => request.name)).not.toContain('find-affected-outputs');
 });
 
 it('describes an expected merge-source publication transition accurately', async () => {
   renderSourceReview(impactOutput('revision-merge', 'canonical-page', 'expected_self_transition'));
-  expect(await screen.findByText('This captured source changed as part of publishing this generation.')).toBeTruthy();
+  expect(await screen.findByText('This build itself changed it.')).toBeTruthy();
 });
 
 it('groups older builds by page and names a deleted page plainly', async () => {
@@ -343,22 +342,22 @@ it('groups older builds by page and names a deleted page plainly', async () => {
       ? Promise.resolve(env(inputPage(String(request.arguments.output_revision_id), 'generated-home')))
       : call(request);
   render(<Review call={inspect} />);
-  expect(await screen.findByText('No recorded build has used this note.')).toBeTruthy();
+  expect(await screen.findByText('No wiki page was built from this.')).toBeTruthy();
   await openOlder();
   expect(await screen.findByText(/3 builds,/)).toBeTruthy();
   expect(screen.getAllByRole('button', { name: 'Home' })).toHaveLength(1);
   expect(screen.getByText('A deleted page')).toBeTruthy();
   expect(screen.getByText('page deleted')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'See the newest one' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Show the newest' }));
   expect(await screen.findByText('night-3', { selector: 'code' })).toBeTruthy();
 });
 
 it('never lists the note\'s own page as behind on it (#787)', async () => {
   // A wiki page read its own earlier text; it is not behind on itself.
   renderSourceReview([impactOutput('revision-other', 'generated-home'), impactOutput('revision-self', SOURCE.nodeId)]);
-  expect(await screen.findByText('1 wiki page is behind on this note')).toBeTruthy();
+  expect(await screen.findByText('1 page was built from an older version of this')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
   cleanup();
   renderSourceReview(impactOutput('revision-self', SOURCE.nodeId));
-  expect(await screen.findByText('No wiki page is behind on this note.')).toBeTruthy();
+  expect(await screen.findByText('Every page built from this is up to date.')).toBeTruthy();
 });

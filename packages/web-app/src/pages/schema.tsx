@@ -9,6 +9,7 @@ import { TYPE_WORDS, useFieldNames } from '../schema/schema.js';
 import { TypeForm } from '../schema/type-dialogs.js';
 import { ofType, TypePage } from '../schema/type-page.js';
 import { Link } from '../ui/link.js';
+import { Head } from '../ui/head.js';
 import { Button, ButtonLink, Quiet, Tabs, Trouble } from '../ui/parts.js';
 
 /** Types, the fields they share, and the tags that could be either. */
@@ -25,9 +26,10 @@ export default function SchemaPage() {
   const row = types.find((type) => type.name === typeName);
   return (
     <div className="wa-page is-full">
-      <header className="wa-head"><h1>Schema</h1><span className="wa-dim">What kinds of note there are, and what each holds</span><span className="wa-spring" />
-        <ButtonLink icon="tag" to={href('schema', 'tags')}>Inline tags</ButtonLink><ButtonLink icon="sliders" to={href('settings', 'vault')}>Vault map</ButtonLink>
-        <Button icon="plus" look="outline" onClick={() => setAdding('field')}>New field…</Button><Button icon="plus" look="primary" onClick={() => setAdding('type')}>New type…</Button></header>
+      <Head title="Schema" note="Node types and their fields" actions={[
+        { label: 'Inline tags', icon: 'tag', to: href('schema', 'tags') }, { label: 'Vault map', icon: 'sliders', to: href('settings', 'vault') },
+        { label: 'New field…', icon: 'plus', look: 'outline', run: () => setAdding('field') }, { label: 'New type…', icon: 'plus', look: 'primary', run: () => setAdding('type') },
+      ]} />
       <div className="wa-split">
         <nav className="is-list wa-tree" aria-label="Types and fields">
           <Tabs label="List" value={list} onChange={setList} tabs={[{ id: 'types', label: 'Types' }, { id: 'fields', label: 'Fields' }]} />
@@ -37,10 +39,10 @@ export default function SchemaPage() {
           {fields.error && <Trouble retry={fields.reload}>{fields.error}</Trouble>}
         </nav>
         <div className="is-body">
-          {area === 'tags' ? <><div className="wa-bar"><strong>Inline tags</strong><span className="wa-dim">Tags in your notes’ text. Nothing reads them until they become a type or a value.</span></div><InlineTags /></>
+          {area === 'tags' ? <><div className="wa-bar"><strong>Inline tags</strong><span className="wa-dim">#tags in your notes. Convert one to a type or a field’s value to use it.</span></div><InlineTags /></>
             : area === 'field' ? <FieldPage key={name} name={name} onMoved={(next) => go(href('schema', 'field', next), { replace: true })} onGone={() => go(href('schema'), { replace: true })} />
-              : typeName === '' ? <Quiet>No types yet. A type says what kind of note something is, such as a meeting, and which fields it has.</Quiet>
-                : row && !row.has_schema ? <><Quiet>{count(row.node_count)} {row.node_count === 1 ? 'note says it is' : 'notes say they are'} “{typeName}”, but the type isn’t set up, so it has no fields and nothing is checked.</Quiet><div className="wa-actions is-start"><Button look="primary" onClick={() => setAdding('type')}>Set it up…</Button><ButtonLink look="outline" to={ofType(typeName)}>Its notes</ButtonLink></div></>
+              : typeName === '' ? <Quiet>No types yet. A type says what a node is, such as a meeting or a person, and which fields it has.</Quiet>
+                : row && !row.has_schema ? <><Quiet>{count(row.node_count)} {row.node_count === 1 ? 'node has' : 'nodes have'} the type “{typeName}”, but it isn’t set up yet, so it has no fields.</Quiet><div className="wa-actions is-start"><Button look="primary" onClick={() => setAdding('type')}>Set it up…</Button><ButtonLink look="outline" to={ofType(typeName)}>Show nodes</ButtonLink></div></>
                   : <TypePage key={typeName} name={typeName} onGone={() => go(href('schema'), { replace: true })} />}
         </div>
       </div>

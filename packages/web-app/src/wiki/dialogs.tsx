@@ -25,7 +25,7 @@ export function CreateTopicWikiFrom({ note, onClose }: { note: Subject; onClose:
   const close = closing(onClose);
   // One client for as long as the dialog is open: another would start it over, and drop a paid suggestion.
   const [api] = useState(() => ({ ...wikiClient.topic, note: async () => note }));
-  return <Dialog title="Create a topic wiki from this note" onClose={close}><div className="wa-form"><TopicWikiCreate api={api} noteTitle={note.title} noteRef={note.id} onClose={close} onOpenWiki={(title) => { close(); openNote({ title: `${title} Wiki` }); }} /></div></Dialog>;
+  return <Dialog title="Create a topic wiki" onClose={close}><div className="wa-form"><TopicWikiCreate api={api} noteTitle={note.title} noteRef={note.id} onClose={close} onOpenWiki={(title) => { close(); openNote({ title: `${title} Wiki` }); }} /></div></Dialog>;
 }
 
 export function BuildDossier({ note, onClose }: { note: Subject; onClose: () => void }) {
@@ -41,8 +41,8 @@ export function PickThen({ kind, having, onClose }: { kind: 'project-wiki' | 'do
   if (note) return kind === 'dossier' ? <BuildDossier note={note} onClose={onClose} /> : <CreateProjectWiki note={note} onClose={onClose} />;
   const kinds = kind === 'dossier' ? entityKinds(vault).filter((entity) => entity !== vault.projectType) : vault.projectType === null ? [] : [vault.projectType];
   const fits = (row: NodeRow): boolean => !having.has(row.id) && (kind !== 'dossier' || offersDossier(row.types, vault));
-  if (kinds.length === 0) return <Dialog title="Nothing to pick from" onClose={onClose}><div className="wa-form"><p>Settings/Vault.md names no kind of note for this.</p></div></Dialog>;
-  return <NotePicker title={kind === 'dossier' ? 'Whose dossier?' : 'Which project?'} placeholder={kind === 'dossier' ? 'A person or a company' : 'A project without a wiki'} kinds={kinds} only={fits} onPick={(row) => setNote({ id: row.id, title: row.title ?? row.file_path })} onClose={onClose} />;
+  if (kinds.length === 0) return <Dialog title="No type is set for this" onClose={onClose}><div className="wa-form"><p>Your vault map names no type for this. Set one under Settings, Vault map.</p></div></Dialog>;
+  return <NotePicker title={kind === 'dossier' ? 'Choose a person or company' : 'Choose a project'} placeholder={kind === 'dossier' ? 'A person or a company' : 'A project without a wiki'} kinds={kinds} only={fits} onPick={(row) => setNote({ id: row.id, title: row.title ?? row.file_path })} onClose={onClose} />;
 }
 
 /** A topic wiki on a subject the vault may know nothing about yet. */
@@ -56,7 +56,7 @@ export function NewTopicWiki({ onClose }: { onClose: () => void }) {
     event.preventDefault();
     void run(async () => {
       const { data } = await curator.run<{ created: boolean; outcome: string; detail?: string }>('create-or-update-wiki', { topic: topic.trim(), ...(brief.trim() ? { brief: brief.trim() } : {}), source, ...(source === 'vault+web' ? { cadence } : {}) });
-      say(data.created ? `Started the wiki “${topic.trim()}”. Its first build is ${data.outcome.replaceAll('_', ' ')}.` : `There is a wiki by that name already. Its settings were changed.`);
+      say(data.created ? `Building the wiki “${topic.trim()}”.` : `There was already a wiki called “${topic.trim()}”, so its settings were changed.`);
       dataChanged();
       onClose();
     });
@@ -65,10 +65,10 @@ export function NewTopicWiki({ onClose }: { onClose: () => void }) {
     <Dialog title="Create a topic wiki" onClose={onClose}>
       <form className="wa-form" onSubmit={submit}>
         <label><span>Topic</span><input className="wa-input" required value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="Vector databases" /></label>
-        <label><span>What it should cover</span><textarea className="wa-area" rows={2} value={brief} onChange={(event) => setBrief(event.target.value)} placeholder="A sentence or two" /></label>
-        <label><span>Written from</span><select className="wa-select" value={source} onChange={(event) => setSource(event.target.value as typeof source)}><option value="vault">Your notes</option><option value="vault+web">Your notes and the web</option></select></label>
-        {source === 'vault+web' && <label><span>Look at the web again every</span><select className="wa-select" value={cadence} onChange={(event) => setCadence(event.target.value)}><option value="24h">Day</option><option value="7d">Week</option><option value="2w">Two weeks</option></select></label>}
-        <p className="wa-dim">The first build starts at once and costs money, within the Curator’s daily cap.{source === 'vault+web' ? ' Words from the topic go to the search service.' : ''}</p>
+        <label><span>Description</span><textarea className="wa-area" rows={2} value={brief} onChange={(event) => setBrief(event.target.value)} placeholder="A sentence or two" /></label>
+        <label><span>Sources</span><select className="wa-select" value={source} onChange={(event) => setSource(event.target.value as typeof source)}><option value="vault">Your notes</option><option value="vault+web">Your notes and the web</option></select></label>
+        {source === 'vault+web' && <label><span>Check the web again every</span><select className="wa-select" value={cadence} onChange={(event) => setCadence(event.target.value)}><option value="24h">Day</option><option value="7d">Week</option><option value="2w">Two weeks</option></select></label>}
+        <p className="wa-dim">The first build starts now and uses today’s Curator budget.{source === 'vault+web' ? ' Words from the topic are sent to the search provider.' : ''}</p>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !topic.trim()}>{busy ? 'Creating…' : 'Create and build'}</Button></div>
       </form>
@@ -82,16 +82,16 @@ export function RequestPage({ wiki, onClose }: { wiki: string; onClose: () => vo
   const { busy, error, run } = useAction();
   const send = (mode: 'immediate' | 'next-run') => void run(async () => {
     await curator.run('request-wiki-page', { project: wiki, title: title.trim(), ...(brief.trim() ? { brief: brief.trim() } : {}), mode });
-    say(mode === 'immediate' ? `Building “${title.trim()}”. It shows here when it is done.` : `“${title.trim()}” is written at the next build.`);
+    say(mode === 'immediate' ? `Building “${title.trim()}”.` : `“${title.trim()}” will be written at the next build.`);
     dataChanged();
     onClose();
   });
   return (
     <Dialog title={`Request a page in ${wiki}`} onClose={onClose}>
       <form className="wa-form" onSubmit={(event) => { event.preventDefault(); send('next-run'); }}>
-        <label><span>Page</span><input className="wa-input" required value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Vendor options" /></label>
-        <label><span>What it is for</span><textarea className="wa-area" rows={2} value={brief} onChange={(event) => setBrief(event.target.value)} /></label>
-        <p className="wa-dim">A requested page is kept: a build never retires it by itself.</p>
+        <label><span>Title</span><input className="wa-input" required value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Vendor options" /></label>
+        <label><span>Description</span><textarea className="wa-area" rows={2} value={brief} onChange={(event) => setBrief(event.target.value)} /></label>
+        <p className="wa-dim">A page you ask for is never removed by a build.</p>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button look="outline" disabled={busy || !title.trim()} onClick={() => send('immediate')}>Build now</Button><Button submit look="primary" disabled={busy || !title.trim()}>At the next build</Button></div>
       </form>
@@ -103,9 +103,9 @@ export function AddCorrection({ wiki, onClose }: { wiki: string; onClose: () => 
   const [note, setNote] = useState('');
   const { busy, error, run } = useAction();
   return (
-    <Dialog title={`Correct ${wiki}`} onClose={onClose}>
-      <form className="wa-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await curator.run('add-wiki-correction', { project: wiki, note: note.trim() }); say('Correction added. Every build follows it until you resolve it.'); dataChanged(); onClose(); }); }}>
-        <label><span>What every build should know</span><textarea className="wa-area" rows={3} required value={note} onChange={(event) => setNote(event.target.value)} placeholder="Call it the cutover, not the migration day." /></label>
+    <Dialog title={`Add a correction to ${wiki}`} onClose={onClose}>
+      <form className="wa-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await curator.run('add-wiki-correction', { project: wiki, note: note.trim() }); say('Correction added. Every build follows it until you remove it.'); dataChanged(); onClose(); }); }}>
+        <label><span>Correction</span><textarea className="wa-area" rows={3} required value={note} onChange={(event) => setNote(event.target.value)} placeholder="Call it the cutover, not the migration day." /></label>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !note.trim()}>{busy ? 'Adding…' : 'Add correction'}</Button></div>
       </form>
@@ -120,21 +120,21 @@ export function StopKeeping({ wiki, dossierOf, onClose, onDone }: { wiki: string
     if (dossierOf) {
       const { data } = await curator.run<{ ok?: boolean; error?: { message?: string } }>('remove-dossier', { node_id: dossierOf, dry_run: false });
       if (data.ok === false) throw new Error(data.error?.message ?? 'The Curator did not remove it.');
-      say('Dossier removed. Undo it from What changed on Home.');
+      say('Dossier removed. You can undo this on Home.');
     } else {
       const { data } = await curator.run<{ ok?: boolean; error?: { message?: string } }>('remove-wiki', { topic: wiki });
       if (data.ok === false) throw new Error(data.error?.message ?? 'The Curator did not remove it.');
-      say(`“${wiki}” is no longer kept. Its pages are still in the vault.`);
+      say(`“${wiki}” is no longer a wiki. Its pages are still in your vault.`);
     }
     dataChanged();
     onDone();
   });
   return (
-    <Dialog title={dossierOf ? 'Remove this dossier?' : `Stop keeping “${wiki}”?`} onClose={onClose}>
+    <Dialog title={dossierOf ? 'Remove this dossier?' : `Remove the wiki “${wiki}”?`} onClose={onClose}>
       <div className="wa-form">
-        <p>{dossierOf ? 'Its page is deleted. The person’s or company’s own note and the memories stay.' : 'The Curator no longer builds it, and forgets its corrections, page requests and pause. The pages it wrote stay in the vault as notes.'}</p>
+        <p>{dossierOf ? 'This deletes the dossier page. The person or company and their memories stay.' : 'Its corrections and page requests are deleted, and it is no longer updated. Its pages stay in your vault.'}</p>
         {error && <Trouble>{error}</Trouble>}
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button look="danger" disabled={busy} onClick={stop}>{busy ? 'Removing…' : dossierOf ? 'Remove dossier' : 'Stop keeping it'}</Button></div>
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button look="danger" disabled={busy} onClick={stop}>{busy ? 'Removing…' : dossierOf ? 'Remove dossier' : 'Remove wiki'}</Button></div>
       </div>
     </Dialog>
   );

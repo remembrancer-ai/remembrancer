@@ -7,7 +7,7 @@ describe('tui', () => {
     expect(lines[0]).toBe(`●━━━━━━━━●━━━━━━━━◉${'────────○'.repeat(SETUP_STEPS.length - 3)}`);
     expect(lines[1]).toMatch(/^Computer Folder {3}Notes {4}AI keys/);
     expect(lines).toContain('Setup · Step 3 of 8');
-    expect(lines).toContain('Sort your notes into kinds');
+    expect(lines).toContain('Sort your notes into types');
   });
 
   it('drops the step names on a narrow terminal', () => {

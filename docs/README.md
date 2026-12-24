@@ -9,6 +9,7 @@ Current guidance for people and agents working in this repository.
 - Package READMEs and the nearest package `AGENTS.md` — package-specific behavior and commands.
 - [Memoranda: how memories work](memories-explained.md) — where memories come from, how the Engine keeps them, and who reads them, with a traced wiki build.
 - [Durable memory Markdown projection](memory-markdown-log.md) — current projection ownership and format.
+- [Words people read](words.md) — the word for each thing, and how to write a line of interface text.
 - [Model prompts](model-prompts.md) — every system prompt the suite sends to a model: its job, file, override key, output mode and eval.
 
 ## Records that may be absent

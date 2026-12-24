@@ -210,7 +210,7 @@ describe('previewTypeNotes', () => {
       notes: 4, already_asked: 0, types_offered: ['meeting', 'person'], model: MODEL, provider: 'fireworks', sample_asked: 3, moves_note: null,
     });
     // The settings folder is never typed, and the preview says a note was left out for it.
-    expect(preview.scope_note).toMatch(/^1 more untyped note\(s\) match but sit under a folder kept out of typing \(Settings: /);
+    expect(preview.scope_note).toMatch(/^Left out: 1 node in folders kept out of typing \(Settings\)\./);
     expect(preview.sample).toEqual([
       { id: 'n1', title: 'Note 1', path: 'Inbox/Note 1.md', type: 'meeting', reason: 'It reads like a meeting.' },
       { id: 'n2', title: 'Note 2', path: 'Inbox/Note 2.md', type: 'person', reason: 'It reads like a person.' },
@@ -287,7 +287,7 @@ describe('previewTypeNotes', () => {
   it('says so when the nightly sweep would re-file what a run types', async () => {
     const { deps } = setup(fiveNotes(), { config: { orgSweepEnabled: true, orgMovePaths: ['/', 'Inbox'] } as Partial<Config> });
     const { preview } = await previewTypeNotes(deps, { sample: 0 });
-    expect(preview.moves_note).toContain('moves a typed note that sits directly in the vault root, Inbox to its type\'s folder, up to 25 a night');
+    expect(preview.moves_note).toContain('a typed node directly in the vault root, Inbox goes to its type\'s folder, up to 25 a night');
   });
 
   it('uses the home model when no typing model is set, and names that setting when its key is missing', async () => {
@@ -312,7 +312,7 @@ describe('previewTypeNotes', () => {
     const failing: LlmClient = { structuredCall: async () => { throw Object.assign(new Error('model not found'), { status: 404 }); } };
     const failed = await previewTypeNotes(setup(fiveNotes(), { llm: failing }).deps, { sample: 2 });
     expect(failed.preview).toMatchObject({ sample: [], sample_asked: 2, sample_cost_usd: 0 });
-    expect(failed.preview.sample_note).toBe("The model call failed for 2 of the 2 sample notes. The Curator's log has the reason; check the orgSweepModel setting and its provider.");
+    expect(failed.preview.sample_note).toBe("The model call failed for 2 of the 2 sampled nodes. Check the orgSweepModel setting and its provider; the Curator's log has the reason.");
   });
 });
 
@@ -350,7 +350,7 @@ describe('a typing run', () => {
     // run that could only repeat the question does not start, and says why.
     const preview = (await previewTypeNotes(deps, {})).preview;
     expect(preview).toMatchObject({ notes: 0, already_asked: 1, sample: [], sample_note: null });
-    expect(preview.scope_note).toContain('1 more untyped note(s) match but were already asked this question (these types, this model) and are unchanged, so they are not asked again.');
+    expect(preview.scope_note).toContain('Left out: 1 node already tried with these types and this model, and unchanged since.');
     await expect(startTypeNotes(deps, { limitUsd: 1, trigger: 'on-demand' })).rejects.toMatchObject({
       code: 'NOTHING_TO_DO',
       message: 'No untyped note in scope is left to ask: 1 were already asked this question (these types, this model) and are unchanged. '
@@ -597,7 +597,7 @@ describe('typing and field filling together', () => {
     // Four calls at a fifth of a cent each.
     expect(runCeiling(deps)).toEqual({ daily_usd: 0.03, spent_today_usd: 0.008, remaining_usd: 0.02 });
     const filling = await call(makeFillFieldsHandler(deps), { action: 'start', fields: ['date'], limit_usd: 0.03 });
-    expect(filling).toMatchObject({ ok: false, error: { code: 'RUN_CEILING', message: expect.stringContaining('so this run may be given at most $0.02') } });
+    expect(filling).toMatchObject({ ok: false, error: { code: 'RUN_CEILING', message: expect.stringContaining('so this run can have at most $0.02') } });
     await expect(startTypeNotes(deps, { limitUsd: 0.03, trigger: 'on-demand' })).rejects.toMatchObject({ code: 'RUN_CEILING' });
   });
 
@@ -638,7 +638,7 @@ describe('the type-notes tool', () => {
     expect(preview).toMatchObject({
       ok: true, notes: 4, types_offered: ['meeting', 'person'], sample_asked: 4, estimated_cost_usd: 0.01,
       daily_cap_note: expect.stringContaining('paid from today\'s cap'),
-      run_ceiling_note: "$5.00 is left of today's ceiling for on-demand runs ($5.00, the curator setting runDailyBudgetCents). A run's limit must fit it.",
+      run_ceiling_note: "$5.00 is left of today's limit for all runs ($5.00, the curator setting runDailyBudgetCents). This run's limit can't be higher.",
       next: {
         tool: 'type-notes',
         arguments: { action: 'start', query: { path_prefix: 'Inbox/' }, types: ['meeting', 'person'], limit_usd: 0.05 },
@@ -687,7 +687,7 @@ describe('the --type-notes command', () => {
     expect(previewed.lines).toEqual([
       '4 untyped note(s) in scope; model accounts/fireworks/models/small on fireworks',
       '  types on offer: meeting',
-      expect.stringMatching(/^  1 more untyped note\(s\) match but sit under a folder kept out of typing/),
+      expect.stringMatching(/^  Left out: 1 node in folders kept out of typing/),
       '  sample "Note 1" (Inbox/Note 1.md): meeting; It reads like a meeting.',
       '  sample "Note 2" (Inbox/Note 2.md): no type; Nothing in the note says what it is.',
       '  sample "Note 3" (Inbox/Note 3.md): meeting; It reads like a meeting.',

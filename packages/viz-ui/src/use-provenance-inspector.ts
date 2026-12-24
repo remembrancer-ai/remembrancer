@@ -174,7 +174,7 @@ class InspectionReadError extends Error {
   }
 }
 const message = (error: unknown) =>
-  error instanceof Error ? error.message : 'Inspection read failed';
+  error instanceof Error ? error.message : 'The build records couldn’t be read';
 const erased = (error: unknown) =>
   /PROVENANCE_(REVOKED|UNAVAILABLE)/.test(message(error));
 
@@ -490,7 +490,7 @@ export function useProvenanceInspector({
         session.namespaceRejected = true;
         session.state.capability = 'error';
         session.state.capabilityError =
-          'Engine vault changed. Inspect the current note again.';
+          'The Engine serves another vault now. Open this again.';
         notify();
         return;
       }

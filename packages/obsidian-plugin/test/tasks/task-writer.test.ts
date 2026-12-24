@@ -19,13 +19,13 @@ function writerFor(vault: ReturnType<typeof fakeVault>, options: { schema?: Task
 }
 
 describe('TaskWriter.unavailable: why a task cannot be made (#814)', () => {
-  it('says nothing when the vault has a task kind with a known schema and no template', () => {
+  it('says nothing when the vault has a task type with a known schema and no template', () => {
     expect(writerFor(fakeVault()).writer.unavailable()).toBeNull();
   });
 
   it('names what is missing, and makes nothing', async () => {
     const cases: Array<[Parameters<typeof writerFor>[1], string]> = [
-      [{ settings: { ...VAULT, taskType: null } }, 'Your vault map names no task kind.'],
+      [{ settings: { ...VAULT, taskType: null } }, 'Your vault map names no task type.'],
       [{ schema: null }, 'Task tools need one connection to Engine first, to learn your task fields.'],
       // The schema is known but the vault map or the type key is still the plugin's default: a note
       // written now could carry the wrong type key, and Engine would not read it as a task.
@@ -43,7 +43,7 @@ describe('TaskWriter.unavailable: why a task cannot be made (#814)', () => {
 });
 
 describe('TaskWriter.create: a task note made inside Obsidian', () => {
-  it("writes the note in the kind's folder, making the folder, with the schema's defaults and the body", async () => {
+  it("writes the note in the type's folder, making the folder, with the schema's defaults and the body", async () => {
     const vault = fakeVault();
     const { writer, notify } = writerFor(vault, { schema: { ...TASK_SCHEMA, directory: 'Work/Tasks' } });
     const created = await writer.create({ title: 'Call the buyer', fields: { project: ['Project Alpha'] }, body: 'Bring the contract.' });
@@ -58,7 +58,7 @@ describe('TaskWriter.create: a task note made inside Obsidian', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it("uses Engine's type key, the vault's task kind, and the vault root when the kind has no folder", async () => {
+  it("uses Engine's type key, the vault's task type, and the vault root when the type has no folder", async () => {
     const vault = fakeVault();
     const { writer } = writerFor(vault, {
       typeKey: 'kind', settings: { ...VAULT, taskType: 'todo' }, schema: { ...TASK_SCHEMA, type: 'todo', directory: null },
@@ -79,7 +79,7 @@ describe('TaskWriter.create: a task note made inside Obsidian', () => {
     expect(vault.app.vault.create).toHaveBeenCalledTimes(1);
   });
 
-  it("names the file by the kind's template, as create-node does (#845)", async () => {
+  it("names the file by the type's template, as create-node does (#845)", async () => {
     const vault = fakeVault({}, ['Tasks']);
     const { writer, notify } = writerFor(vault, { schema: { ...TASK_SCHEMA, filenameTemplate: '{date} - {title}.md' } });
     expect(writer.unavailable()).toBeNull();
@@ -206,7 +206,7 @@ describe('TaskWriter.update: an edit to a task note (#814)', () => {
     expect(none.notes.get('Tasks/Call the buyer.md')).toBe(NOTE);
   });
 
-  it('checks the kind again as the fields are written', async () => {
+  it('checks the type again as the fields are written', async () => {
     // Still a task at the check, a plain note by the time Obsidian hands the frontmatter over.
     const { vault, writer, notify, file, seen } = setup();
     vault.app.fileManager.processFrontMatter.mockImplementationOnce(async (_file: unknown, fn: (frontmatter: Record<string, unknown>) => void) => {
@@ -216,7 +216,7 @@ describe('TaskWriter.update: an edit to a task note (#814)', () => {
     expect(notify).toHaveBeenCalledWith('“Call the buyer” is not a task any more. Nothing was saved.');
   });
 
-  it('checks the kind again as the text is written, and before a rename that follows a write', async () => {
+  it('checks the type again as the text is written, and before a rename that follows a write', async () => {
     const plain = (text: string) => text.replace('  - task', '  - note');
     // Still a task when the edit begins, a plain note by the time Obsidian hands the text over.
     const text = setup();
@@ -437,7 +437,7 @@ describe('the writer completes a status change with the completed day (#841)', (
     expect(unnamed.held()).toEqual({ types: ['task'], status: 'done' });
   });
 
-  it('a default the kind has for the completed day is no day the caller chose: a task made done still gets today', async () => {
+  it('a default the type has for the completed day is no day the caller chose: a task made done still gets today', async () => {
     // Judged on what the caller gave, before defaults, as Engine judges a create-node.
     const schema: TaskSchema = { ...TASK_SCHEMA, fields: TASK_SCHEMA.fields.map(field => field.name === 'completedDate' ? { ...field, defaultValue: '2000-01-01' } : field) };
     const make = async (fields: Record<string, unknown>) => {

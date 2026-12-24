@@ -20,12 +20,12 @@ function Sync() {
   const read = useTool<{ rows: SyncRow[]; truncated: boolean }>(engine, 'query-sync-log', { limit, sort_order: 'desc', events: Object.keys(EVENTS) }, { pollMs: 10_000 });
   return (
     <>
-      <div className="wa-bar"><input className="wa-input" type="search" aria-label="Find a file" placeholder="Find a file" value={find} onChange={(event) => setFind(event.target.value)} /><span className="wa-dim">What was read from and written to the vault’s files in the last day or so</span></div>
+      <div className="wa-bar"><input className="wa-input" type="search" aria-label="Find a file" placeholder="Find a file" value={find} onChange={(event) => setFind(event.target.value)} /><span className="wa-dim">Files read and written in about the last day</span></div>
       <Shown read={read} empty={(data) => data.rows.length === 0 && 'Nothing yet.'}>{(data) => {
         const rows = data.rows.filter((row) => row.file_path.toLowerCase().includes(find.trim().toLowerCase()));
         return (
           <>
-            <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>File</th><th>What happened</th><th>By</th><th>When</th></tr></thead><tbody>
+            <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>File</th><th>Event</th><th>By</th><th>When</th></tr></thead><tbody>
               {rows.map((row, i) => <tr key={`${row.timestamp}:${i}`}><td title={row.file_path}>{noteTitle(row.file_path)}<span className="wa-faint"> · {row.file_path.split('/').slice(0, -1).join('/') || 'top folder'}</span></td><td>{EVENTS[row.event] ?? plain(row.event)}</td><td className="wa-dim">{SOURCES[row.source] ?? row.source}</td><td className="wa-dim is-short" title={timeText(row.time)}>{ago(row.time)}</td></tr>)}
             </tbody></table></div>
             {data.truncated && limit < 1000 && <div className="wa-actions is-start wa-hits-foot"><Button look="outline" onClick={() => setLimit(1000)}>Show up to 1,000</Button></div>}
@@ -43,12 +43,12 @@ export function editWords({ event_type: event, details }: Pick<EditRow, 'event_t
   const field = typeof details['field'] === 'string' ? details['field'] : 'A field';
   switch (event) {
     case 'value-coerced': return `${field}: ${show(details['original_value'])} read as ${show(details['coerced_value'])}`;
-    case 'value-rejected': return `${field}: ${show(details['rejected_value'])} doesn’t fit the field, so it holds ${show(details['retained_value'])}`;
+    case 'value-rejected': return `${field}: ${show(details['rejected_value'])} doesn’t fit the field, so it stays ${show(details['retained_value'])}`;
     case 'value-removed': return `${field}: ${show(details['removed_value'])} taken out`;
-    case 'field-defaulted': return `${field}: given its default, ${show(details['default_value'])}`;
+    case 'field-defaulted': return `${field}: set to its default, ${show(details['default_value'])}`;
     case 'fields-orphaned': return `No longer part of its type: ${show(details['orphaned_fields'])}`;
     case 'merge-conflict': return `${field}: two of its types disagree`;
-    case 'bulk-mutate': return 'Changed with other notes';
+    case 'bulk-mutate': return 'Changed with other nodes';
     default: return plain(event);
   }
 }
@@ -62,11 +62,11 @@ function Adjusted() {
   const titleOf = new Map((notes.data?.nodes ?? []).map((note) => [note.id, note.title ?? note.file_path]));
   return (
     <>
-      <div className="wa-bar"><span className="wa-dim">Values a type or field changed, refused or took out while a note was saved</span></div>
-      <Shown read={read} empty={(data) => data.rows.length === 0 && 'Every value was kept as it was given.'}>{(data) => (
+      <div className="wa-bar"><span className="wa-dim">Values changed, refused or removed when a node was saved</span></div>
+      <Shown read={read} empty={(data) => data.rows.length === 0 && 'No values were adjusted.'}>{(data) => (
         <>
-          <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Note</th><th>What was done</th><th>When</th></tr></thead><tbody>
-            {data.rows.map((row) => <tr key={row.id}><td>{row.node_id && titleOf.has(row.node_id) ? <Link className="wa-link" to={noteHref({ nodeId: row.node_id })}>{titleOf.get(row.node_id)}</Link> : <span className="wa-dim">{notes.data || !row.node_id ? 'A note that is gone' : 'A note'}</span>}</td><td>{editWords(row)}</td><td className="wa-dim is-short" title={timeText(row.time)}>{ago(row.time)}</td></tr>)}
+          <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Node</th><th>Change</th><th>When</th></tr></thead><tbody>
+            {data.rows.map((row) => <tr key={row.id}><td>{row.node_id && titleOf.has(row.node_id) ? <Link className="wa-link" to={noteHref({ nodeId: row.node_id })}>{titleOf.get(row.node_id)}</Link> : <span className="wa-dim">{notes.data || !row.node_id ? 'Deleted node' : 'A node'}</span>}</td><td>{editWords(row)}</td><td className="wa-dim is-short" title={timeText(row.time)}>{ago(row.time)}</td></tr>)}
           </tbody></table></div>
           {data.truncated && limit < 1000 && <div className="wa-actions is-start wa-hits-foot"><Button look="outline" onClick={() => setLimit(1000)}>Show up to {count(1000)}</Button></div>}
         </>

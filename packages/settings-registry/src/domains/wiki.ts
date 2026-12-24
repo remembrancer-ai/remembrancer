@@ -18,12 +18,12 @@ const days = (key: string, dflt: number, description: string): SettingDescriptor
   ({ key, domain: 'wiki', type: { kind: 'int', min: 1, max: 3650 }, default: dflt, reload: 'next-use', description });
 
 export const WIKI_DESCRIPTORS: SettingDescriptor[] = [
-  n('subpageCap', 20, 'Maximum sub-pages listed on a wiki home.'),
-  n('liveTaskGroupCap', 8, 'Maximum tasks rendered per live task group.'),
-  n('liveRelatedCap', 12, 'Maximum entries in live related sections.'),
+  n('subpageCap', 20, 'Most pages listed on a wiki\'s home.'),
+  n('liveTaskGroupCap', 8, 'Most tasks shown in each group of tasks on a wiki page.'),
+  n('liveRelatedCap', 12, 'Most nodes shown in each list of related nodes.'),
   { key: 'renderRelatedLive', domain: 'wiki', type: { kind: 'bool' }, default: true, reload: 'next-use',
-    description: 'Render live related sections on wiki pages.' },
-  days('staleDays', 30, 'Days without a change after which a project\'s notes and tasks count as stale.'),
-  days('upcomingDays', 14, 'Days ahead, counting from today, in which an open task\'s due date makes it upcoming. Today is the date in Curator\'s tz setting, else the Engine host\'s zone.'),
-  days('recentDays', 7, 'Days back in which a finished task counts as recently done and a changed note counts toward recent activity.'),
+    description: 'Shows lists of related nodes on wiki pages.' },
+  days('staleDays', 30, 'A project\'s nodes and tasks count as stale after this many days without a change.'),
+  days('upcomingDays', 14, 'An open task due within this many days counts as upcoming.'),
+  days('recentDays', 7, 'A finished task or a changed node counts as recent for this many days.'),
 ];

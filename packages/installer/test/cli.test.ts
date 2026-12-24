@@ -87,7 +87,7 @@ describe('runCli plan', () => {
     expect(output.stderr).toContain('Remembrancer Installer · practice run');
   });
 
-  it('plans an empty folder with every kind none', async () => {
+  it('plans an empty folder with every type none', async () => {
     const vault = await makeTree({});
     const output = capture();
 
@@ -177,13 +177,13 @@ describe('runCli plan', () => {
     ]);
   });
 
-  it('does not ask the journal kind again in the Curator step after the map settled it', async () => {
+  it('does not ask the journal type again in the Curator step after the map settled it', async () => {
     const vault = await makeTree({ 'Projects/A.md': fm({ types: 'project' }) });
     const { asked, notes } = await interactivePlan(vault, 'providers.anthropic');
 
     expect(asked).toContain('curator.daily_budget_cents');
     expect(asked).not.toContain('curator.journal_type');
-    expect(notes.join('\n')).toContain('  Curator\'s journal: note (a new kind; Curator creates it when it first writes)');
+    expect(notes.join('\n')).toContain('  Curator\'s journal: note (a new type; Curator creates it when it first writes)');
   });
 });
 

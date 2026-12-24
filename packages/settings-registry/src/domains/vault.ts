@@ -40,24 +40,17 @@ export interface VaultSettings {
 export type VaultKey = keyof VaultSettings;
 
 const D = 'vault' as const;
-const NONE = 'Empty = none:';
 const name = (key: VaultKey, dflt: string, description: string): SettingDescriptor =>
-  ({ key, domain: D, type: { kind: 'string', nonEmpty: true, nullable: true }, default: dflt, reload: 'next-use',
-     description: `${description} ${NONE} ${offText(key)}` });
+  ({ key, domain: D, type: { kind: 'string', nonEmpty: true, nullable: true }, default: dflt, reload: 'next-use', description });
 /** A field name with no default: none until the vault names it. */
 const unset = (key: VaultKey, description: string): SettingDescriptor =>
-  ({ key, domain: D, type: { kind: 'string', nonEmpty: true, nullable: true }, default: null, reload: 'next-use',
-     description: `${description} ${NONE} ${offText(key)}` });
+  ({ key, domain: D, type: { kind: 'string', nonEmpty: true, nullable: true }, default: null, reload: 'next-use', description });
 const list = (key: VaultKey, dflt: string[], description: string): SettingDescriptor =>
   ({ key, domain: D, type: { kind: 'string-list' }, default: dflt, reload: 'next-use', description });
 const value = (key: VaultKey, dflt: string, description: string): SettingDescriptor =>
   ({ key, domain: D, type: { kind: 'string', nonEmpty: true }, default: dflt, reload: 'next-use', description });
 const folder = (key: VaultKey, dflt: string, description: string): SettingDescriptor =>
   ({ key, domain: D, type: { kind: 'string', nonEmpty: true }, default: dflt, reload: 'next-use', description });
-
-function offText(key: VaultKey): string {
-  return VAULT_KIND_KEYS.includes(key) ? 'no note is treated as this kind.' : 'nothing reads or writes this field.';
-}
 
 /**
  * The kinds whose notes memories can be about (#554): the vault map's `entityTypes` when it is
@@ -92,53 +85,53 @@ export const VAULT_SELF_CREATED_KEYS: readonly VaultKey[] = [
 
 export const VAULT_DESCRIPTORS: SettingDescriptor[] = [
   // --- Kinds of notes ---
-  name('projectType', 'project', 'Kind (type) of a project note. Project wikis, project evidence and memory filing read it.'),
-  name('taskType', 'task', 'Kind of a task note. Wiki task groups read it.'),
-  name('meetingType', 'meeting', 'Kind of a meeting note. Wiki meeting evidence reads it.'),
-  name('personType', 'person', 'Kind of a person note. Wiki contacts read it.'),
-  name('companyType', 'company', 'Kind of a company note. Wiki contacts read it.'),
-  name('journalType', 'note', 'Kind of the notes Curator writes itself: its journal and the notes it captures from chats.'),
-  name('topicType', 'topic', 'Kind of the topic notes topic wikis are built on.'),
-  name('wikiType', 'wiki', 'Kind of the wiki pages Engine writes.'),
-  name('transcriptType', 'transcript', 'Kind of the transcript notes Engine makes from recordings.'),
-  name('dailyNoteType', 'daily-note', 'Kind of a daily note. Search ranks daily notes, like meetings and transcripts, a little below other notes that match a question as well.'),
+  name('projectType', 'project', 'Nodes of this type count as projects.'),
+  name('taskType', 'task', 'Nodes of this type count as tasks.'),
+  name('meetingType', 'meeting', 'Nodes of this type count as meetings.'),
+  name('personType', 'person', 'Nodes of this type count as people.'),
+  name('companyType', 'company', 'Nodes of this type count as companies.'),
+  name('journalType', 'note', 'The Curator gives this type to its journal and to the notes it makes from chats.'),
+  name('topicType', 'topic', 'Topic wikis are built on nodes of this type.'),
+  name('wikiType', 'wiki', 'The Engine gives this type to wiki pages.'),
+  name('transcriptType', 'transcript', 'The Engine gives this type to nodes made from recordings.'),
+  name('dailyNoteType', 'daily-note', 'Nodes of this type count as daily notes.'),
   { key: 'ownerNote', domain: D, type: { kind: 'string', nonEmpty: true, nullable: true }, default: null, reload: 'next-use',
-    description: 'Your own person note, by its title (e.g. Dana Whitfield). Memories are yours, so you are left out of their subjects: a sweep, a tool or the subject backfill never links a memory to this note; you still can, in the memory note. Empty = none set.' },
+    description: 'The person node that is you, by its title, such as Dana Whitfield.' },
   { key: 'entityTypes', domain: D, type: { kind: 'string-list', nullable: true }, default: null, reload: 'next-use',
-    description: 'Kinds whose notes memories can be about: a memory\'s subjects link only to notes of these kinds. Empty = the person, company and project kinds above. To add a kind (a pet, a vehicle, a product), list every kind, e.g. [person, company, project, pet]. [] = none: no memory links to a note.' },
+    description: 'Memories can be about nodes of these types. Empty means people, companies and projects.' },
   // --- Fields ---
-  name('dueField', 'due', 'Field holding a task\'s due date.'),
-  name('dateField', 'date', 'Field holding a meeting\'s or note\'s date.'),
-  name('peopleField', 'people involved', 'Field linking a note to people.'),
-  name('companyField', 'company', 'Field linking a note to a company.'),
-  name('priorityField', 'priority', 'Field holding a task\'s priority.'),
-  name('scheduledField', 'scheduled', 'Field holding the date a task is scheduled for.'),
-  name('wikiFlagField', 'wiki', 'Field a project note sets to true to ask Curator for a project wiki.'),
+  name('dueField', 'due', 'The day a task is due.'),
+  name('dateField', 'date', 'The day of a meeting or another node.'),
+  name('peopleField', 'people involved', 'Links a node to people.'),
+  name('companyField', 'company', 'Links a node to a company.'),
+  name('priorityField', 'priority', 'A task\'s priority.'),
+  name('scheduledField', 'scheduled', 'The day a task is planned for.'),
+  name('wikiFlagField', 'wiki', 'A project with true in this field gets a wiki.'),
   // --- Status meaning: projects ---
-  name('projectStatusField', 'status', 'Field holding a project\'s status.'),
-  list('projectActiveStatuses', ['open', 'in-progress'], 'Project statuses that count as active. Curator\'s nightly sweep curates the wikis of these projects.'),
-  list('projectDoneStatuses', ['done'], 'Project statuses that count as done.'),
-  list('projectBlockedStatuses', ['blocked'], 'Project statuses that count as blocked.'),
-  list('projectBacklogStatuses', ['backlog'], 'Project statuses that count as backlog.'),
-  list('projectIgnoredStatuses', ['dropped'], 'Project statuses that are ignored (dropped work).'),
+  name('projectStatusField', 'status', 'A project\'s status.'),
+  list('projectActiveStatuses', ['open', 'in-progress'], 'Projects with these statuses are active. The nightly run keeps their wikis up to date.'),
+  list('projectDoneStatuses', ['done'], 'Projects with these statuses are finished.'),
+  list('projectBlockedStatuses', ['blocked'], 'Projects with these statuses are blocked.'),
+  list('projectBacklogStatuses', ['backlog'], 'Projects with these statuses are in the backlog.'),
+  list('projectIgnoredStatuses', ['dropped'], 'Projects with these statuses are ignored, as dropped work.'),
   // --- Status meaning: tasks ---
-  name('taskStatusField', 'status', 'Field holding a task\'s status.'),
-  list('taskActiveStatuses', ['open', 'in-progress'], 'Task statuses that count as open work.'),
-  list('taskDoneStatuses', ['done'], 'Task statuses that count as done.'),
-  list('taskBlockedStatuses', ['blocked'], 'Task statuses that count as blocked.'),
-  list('taskBacklogStatuses', ['backlog'], 'Task statuses that count as backlog.'),
-  list('taskIgnoredStatuses', ['dropped'], 'Task statuses left out of wiki task groups.'),
-  value('taskTickStatus', 'done', 'Status value written when a task is ticked off in a list.'),
-  value('taskUntickStatus', 'open', 'Status value written when a ticked task is unticked.'),
+  name('taskStatusField', 'status', 'A task\'s status.'),
+  list('taskActiveStatuses', ['open', 'in-progress'], 'Tasks with these statuses are open work.'),
+  list('taskDoneStatuses', ['done'], 'Tasks with these statuses are finished.'),
+  list('taskBlockedStatuses', ['blocked'], 'Tasks with these statuses are blocked.'),
+  list('taskBacklogStatuses', ['backlog'], 'Tasks with these statuses are in the backlog.'),
+  list('taskIgnoredStatuses', ['dropped'], 'Tasks with these statuses are left out of wikis.'),
+  value('taskTickStatus', 'done', 'A task gets this status when you tick it.'),
+  value('taskUntickStatus', 'open', 'A task gets this status when you untick it.'),
   // --- More task fields (#814): none until named ---
-  unset('taskProjectField', 'Field linking a task to its project, or to the task it is part of. The Obsidian plugin\'s task panel lists a note\'s tasks by it.'),
-  unset('taskBlockedByField', 'Field listing the tasks that must be done before this one. A task chip\'s blocked mark and the task panel read it.'),
-  unset('taskCompletedField', 'Field holding the day a task was completed. Ticking a task writes today there, and unticking it removes the day.'),
+  unset('taskProjectField', 'Links a task to its project, or to the task it is part of.'),
+  unset('taskBlockedByField', 'The tasks that must be done before this one.'),
+  unset('taskCompletedField', 'The day a task was completed. Ticking a task fills it in, and unticking empties it.'),
   // --- Folders ---
-  folder('wikiDir', 'Wikis', 'Folder where Engine writes wiki pages, and where Curator keeps its monthly journal note.'),
+  folder('wikiDir', 'Wikis', 'Wiki pages and the Curator\'s journal are kept in this folder.'),
   { key: 'topicDir', domain: D, type: { kind: 'string', nonEmpty: true, nullable: true }, default: null, reload: 'next-use',
-    description: 'Folder for the topic notes that topic wikis are built on. Empty = the topic kind\'s own folder (Topics/ when Curator creates the kind). Applies to topics created after a change; existing topic notes stay where they are.' },
-  folder('transcriptDir', 'Transcripts', 'Folder for transcript notes.'),
+    description: 'The nodes topic wikis are built on are kept in this folder. Empty uses the topic type\'s own folder.' },
+  folder('transcriptDir', 'Transcripts', 'Nodes made from recordings are kept in this folder.'),
 ];
 
 /** An older key that still reads and writes one vault key. */

@@ -117,7 +117,7 @@ export function Composer({ disabled, streaming, capped, searchNodes, onSend, onS
         <textarea
           ref={taRef}
           value={text}
-          placeholder="Ask the vault…"
+          placeholder="Ask about your vault…"
           onChange={onChange}
           onKeyDown={onKeyDown}
         />
@@ -130,9 +130,9 @@ export function Composer({ disabled, streaming, capped, searchNodes, onSend, onS
             </span>
           )}
           <span className="sigils">
-            <span><b>@</b>node</span>
+            <span><b>@</b> to add a node</span>
           </span>
-          <span className="hint"><kbd>↵</kbd> send</span>
+          <span className="hint"><kbd>↵</kbd> to send</span>
           <span className="actions">
             {capped && !streaming && <button className="pillbtn" onClick={() => onSend('Continue.')}>continue?</button>}
             {streaming

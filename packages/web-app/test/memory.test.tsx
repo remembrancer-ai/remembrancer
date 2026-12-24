@@ -4,8 +4,9 @@ import { factDay } from '../src/lib/format.js';
 import { curator, engine, ToolError } from '../src/lib/server.js';
 import { VaultProvider } from '../src/lib/vault.js';
 import { MemoryDetails } from '../src/memory/details.js';
-import { reasonText, standing, subjectArgs } from '../src/memory/memory.js';
-import { listArgs } from '../src/pages/memory.js';
+import { marks, reasonText, standing, subjectArgs } from '../src/memory/memory.js';
+import { TidyUp } from '../src/memory/tidy-up.js';
+import MemoryPage, { filtersOn, listArgs } from '../src/pages/memory.js';
 import { chosenQuery } from '../src/runs/scope.js';
 import { RunDialog } from '../src/runs/run-dialog.js';
 
@@ -23,6 +24,12 @@ describe('a memory in words', () => {
     expect(standing({ ...base, expired_at: 'x', superseded_by: 4 }, now).text).toBe('Replaced');
     expect(standing({ ...base, expired_at: 'x', expire_reason: 'deleted' }, now).text).toBe('Retired');
     expect(reasonText('duplicate-of:9')).toBe('it repeated another memory');
+  });
+
+  it('marks in a list only what sets a memory apart', () => {
+    expect(marks(base, now)).toEqual([]);
+    expect(marks({ ...base, always_show: true, open_question: { since: '', says: '' } }, now).map((mark) => mark.text)).toEqual(['Needs your answer', 'Always shown']);
+    expect(marks({ ...base, invalid_at: '2026-12-05T00:00:00.000Z' }, now).map((mark) => mark.text)).toEqual(['Was true until Dec 5']);
   });
 
   it('keeps a day a day, whatever the time zone', () => {
@@ -49,6 +56,15 @@ describe('what the owner said', () => {
     return calls;
   };
 
+  it('can be closed when it could not be read', async () => {
+    vi.spyOn(engine, 'run').mockImplementation(async (name) => { if (name === 'get-memory') throw new ToolError('NOT_FOUND', 'No memory 1.'); return { data: {} as never, warnings: [] }; });
+    const onClose = vi.fn();
+    render(<VaultProvider session={{ signedIn: true, curator: false, providers: [] }}><MemoryDetails id={1} onShow={() => {}} onClose={onClose} /></VaultProvider>);
+    await screen.findByText('No memory 1.');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('shows it, and nothing to settle when no source disagrees', async () => {
     show({});
     expect(await screen.findByText(/You corrected it on .*“It is Lee”/)).toBeTruthy();
@@ -73,7 +89,7 @@ describe('what the owner said', () => {
 
   it('asks whether an ended one is over', async () => {
     const calls = show({ invalid_at: '2026-12-09T00:00:00.000Z', open_question: { since: word.at, says: 'It still runs' } });
-    fireEvent.click(await screen.findByText('It is still true'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Still true' }));
     await waitFor(() => expect(calls.find(([name]) => name === 'expire-memory')?.[1]).toEqual({ id: 1, reason: 'reactivated', reactivate: true }));
   });
 });
@@ -90,7 +106,7 @@ describe('where it came from', () => {
     expect(await screen.findByText('“Dana runs the pilot” (Lee Park)')).toBeTruthy();
     expect(screen.getByText('Standup')).toBeTruthy();
     expect(screen.getByText('“Dana has the pilot”')).toBeTruthy();
-    expect(screen.getByText('A note that is gone')).toBeTruthy();
+    expect(screen.getByText('Deleted node')).toBeTruthy();
   });
 });
 
@@ -100,7 +116,7 @@ describe('what every chat sees', () => {
     vi.spyOn(engine, 'run').mockImplementation(async (name, args) => { calls.push([name, args]); return { data: (name === 'query-nodes' ? { nodes: [] } : name === 'get-settings' ? {} : { ...base, lineage: [], history: [] }) as never, warnings: [] }; });
     render(<VaultProvider session={{ signedIn: true, curator: false, providers: [] }}><MemoryDetails id={1} onShow={() => {}} onClose={() => {}} /></VaultProvider>);
     fireEvent.click(await screen.findByLabelText('More'));
-    fireEvent.click(await screen.findByText('Always show it to chats'));
+    fireEvent.click(await screen.findByText('Show it to every chat'));
     await waitFor(() => expect(calls.find(([name]) => name === 'update-memory')?.[1]).toEqual({ id: 1, always_show: true }));
     expect(listArgs(new URLSearchParams('always=1'))).toEqual({ always_show: true });
   });
@@ -114,9 +130,9 @@ describe('a paid run', () => {
     vi.spyOn(curator, 'run').mockImplementation(async (_, args) => { calls.push(args as object); const { sample, action } = args as { sample?: number; action?: string }; return { data: (action === 'start' ? { started: true } : answer(sample!)) as never, warnings: [] }; });
     const closed = vi.fn();
     render(<RunDialog job="extract-memories" args={chosenQuery({ kind: 'meeting', folder: '/Work/' })} onClose={closed} />);
-    expect(await screen.findByText(/in scope/)).toBeTruthy();
+    expect(await screen.findByText(/to read, with/)).toBeTruthy();
     expect(screen.queryByText(/Run it/)).toBeNull();
-    fireEvent.click(screen.getByText('Try it on 5 first'));
+    fireEvent.click(screen.getByText('Try 5 first'));
     expect(await screen.findByText('The pilot opens in May.')).toBeTruthy();
     expect(screen.getByText('$0.20')).toBeTruthy();
     fireEvent.click(screen.getByText('Run it, up to $0.30'));
@@ -128,8 +144,8 @@ describe('a paid run', () => {
   it('says so when another run is in the way', async () => {
     vi.spyOn(curator, 'run').mockImplementation(async (_, args) => ({ data: ((args as { action?: string }).action === 'start' ? { started: false } : answer((args as { sample: number }).sample)) as never, warnings: [] }));
     render(<RunDialog job="extract-memories" onClose={() => {}} />);
-    await screen.findByText(/in scope/);
-    fireEvent.click(await screen.findByText('Try it on 5 first'));
+    await screen.findByText(/to read, with/);
+    fireEvent.click(await screen.findByText('Try 5 first'));
     fireEvent.click(await screen.findByText(/Run it, up to/));
     expect(await screen.findByText(/Another run is still going/)).toBeTruthy();
   });
@@ -138,5 +154,67 @@ describe('a paid run', () => {
     vi.spyOn(curator, 'run').mockRejectedValue(new ToolError('INVALID_PARAMS', 'No such kind'));
     render(<RunDialog job="fill-fields" onClose={() => {}} />);
     expect(await screen.findByText('No such kind')).toBeTruthy();
+  });
+});
+
+describe('the list’s filters', () => {
+  it('names the ones that are on, as the list reads them', () => {
+    const on = (query: string) => filtersOn(new URLSearchParams(query), 'Dana').map(({ text }) => text);
+    expect(on('about=n1&kind=preference&from=owner&all=1')).toEqual(['About Dana', 'Preference', 'From you', 'With replaced and retired']);
+    // A past day reads no marks, and words are searched only where there are some.
+    expect(on('on=2020-09-01&ask=1&always=1&all=1&by=text')).toEqual(['True on Sep 1, 2020']);
+    expect(on('q=budget&by=text&ask=1')).toEqual(['Exact words', 'Needs your answer']);
+  });
+
+  it('are set behind one button, shown beside it, and taken off there', async () => {
+    const asked: object[] = [];
+    vi.spyOn(engine, 'run').mockImplementation(async (name, args) => {
+      if (name === 'list-memories') { asked.push(args as object); return { data: { memories: [base], total: 1 } as never, warnings: [] }; }
+      return { data: { domains: {}, nodes: [] } as never, warnings: [] };
+    });
+    history.replaceState(null, '', '/app/memory');
+    render(<VaultProvider session={{ signedIn: true, curator: false, providers: [] }}><MemoryPage /></VaultProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter' }));
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'owner' } });
+    fireEvent.click(screen.getByLabelText(/Always shown/));
+    await waitFor(() => expect(asked.at(-1)).toMatchObject({ source: 'owner', always_show: true }));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the filter From you' }));
+    await waitFor(() => expect(asked.at(-1)).toEqual({ always_show: true, limit: 50 }));
+  });
+});
+
+describe('tidying up', () => {
+  const sample = { memory_id: 1, content: 'Dana likes tea' };
+  const found = (over: object = {}) => ({ memories_read: 312, memories: 40, runs: [], groups: { subjects: { memories: 14, samples: [{ ...sample, subjects: ['Dana'] }] }, dates: { memories: 29, samples: [] }, ended: { memories: 0, samples: [] } }, ...over });
+  const page = (answer: (args: { groups?: string[]; dry_run?: boolean; undo?: string }) => object) => {
+    const calls: Array<Record<string, unknown>> = [];
+    vi.spyOn(engine, 'run').mockImplementation(async (name, args) => {
+      if (name !== 'tidy-memories') return { data: { domains: {} } as never, warnings: [] };
+      calls.push(args as Record<string, unknown>);
+      return { data: answer(args as object) as never, warnings: [] };
+    });
+    render(<VaultProvider session={{ signedIn: true, curator: false, providers: [] }}><TidyUp /></VaultProvider>);
+    return calls;
+  };
+
+  it('counts each memory once, whatever is chosen, and writes only the chosen groups', async () => {
+    const calls = page(({ groups, dry_run: dry }) => (dry === false ? { memories: 29 } : groups ? found({ memories: 29, groups: { dates: { memories: 29, samples: [] } } }) : found()));
+    // 14 and 29 are 43, but 3 memories are in both.
+    expect(await screen.findByText('Checked all 312 memories. 40 can be improved, at no cost.')).toBeTruthy();
+    expect(screen.queryByText('Bring back facts that used to be true')).toBeNull();
+    fireEvent.click(screen.getByLabelText(/^Add who or what/));
+    fireEvent.click(await screen.findByRole('button', { name: 'Update 29 memories' }));
+    await waitFor(() => expect(calls).toContainEqual({ groups: ['dates'], samples: 0, dry_run: false }));
+  });
+
+  it('undoes one earlier run', async () => {
+    const run = '2026-12-20T10:00:00.000Z';
+    const calls = page(({ undo }) => (undo ? { restored: 11, changed_since: 1 } : { memories_read: 5, memories: 0, groups: {}, runs: [{ run, memories: 12, can_undo: 11, undone: 0 }, { run: '2026-12-01T10:00:00.000Z', memories: 2, can_undo: 0, undone: 2 }] }));
+    expect(await screen.findByText('Checked all 5 memories. There is nothing to improve.')).toBeTruthy();
+    expect(screen.getByText('Undone')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls).toContainEqual({ undo: run, dry_run: false }));
   });
 });

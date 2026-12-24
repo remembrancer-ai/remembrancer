@@ -234,10 +234,10 @@ describe('previewExtraction', () => {
       { id: 'm3', title: 'Pricing call', path: 'Meetings/Pricing call.md',
         facts: [{ content: 'Acme pays annually.', quote: 'Acme pays annually.', category: 'fact' }] },
     ]);
-    expect(preview.scope_note).toContain('1 more note(s) match but are outside what the memory sweep reads (kinds meeting; folders Journal');
+    expect(preview.scope_note).toContain("Left out: 1 node the nightly memory sweep doesn't read. It reads types meeting; folders Journal");
     // The journal sits under an allowlisted folder and is still never read.
-    expect(preview.scope_note).toContain('1 more note(s) match but are wiki pages, notes in the settings folder or the Curator\'s journal');
-    expect(preview.scope_note).toContain('1 more note(s) match but were already read');
+    expect(preview.scope_note).toContain('Left out: 1 node never read for memories: wiki pages, settings notes and the Curator\'s journal.');
+    expect(preview.scope_note).toContain('Left out: 1 node already read for memories, and unchanged since.');
     // Both shares: the model's (a call a note), and at most one Engine check a fact at its recent average.
     expect(preview.sample_cost_usd).toBeCloseTo(2 * CALL_USD, 10);
     expect(preview.estimated_cost_usd).toBe(0.01);
@@ -281,14 +281,14 @@ describe('previewExtraction', () => {
     expect(preview.estimated_minutes).toBe(2);
   });
 
-  it('says why a query with several kinds in types matched nothing (#707)', async () => {
+  it('says why a query with several types in types matched nothing (#707)', async () => {
     const { deps } = setup(fiveNotes(), { config: { memorySweepTypes: [], memorySweepPaths: [] } });
     const both = await previewExtraction(deps, { query: { types: ['meeting', 'project'] }, sample: 0 });
     expect(both.preview.notes).toBe(0);
-    expect(both.preview.scope_note).toContain('No note has all of the kinds in types (meeting, project): types means every one of them, not any.');
+    expect(both.preview.scope_note).toContain('No node has all of these types: meeting, project.');
     const one = await previewExtraction(deps, { query: { types: ['meeting'] }, sample: 0 });
     expect(one.preview.notes).toBe(3);
-    expect(one.preview.scope_note ?? '').not.toContain('No note has all of the kinds');
+    expect(one.preview.scope_note ?? '').not.toContain('No node has all of these types');
   });
 
   it('narrows by the query, and with no allowlist (a new install) lets the query decide, never reading the suite\'s own writing', async () => {

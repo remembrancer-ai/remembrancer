@@ -25,9 +25,9 @@ export function TypeForm({ type, name: named = '', onClose, onSaved }: { type?: 
     <Dialog title={type ? `Change ${type.name}` : 'New type'} onClose={onClose} keep={busy}>
       <form className="wa-form" onSubmit={save}>
         {!type && <label><span>Name</span><input className="wa-input" required value={name} onChange={(event) => setName(event.target.value)} placeholder="recipe" /></label>}
-        <label><span>New notes are filed in</span><input className="wa-input" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="The top of the vault" /></label>
+        <label><span>Folder for new nodes</span><input className="wa-input" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="The top of the vault" /></label>
         <label><span>File name</span><input className="wa-input" value={template} onChange={(event) => setTemplate(event.target.value)} placeholder="{title}.md" /><span>{'{title}, {date} and any field name in braces'}</span></label>
-        {type && <p className="wa-dim">Notes that exist already stay where they are. Organize shows the ones filed elsewhere.</p>}
+        {type && <p className="wa-dim">Existing nodes don’t move. Organize lists those in other folders.</p>}
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || (!type && !name.trim())}>{busy ? 'Saving…' : type ? 'Save' : 'Add type'}</Button></div>
       </form>
@@ -50,7 +50,7 @@ export function ClaimField({ type, field, nothing, onClose }: { type: TypeDetail
   if (!about.data) return about.error ? <Dialog title={`Add ${field} to ${type.name}?`} onClose={onClose}><Trouble>{about.error}</Trouble></Dialog> : null;
   // A field whose choices are grouped joins a type only with the grouping that was looked at.
   const claim = { field, sort_order: type.fields.length, ...(about.data.enum_groups ? { expected_global_enum_groups_hash: about.data.enum_groups_hash } : {}) };
-  return <ConfirmChange title={`Add ${field} to ${type.name}?`} action="Add field" said={`${type.name} has ${field} now.`} nothing={nothing ?? `Every ${type.name} offers it from now on. No note changes.`} args={{ name: type.name, add_field_claims: [claim] }} onClose={onClose} />;
+  return <ConfirmChange title={`Add ${field} to ${type.name}?`} action="Add field" said={`${type.name} has ${field} now.`} nothing={nothing ?? `Every ${type.name} gets this field, empty for now. No nodes change.`} args={{ name: type.name, add_field_claims: [claim] }} onClose={onClose} />;
 }
 
 /** Gives a type a field that exists already. */
@@ -84,7 +84,7 @@ export function OverrideField({ type, field, onClose, onShared }: { type: TypeDe
   const [sure, setSure] = useState<object | null>(null);
   const [error, setError] = useState<string | null>(null);
   const any = allowed.required || allowed.default_value || allowed.enum_values || allowed.ai_guessable;
-  if (sure) return <ConfirmChange title={`Change ${field.name} on ${type.name} only?`} action="Change it" said="Changed for this type only." nothing="No note changes." args={{ name: type.name, update_field_claims: [sure] }} onClose={onClose} />;
+  if (sure) return <ConfirmChange title={`Change ${field.name} on ${type.name} only?`} action="Change it" said="Changed for this type only." nothing="No nodes change." args={{ name: type.name, update_field_claims: [sure] }} onClose={onClose} />;
   const next = (event: FormEvent): void => {
     event.preventDefault();
     const value = own ? parseDefault(fallback, field.type) : null;
@@ -101,10 +101,10 @@ export function OverrideField({ type, field, onClose, onShared }: { type: TypeDe
   return (
     <Dialog title={`${field.name} on ${type.name} only`} onClose={onClose}>
       <form className="wa-form" onSubmit={next}>
-        {!any && <p>This field is the same on every type. To let a type differ, change the shared field and say what one type may change.</p>}
+        {!any && <p>This field is the same on every type. To let types differ, change the shared field first.</p>}
         {allowed.required && <label className="wa-check"><input type="checkbox" checked={required} onChange={(event) => setRequired(event.target.checked)} /><span>Required</span></label>}
         {allowed.ai_guessable && <label className="wa-check"><input type="checkbox" checked={guess} onChange={(event) => setGuess(event.target.checked)} /><span>AI may fill it</span></label>}
-        {allowed.default_value && <><label className="wa-check"><input type="checkbox" checked={own} onChange={(event) => setOwn(event.target.checked)} /><span>A default of its own<span className="wa-dim">Otherwise {valueText(field.global_field.default_value).toLowerCase()}, as on the shared field.</span></span></label>
+        {allowed.default_value && <><label className="wa-check"><input type="checkbox" checked={own} onChange={(event) => setOwn(event.target.checked)} /><span>Its own default<span className="wa-dim">The shared default is {valueText(field.global_field.default_value).toLowerCase()}.</span></span></label>
           {own && <label><span>Default</span><input className="wa-input" value={fallback} onChange={(event) => setFallback(event.target.value)} placeholder="None" /></label>}</>}
         {allowed.enum_values && field.type === 'enum' && <label><span>Choices, one on each line</span><textarea className="wa-area" rows={5} value={values} onChange={(event) => setValues(event.target.value)} /></label>}
         {error && <Trouble>{error}</Trouble>}
@@ -116,6 +116,6 @@ export function OverrideField({ type, field, onClose, onShared }: { type: TypeDe
 
 export function DeleteType({ type, onClose, onDone }: { type: TypeDetail; onClose: () => void; onDone: () => void }) {
   return <Confirm title={`Delete the type ${type.name}?`} action="Delete type" danger said={`Type “${type.name}” deleted.`} onClose={onClose} onDone={onDone}
-    look={async () => <Lines>{[type.node_count > 0 ? `${counted(type.node_count, 'note')} ${type.node_count === 1 ? 'keeps' : 'keep'} the word “${type.name}” and ${type.node_count === 1 ? 'its' : 'their'} values, but nothing checks or offers them any more.` : 'No note has this type.', 'The shared fields stay. You can undo this.']}</Lines>}
+    look={async () => <Lines>{[type.node_count > 0 ? `${counted(type.node_count, 'node')} ${type.node_count === 1 ? 'keeps' : 'keep'} “${type.name}” and ${type.node_count === 1 ? 'its' : 'their'} values, but the type and its list of fields are gone.` : 'No node has this type.', 'The shared fields stay. You can undo this.']}</Lines>}
     act={async () => (await engine.run<Changed>('delete-schema', { name: type.name })).data} />;
 }

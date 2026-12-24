@@ -432,9 +432,43 @@ describe("EnumCellEditor", () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByText("open")).toBeTruthy();
-    expect(screen.getByText("done")).toBeTruthy();
-    expect(screen.getByText("blocked")).toBeTruthy();
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["open", "done", "blocked"]);
+  });
+
+  it("keeps the value in its place and floats the menu, with the options in their status colors", () => {
+    const { container } = render(
+      <EnumCellEditor initial="done" field={makeEnumField()} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    );
+    const menu = screen.getByRole("listbox");
+    // Out of the page's flow, so nothing around the cell moves; the value still holds the cell open.
+    expect(menu.getAttribute("popover")).toBe("manual");
+    expect(menu.className).toContain("cell-popover-float");
+    expect(container.querySelector(".cell-enum-edit > .spill")?.textContent).toBe("done");
+    expect(menu.querySelectorAll(".opt .spill")).toHaveLength(3);
+  });
+
+  it("starts on the current value, and a mouse that hasn't moved doesn't change that", () => {
+    const onSubmit = vi.fn();
+    render(<EnumCellEditor initial="blocked" field={makeEnumField()} onSubmit={onSubmit} onCancel={vi.fn()} />);
+    const menu = screen.getByRole("listbox");
+    const chosen = () => screen.getAllByRole("option").find((o) => o.getAttribute("aria-selected") === "true")?.textContent;
+    expect(chosen()).toBe("blocked");
+    // The menu opens under the click that asked for it, which enters whatever row lands there.
+    fireEvent.mouseEnter(screen.getAllByRole("option")[0]!);
+    expect(chosen()).toBe("blocked");
+    fireEvent.mouseMove(screen.getAllByRole("option")[1]!);
+    expect(chosen()).toBe("done");
+    fireEvent.keyDown(menu, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledWith("done", { via: "enter" });
+  });
+
+  it("closes on a click elsewhere, not on one inside it", () => {
+    const onCancel = vi.fn();
+    render(<><button>Elsewhere</button><EnumCellEditor initial="open" field={makeEnumField()} onSubmit={vi.fn()} onCancel={onCancel} /></>);
+    fireEvent.pointerDown(screen.getByRole("listbox"));
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByText("Elsewhere"));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it("renders a Clear option", () => {
@@ -574,6 +608,18 @@ describe("DateCellEditor", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it("leaves the date where it was and floats its input over the page, so nothing moves", () => {
+    const { container, rerender } = render(<DateCellEditor initial="2026-06-15" field={makeDateField()} onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    const wrap = container.firstElementChild!;
+    expect(wrap.firstChild?.textContent).toBe("2026-06-15");
+    const menu = wrap.querySelector(".cell-popover-float")!;
+    expect(menu.getAttribute("popover")).toBe("manual");
+    expect(menu.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.tagName).toBe("INPUT");
+    rerender(<DateCellEditor key="empty" initial={null} field={makeDateField()} onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    expect(container.firstElementChild!.firstChild?.textContent).toBe("Choose…");
+  });
+
   it("shows a toggle to natural-language mode", () => {
     render(
       <DateCellEditor
@@ -584,7 +630,7 @@ describe("DateCellEditor", () => {
       />,
     );
     // Button or text to switch to NL mode
-    expect(screen.getByText(/natural language/i)).toBeTruthy();
+    expect(screen.getByText(/in words/i)).toBeTruthy();
   });
 
   it("toggles to NL text input on toggle click", () => {
@@ -596,7 +642,7 @@ describe("DateCellEditor", () => {
         onCancel={vi.fn()}
       />,
     );
-    const toggle = screen.getByText(/natural language/i);
+    const toggle = screen.getByText(/in words/i);
     // Using mouseDown like the engine's vanilla version
     fireEvent.mouseDown(toggle);
     // Should now have a text input with placeholder
@@ -616,7 +662,7 @@ describe("DateCellEditor", () => {
       />,
     );
     // Switch to NL mode
-    fireEvent.mouseDown(screen.getByText(/natural language/i));
+    fireEvent.mouseDown(screen.getByText(/in words/i));
     const textInput = document.querySelector("input[type='text']") as HTMLInputElement;
     fireEvent.change(textInput, { target: { value: "next friday" } });
     fireEvent.keyDown(textInput, { key: "Enter" });

@@ -173,7 +173,7 @@ describe('newest first reads when each memory became true (#706)', () => {
   });
 });
 
-describe('backfill-memory-dates (#706)', () => {
+describe('tidying dates by the source note (#706)', () => {
   const WRITTEN = '2026-11-01T10:00:00.000Z';
 
   function insert(content: string, extra: { note?: string; valid_at?: string } = {}): number {
@@ -199,66 +199,37 @@ describe('backfill-memory-dates (#706)', () => {
       retired: insert('Retired', { note: 'old' }),
     };
     db!.prepare('UPDATE memories SET expired_at = ? WHERE id = ?').run(WRITTEN, ids.retired);
-    const backfill = (args: Record<string, unknown>) => callTool(t.server, 'backfill-memory-dates', args);
-    return { ...t, ids, backfill };
+    const tidy = (args: Record<string, unknown> = {}) => callTool(t.server, 'tidy-memories', { groups: ['dates'], ...args });
+    return { ...t, ids, tidy };
   }
 
-  it("previews by default: the live note memories, those whose note has no date, and each change", async () => {
+  it('takes the day of a note that has one, and keeps an earlier date a verdict gave', async () => {
     const t = staged();
-    const res = await t.backfill({});
-    expect(res.ok).toBe(true);
-    expect(res.data).toMatchObject({ dry_run: true, note_memories: 6, undated_notes: 1, redated: 3, capped: 2 });
-    expect(res.data.samples).toEqual([
-      { memory_id: t.ids.defaulted, content: 'Dated by its write', note_title: 'Kickoff 2021-03-04', note_date: '2021-03-04', valid_at_before: WRITTEN, valid_at_after: OLD_DAY },
-      { memory_id: t.ids.laterVerdict, content: 'Dated after its note by a verdict', note_title: 'Kickoff 2021-03-04', note_date: '2021-03-04', valid_at_before: '2026-06-01T00:00:00.000Z', valid_at_after: OLD_DAY },
-      { memory_id: t.ids.aheadVerdict, content: 'Dated ahead by a verdict', note_title: 'Plan 2999-01-01', note_date: '2999-01-01', valid_at_before: '2999-01-01T00:00:00.000Z', valid_at_after: WRITTEN },
-    ]);
+    const preview = await t.tidy();
+    expect(preview.data.groups.dates).toEqual({ memories: 3, samples: [
+      { memory_id: t.ids.defaulted, content: 'Dated by its write', note_title: 'Kickoff 2021-03-04', valid_at_before: WRITTEN, valid_at_after: OLD_DAY },
+      { memory_id: t.ids.laterVerdict, content: 'Dated after its note by a verdict', note_title: 'Kickoff 2021-03-04', valid_at_before: '2026-06-01T00:00:00.000Z', valid_at_after: OLD_DAY },
+      // Never later than when the memory was written.
+      { memory_id: t.ids.aheadVerdict, content: 'Dated ahead by a verdict', note_title: 'Plan 2999-01-01', valid_at_before: '2999-01-01T00:00:00.000Z', valid_at_after: WRITTEN },
+    ] });
     expect(t.row(t.ids.defaulted).valid_at).toBe(WRITTEN);
-  });
 
-  it('writes the dates, keeps each old one in history and moves updated_at', async () => {
-    const t = staged();
-    const res = await t.backfill({ dry_run: false });
-    expect(res.data).toMatchObject({ dry_run: false, redated: 3 });
+    expect((await t.tidy({ dry_run: false })).data.memories).toBe(3);
     expect(t.row(t.ids.defaulted).valid_at).toBe(OLD_DAY);
     expect(t.row(t.ids.laterVerdict).valid_at).toBe(OLD_DAY);
     expect(t.row(t.ids.earlierVerdict).valid_at).toBe('2020-01-01T00:00:00.000Z');
-    expect(t.row(t.ids.undated).valid_at).toBe(WRITTEN);
-    expect(t.row(t.ids.ahead).valid_at).toBe(WRITTEN);
-    expect(t.row(t.ids.aheadVerdict).valid_at).toBe(WRITTEN);
-    expect(t.row(t.ids.chat).valid_at).toBe(WRITTEN);
-    expect(t.row(t.ids.retired).valid_at).toBe(WRITTEN);
+    for (const id of [t.ids.undated, t.ids.ahead, t.ids.aheadVerdict, t.ids.chat, t.ids.retired]) expect(t.row(id).valid_at).toBe(WRITTEN);
     expect(t.row(t.ids.defaulted).updated_at! > WRITTEN).toBe(true);
     expect(t.row(t.ids.chat).updated_at).toBe(WRITTEN);
     const history = t.service.get({ id: t.ids.defaulted, include_history: true });
-    expect(history.ok && history.data.history).toEqual([expect.objectContaining({
-      change: 'edited', reason: 'dated-by-note', previous: { valid_at: WRITTEN },
-    })]);
-    // A second run finds nothing more to date.
-    expect((await t.backfill({})).data).toMatchObject({ redated: 0, capped: 0 });
-  });
-
-  it('undo puts back the old dates on memories nothing changed since, once', async () => {
-    const t = staged();
-    await t.backfill({ dry_run: false });
-    // A later edit of one of them: undo leaves it alone.
-    await callTool(t.server, 'update-memory', { id: t.ids.laterVerdict, category: 'fact' });
-    const preview = await t.backfill({ undo: true });
-    expect(preview.data).toEqual({ dry_run: true, restored: 2, changed_since: 1, already_undone: 0 });
-    expect(t.row(t.ids.defaulted).valid_at).toBe(OLD_DAY);
-    const undone = await t.backfill({ undo: true, dry_run: false });
-    expect(undone.data).toEqual({ dry_run: false, restored: 2, changed_since: 1, already_undone: 0 });
-    expect(t.row(t.ids.defaulted).valid_at).toBe(WRITTEN);
-    expect(t.row(t.ids.laterVerdict).valid_at).toBe(OLD_DAY);
-    expect((await t.backfill({ undo: true, dry_run: false })).data).toEqual({ dry_run: false, restored: 0, changed_since: 1, already_undone: 2 });
-    // And the backfill dates it again.
-    expect((await t.backfill({})).data).toMatchObject({ redated: 2 });
+    expect(history.ok && history.data.history).toEqual([expect.objectContaining({ change: 'edited', reason: 'tidied', previous: { valid_at: WRITTEN } })]);
+    expect((await t.tidy()).data.memories).toBe(0);
   });
 
   it('leaves the memory note editable: a block rendered before reads as stale, not as an edit', async () => {
     const t = staged();
     const before = renderMemoryNote(t.service.snapshotAll(), []);
-    await t.backfill({ dry_run: false });
+    await t.tidy({ dry_run: false });
     const parsed = parseMemoryNote(before.bytes);
     if (!parsed.ok) throw new Error('parse failed');
     const plan = validateParsedMemoryNote(parsed, t.service.snapshotAll());

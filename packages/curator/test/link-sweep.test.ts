@@ -208,18 +208,18 @@ describe('runLinkSweep (#332)', () => {
     expect(linkSweepNoteStatuses(db, ['a', 'b']).size).toBe(0);
   });
 
-  it('uses the configured kinds, and says so when there are none', async () => {
+  it('uses the configured types, and says so when there are none', async () => {
     expect(linkTargetTypes(config({ linkSweepTargetTypes: ['client', 'vendor'] }))).toEqual(['client', 'vendor']);
     const noKinds = config({ vault: { projectType: null, personType: null, companyType: null } as Config['vault'] });
     const { engine } = fakeEngine([note('a', 'Acme')]);
     const r = await run({ engine, config: noKinds, queue: new CurationQueue(), db, recorder });
-    expect(r.detail).toContain('no kinds to link to');
+    expect(r.detail).toContain('no types to link to');
     expect(r.read).toBe(0);
   });
 });
 
 describe('runLinkSweep: people and common names (#332 tightening)', () => {
-  it("matches a note of the vault's person kind only by its full name", async () => {
+  it("matches a note of the vault's person type only by its full name", async () => {
     const { engine } = fakeEngine([note('a', 'Sam said hi to Sam Rivera.'), note('b', 'Sam agreed.')],
       [{ id: 'sam', title: 'Sam Rivera', aliases: ['Sam'], type: 'person' }]);
     const r = await run({ engine, config: config(), queue: new CurationQueue(), db, recorder });

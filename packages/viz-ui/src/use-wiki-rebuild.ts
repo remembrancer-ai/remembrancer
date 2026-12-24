@@ -23,7 +23,7 @@ export type WikiRebuildPhase =
   | 'finished';
 
 export const POLL_MS = 3000;
-const NO_SIGN_YET = 'No sign of it yet: it isn\'t running and no new build is recorded. Check again shortly. To start it again, close this dialog and open it again.';
+const NO_SIGN_YET = 'It hasn\'t shown up yet. Check again in a moment, or close this and start over.';
 
 /** The newest run from before the rebuild this panel follows. A build records its run before it
  *  finishes writing its journal, so a build still in progress may already have its run recorded. */
@@ -75,7 +75,7 @@ export function useWikiRebuild(props: WikiRebuildProps) {
         else { setBlocked(result.detail ? plainWikiDetail(project, result.detail) : `This wiki can't be rebuilt right now (${result.outcome}).`); setPhase('blocked'); }
       } catch {
         if (turn !== epoch.current) return;
-        setBlocked('Cannot check this wiki. Check the Curator connection, token scopes and version.');
+        setBlocked('This wiki couldn\'t be checked. Check the Curator connection.');
         setPhase('blocked');
       }
     })();
@@ -87,7 +87,7 @@ export function useWikiRebuild(props: WikiRebuildProps) {
     const turn = epoch.current;
     const timer = setTimeout(() => {
       void api.status(project).then(next => follow(next, turn)).catch(() => {
-        if (turn === epoch.current) setError('Cannot read its status. It may still be running.');
+        if (turn === epoch.current) setError('Its status couldn\'t be read. It may still be running.');
       });
     }, POLL_MS);
     return () => clearTimeout(timer);
@@ -104,7 +104,7 @@ export function useWikiRebuild(props: WikiRebuildProps) {
       setPhase('running');
     } catch {
       if (turn !== epoch.current) return;
-      setError('Couldn\'t confirm it started. Check its status before trying again.');
+      setError('No answer came back, so it may have started. Check its status before you try again.');
       setPhase('unconfirmed');
     }
   };
@@ -124,7 +124,7 @@ export function useWikiRebuild(props: WikiRebuildProps) {
       if (phase === 'unconfirmed') { setError(NO_SIGN_YET); return; }
       setPhase('finished');
     } catch {
-      if (turn === epoch.current) setError('Cannot read its status. It may still be running.');
+      if (turn === epoch.current) setError('Its status couldn\'t be read. It may still be running.');
     }
   };
 

@@ -390,7 +390,7 @@ describe('Engine field-guess facade', () => {
     }]);
   });
 
-  it('lists active projects by the vault map\'s kind and status field, and none turns each off', async () => {
+  it('lists active projects by the vault map\'s type and status field, and none turns each off', async () => {
     const requests: Array<{ name: string; arguments: Record<string, unknown> }> = [];
     const nodes = [{ id: 'p1', title: 'Pilot', file_path: 'Pilot.md', fields: { state: 'live' } }];
     const engine = new Engine(config, factoryReturning({ nodes }, request => requests.push(request)));
@@ -681,7 +681,7 @@ describe('Engine.semanticRelated', () => {
     });
   });
 
-  it('reads the vault map\'s wiki kind and status fields; none leaves them out', async () => {
+  it('reads the vault map\'s wiki type and status fields; none leaves them out', async () => {
     const calls: Array<Record<string, unknown>> = [];
     const factory: EngineClientFactory = () => ({
       transport: { close: async () => {} },
@@ -909,6 +909,14 @@ describe('Engine.createMemory', () => {
   it('reports no consolidation failure when the Engine warns of nothing', async () => {
     const engine = new Engine({ engineUrl: 'http://x', engineToken: 't' } as never, factoryReturning({ id: 7, operation: 'add' }));
     expect(await engine.createMemory({ source: 'curator', scope: 'vault', content: 'A fact.' })).toEqual({ id: 7, operation: 'add', superseded: [] });
+  });
+
+  it('marks questions as asked by memory and by when each was raised (#932)', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const engine = new Engine({ engineUrl: 'http://x', engineToken: 't' } as never, factoryReturning({ marked: 2 }, request => calls.push(request.arguments)));
+    // The second is from an Engine that does not say when.
+    await engine.markQuestionsAsked([{ memory_id: 5, since: '2026-07-01T09:00:00.000Z' }, { memory_id: 6 }]);
+    expect(calls).toEqual([{ action: 'asked', ids: [5, 6], since: { 5: '2026-07-01T09:00:00.000Z' } }]);
   });
 
   it('puts nothing in line on an Engine from before the memory check, and fails on any other error', async () => {
@@ -1149,7 +1157,7 @@ describe('Engine.ensureNoteSchema', () => {
     expect(calls[1]).toEqual({ name: 'create-schema', arguments: { name: 'note', display_name: 'Note', field_claims: [] } });
   });
 
-  it('creates the schema of the kind it is given, and refuses a kind name with a path part', async () => {
+  it('creates the schema of the type it is given, and refuses a type name with a path part', async () => {
     const calls: Array<{ name: string; arguments: Record<string, unknown> }> = [];
     await new Engine(config, missingSchemaFactory(calls)).ensureNoteSchema('log');
     await new Engine(config, missingSchemaFactory(calls)).ensureTopicSchema('subject', 'Subjects');
@@ -1159,7 +1167,7 @@ describe('Engine.ensureNoteSchema', () => {
     ]);
     const refused: Array<{ name: string; arguments: Record<string, unknown> }> = [];
     for (const kind of ['../outside', 'a/b', 'a\\b', '..', '_fields']) {
-      await expect(new Engine(config, missingSchemaFactory(refused)).ensureNoteSchema(kind)).rejects.toThrow("can't name a kind");
+      await expect(new Engine(config, missingSchemaFactory(refused)).ensureNoteSchema(kind)).rejects.toThrow("can't name a type");
     }
     expect(refused).toEqual([]);
   });

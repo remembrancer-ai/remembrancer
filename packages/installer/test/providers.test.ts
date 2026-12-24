@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AnswersError, AnswersSchema, type Answers } from '../src/answers.js';
 import type { Host } from '../src/host.js';
 import { createScriptedPrompter, type MultiselectQuestion } from '../src/prompter.js';
-import { NO_MODEL_KEY_WARNING, PROVIDERS, runProvidersStage } from '../src/providers.js';
+import { NO_MODEL_KEY_WARNING, openRouterModelIds, PROVIDERS, runProvidersStage } from '../src/providers.js';
 import { Secret } from '../src/secret.js';
 import { fakeHost, replayPrompter } from './helpers.js';
 
@@ -16,6 +16,15 @@ function scripted(providers: Answers['providers']) {
 function hostWithEnv(env: Record<string, string>, httpStatus: Host['httpStatus'] = async () => 200): Host {
   return fakeHost({ env: name => env[name], httpStatus });
 }
+
+describe('openRouterModelIds', () => {
+  it('reads the ids OpenRouter lists, and null from anything that is not its list', async () => {
+    const read = (body: unknown) => openRouterModelIds(fakeHost({ readJson: async () => body }));
+
+    expect(await read({ data: [{ id: 'z-ai/glm-5.2' }, { name: 'no id' }, null] })).toEqual(new Set(['z-ai/glm-5.2']));
+    for (const body of [null, 'text', {}, { data: 'x' }]) expect(await read(body)).toBeNull();
+  });
+});
 
 describe('runProvidersStage', () => {
   it('reads env:NAME keys headlessly and checks each with a free request', async () => {

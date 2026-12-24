@@ -35,21 +35,21 @@ function UseTag({ tag, onClose }: { tag: Tag; onClose: () => void }) {
   const [making, setMaking] = useState(false);
   const [ids, setIds] = useState<string[] | null>(null);
   if (ids) {
-    return as === 'type' ? <ChangeAll title={`Make them ${type} notes?`} action="Give the type" which={{ ids }} change={{ add_types: [type] }} said={(notes) => `${notes} given the type ${type}. The tag stays in the text.`} onClose={onClose} />
+    return as === 'type' ? <ChangeAll title={`Give them the type ${type}?`} action="Give the type" which={{ ids }} change={{ add_types: [type] }} said={(notes) => `${notes} given the type ${type}. The tag stays in the text.`} onClose={onClose} />
       : <ChangeAll title={`Set ${field} to ${value}?`} action="Set it" which={{ ids }} change={{ set_fields: { [field]: about.data?.field_type === 'list' ? [value] : value } }} said={(notes) => `${field} set on ${notes}. The tag stays in the text.`} onClose={onClose} />;
   }
   if (making) return <TypeForm name={last} onClose={() => setMaking(false)} onSaved={setType} />;
   return (
     <Dialog title={`#${tag.tag}`} onClose={onClose}>
       <form className="wa-form" onSubmit={(event) => { event.preventDefault(); carriers(tag.tag).then(setIds, sayTrouble); }}>
-        <p>{counted(tag.notes, 'note carries', 'notes carry')} this tag. What does it say about them?</p>
-        <label className="wa-check"><input type="radio" name="as" checked={as === 'type'} onChange={() => setAs('type')} /><span>What they are</span></label>
+        <p>On {counted(tag.notes, 'node')}. Turn the tag into:</p>
+        <label className="wa-check"><input type="radio" name="as" checked={as === 'type'} onChange={() => setAs('type')} /><span>A type</span></label>
         {as === 'type' && <label><span>Type</span><select className="wa-select" value={type} onChange={(event) => { if (event.target.value === ' new') setMaking(true); else setType(event.target.value); }}><option value="">Pick one</option>{types.map((row) => <option key={row.name}>{row.name}</option>)}{type && !types.some((row) => row.name === type) && <option>{type}</option>}<option value=" new">A new type…</option></select></label>}
-        <label className="wa-check"><input type="radio" name="as" checked={as === 'field'} onChange={() => setAs('field')} /><span>A detail about them</span></label>
+        <label className="wa-check"><input type="radio" name="as" checked={as === 'field'} onChange={() => setAs('field')} /><span>A field’s value</span></label>
         {as === 'field' && <><label><span>Field</span><select className="wa-select" value={field} onChange={(event) => setField(event.target.value)}><option value="">Pick one</option>{(fields.data ?? []).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
           <label><span>Value</span>{about.data?.enum_values ? <select className="wa-select" value={about.data.enum_values.includes(value) ? value : ''} onChange={(event) => setValue(event.target.value)}><option value="">Pick one</option>{about.data.enum_values.map((choice) => <option key={choice}>{valueText(choice)}</option>)}</select> : <input className="wa-input" value={value} onChange={(event) => setValue(event.target.value)} />}</label>
-          <p className="wa-dim">Replaces what the field holds on these notes.</p></>}
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={as === 'type' ? !type : !field || !value || (about.data?.enum_values !== undefined && about.data.enum_values !== null && !about.data.enum_values.includes(value))}>Look first</Button></div>
+          <p className="wa-dim">Replaces the field’s current value on these nodes.</p></>}
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={as === 'type' ? !type : !field || !value || (about.data?.enum_values !== undefined && about.data.enum_values !== null && !about.data.enum_values.includes(value))}>Preview</Button></div>
       </form>
     </Dialog>
   );
@@ -64,11 +64,11 @@ export function InlineTags() {
   const [tag, setTag] = useState<Tag | null>(null);
   return (
     <>
-      <Shown read={read} empty={(data) => data.total_tags === 0 && 'No note has a #tag in its text.'}>{(data) => (
-        <><div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Tag</th><th className="is-num">Notes</th><th>Such as</th><th>Types they have</th><th /></tr></thead><tbody>
+      <Shown read={read} empty={(data) => data.total_tags === 0 && 'No #tags in your notes.'}>{(data) => (
+        <><div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Tag</th><th className="is-num">Nodes</th><th>Examples</th><th>Types</th><th /></tr></thead><tbody>
           {data.tags.map((row) => (
             <tr key={row.tag}><td>#{row.tag}</td><td className="is-num">{count(row.notes)}</td><td className="wa-dim">{row.examples.slice(0, 2).map((note, i) => <span key={note.id}>{i > 0 && ', '}<Link className="wa-link" to={noteHref({ nodeId: note.id })}>{note.title}</Link></span>)}</td>
-              <td className="wa-dim">{[...row.types.slice(0, 3).map(({ type, notes }) => `${type} ${notes}`), ...(row.untyped > 0 ? [`none ${row.untyped}`] : [])].join(', ')}</td><td className="is-end"><Button look="outline" onClick={() => setTag(row)}>Use it…</Button></td></tr>
+              <td className="wa-dim">{[...row.types.slice(0, 3).map(({ type, notes }) => `${type} ${notes}`), ...(row.untyped > 0 ? [`none ${row.untyped}`] : [])].join(', ')}</td><td className="is-end"><Button look="outline" onClick={() => setTag(row)}>Convert…</Button></td></tr>
           ))}
         </tbody></table></div><Pager offset={offset} page={PAGE} total={data.total_tags} onChange={setOffset} /></>
       )}</Shown>

@@ -15,15 +15,15 @@ export function RenameNote({ note, onClose }: { note: NoteRef; onClose: () => vo
     event.preventDefault();
     void run(async () => {
       const { data } = await engine.run<{ operation_id?: string }>('update-node', { node_id: note.id, set_title: title.trim(), dry_run: false, ...(note.version ? { expected_version: note.version } : {}) });
-      wrote(`Renamed to “${title.trim()}”. Links to it follow.`, data.operation_id);
+      wrote(`Renamed to “${title.trim()}”. Links to it are updated.`, data.operation_id);
       onClose();
     });
   };
   return (
-    <Dialog title="Rename note" onClose={onClose}>
+    <Dialog title="Rename node" onClose={onClose}>
       <form className="wa-form" onSubmit={submit}>
         <label><span>Title</span><input className="wa-input" autoFocus required value={title} onChange={(event) => setTitle(event.target.value)} /></label>
-        <p className="wa-dim">The file is renamed too, and every link to the note is rewritten.</p>
+        <p className="wa-dim">This also renames the file and updates every link to the node.</p>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !title.trim() || title.trim() === note.title}>{busy ? 'Renaming…' : 'Rename'}</Button></div>
       </form>
@@ -46,10 +46,10 @@ export function DeleteNote({ note, onClose, onDeleted }: { note: NoteRef; onClos
     <Dialog title={`Delete “${note.title}”?`} onClose={onClose}>
       <div className="wa-form">
         {preview.loading ? <Loading>Checking what links to it…</Loading> : preview.data && (
-          <p>{preview.data.incoming_reference_count === 0 ? 'Nothing links to it.' : `${counted(preview.data.incoming_reference_count, 'link')} to it will point at nothing${preview.data.referencing_nodes.length > 0 ? `, from ${preview.data.referencing_nodes.slice(0, 3).map((node) => node.title).join(', ')}` : ''}.`} You can undo this.</p>
+          <p>{preview.data.incoming_reference_count === 0 ? 'Nothing links to it.' : `${counted(preview.data.incoming_reference_count, 'link')} to it will stop working${preview.data.referencing_nodes.length > 0 ? `, from ${preview.data.referencing_nodes.slice(0, 3).map((node) => node.title).join(', ')}` : ''}.`} You can undo this.</p>
         )}
         {(error ?? preview.error) && <Trouble>{error ?? preview.error}</Trouble>}
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button look="danger" icon="trash" disabled={busy || preview.data === undefined} onClick={remove}>{busy ? 'Deleting…' : 'Delete note'}</Button></div>
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button look="danger" icon="trash" disabled={busy || preview.data === undefined} onClick={remove}>{busy ? 'Deleting…' : 'Delete node'}</Button></div>
       </div>
     </Dialog>
   );
@@ -75,7 +75,7 @@ export function MoveNote({ note, onClose }: { note: NoteRef & { file_path: strin
       <form className="wa-form" onSubmit={submit}>
         <label><span>Folder</span><input className="wa-input" list="wa-folders" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="The top of the vault" /></label>
         <datalist id="wa-folders">{(folders.data?.folders ?? []).map(({ path }) => path && <option key={path} value={path} />)}</datalist>
-        <p className="wa-dim">A folder that doesn’t exist is made. Links to the note keep working.</p>
+        <p className="wa-dim">A new folder is created if needed. Links to the node keep working.</p>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || wanted === here}>{busy ? 'Moving…' : 'Move'}</Button></div>
       </form>
@@ -83,28 +83,30 @@ export function MoveNote({ note, onClose }: { note: NoteRef & { file_path: strin
   );
 }
 
-/** A new note: a title and a kind; the rest is written in the editor. */
-export function NewNote({ title: initial = '', type: initialType, onClose, onCreated }: { title?: string; type?: string; onClose: () => void; onCreated: (id: string) => void }) {
+/** A new note: a title and a type; the rest is written in the editor. `fields` are for the type it opens with, and are left out when another is chosen. */
+export function NewNote({ title: initial = '', type: initialType, fields = {}, onClose, onCreated }: { title?: string; type?: string; fields?: Record<string, unknown>; onClose: () => void; onCreated: (id: string) => void }) {
   const [title, setTitle] = useState(initial);
   const [type, setType] = useState(initialType ?? '');
   const types = useTypes();
   const { busy, error, run } = useAction();
+  const set = type === (initialType ?? '') ? Object.entries(fields) : [];
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     void run(async () => {
-      const { data } = await engine.run<{ node_id: string; operation_id?: string }>('create-node', { title: title.trim(), types: type ? [type] : [], dry_run: false });
+      const { data } = await engine.run<{ node_id: string; operation_id?: string }>('create-node', { title: title.trim(), types: type ? [type] : [], ...(set.length > 0 ? { fields: Object.fromEntries(set) } : {}), dry_run: false });
       wrote(`Created “${title.trim()}”.`, data.operation_id);
       onClose();
       onCreated(data.node_id);
     });
   };
   return (
-    <Dialog title="New note" onClose={onClose}>
+    <Dialog title="New node" onClose={onClose}>
       <form className="wa-form" onSubmit={submit}>
         <label><span>Title</span><input className="wa-input" autoFocus required value={title} onChange={(event) => setTitle(event.target.value)} /></label>
-        <label><span>Kind</span><select className="wa-select" value={type} onChange={(event) => setType(event.target.value)}><option value="">None</option>{types.filter((row) => row.has_schema).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
+        <label><span>Type</span><select className="wa-select" value={type} onChange={(event) => setType(event.target.value)}><option value="">None</option>{types.filter((row) => row.has_schema).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
+        {set.length > 0 && <p className="wa-dim">From this view’s filters: {set.map(([name, value]) => `${name} ${Array.isArray(value) ? value.join(', ') : String(value)}`).join(', ')}</p>}
         {error && <Trouble>{error}</Trouble>}
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !title.trim()}>{busy ? 'Creating…' : 'Create note'}</Button></div>
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !title.trim()}>{busy ? 'Creating…' : 'Create node'}</Button></div>
       </form>
     </Dialog>
   );

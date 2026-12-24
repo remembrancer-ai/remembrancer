@@ -114,7 +114,7 @@ export function mergeClient(input: { gone: MergeNote; kept: MergeNote; connect()
     const env = unwrapEnvelope<MergeData>(await call({ name: 'merge-nodes', arguments: { ...ids, dry_run: true } }));
     if (!env.ok || !env.data) throw refusal(env);
     const { fields, body, links, wiki, moved, types_added, aliases_added } = env.data;
-    if (wiki === undefined) throw new Error('This Engine is older than the plugin and can leave a merged note with two wikis. Update Engine, then merge.');
+    if (wiki === undefined) throw new Error('This Engine is older than the plugin and can leave a merged node with two wikis. Update Engine, then merge.');
     return { ids, preview: {
       conflicts: fields.conflicts.map(({ field, kept: mine, others: [other] }) => ({ field, kept: mine, gone: other?.value, take: other?.written ?? other?.value })),
       gains: [...new Set([...fields.carried, ...fields.combined].map(entry => entry.field))],

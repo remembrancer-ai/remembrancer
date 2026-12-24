@@ -194,6 +194,8 @@ export interface CheckResult {
 /** What only the owner can settle about a memory (Engine `questions.ts`). */
 export interface QuestionForOwner {
   memory_id: number;
+  /** When it was raised; an Engine before #932 leaves it out. */
+  since?: string;
   content: string;
   owner_said: boolean;
   /** They said it is over. */
@@ -955,7 +957,7 @@ export class Engine {
     // name with a path part, or one of Engine's reserved "_" names, is refused here rather than
     // handed to create-schema (#473).
     if (/[\\/]/.test(schema.name) || schema.name === '.' || schema.name === '..' || schema.name.startsWith('_')) {
-      throw new Error(`"${schema.name}" in Settings/Vault.md can't name a kind: a kind name has no slashes, isn't "." or "..", and doesn't start with "_".`);
+      throw new Error(`"${schema.name}" in Settings/Vault.md can't name a type: a type name has no slashes, isn't "." or "..", and doesn't start with "_".`);
     }
     try {
       await this.call<unknown>('describe-schema', { name: schema.name });
@@ -1596,9 +1598,12 @@ export class Engine {
     return (await this.call<{ questions?: QuestionForOwner[] }>('memory-check-pass', { action: 'questions', limit })).questions ?? [];
   }
 
-  /** An entry has put these to the owner. */
-  async markQuestionsAsked(memoryIds: readonly number[]): Promise<void> {
-    await this.call('memory-check-pass', { action: 'asked', ids: [...memoryIds] });
+  /** An entry has put these to the owner. One raised about the same memory since then stays unasked (#932). */
+  async markQuestionsAsked(questions: ReadonlyArray<Pick<QuestionForOwner, 'memory_id' | 'since'>>): Promise<void> {
+    await this.call('memory-check-pass', {
+      action: 'asked', ids: questions.map(({ memory_id }) => memory_id),
+      since: Object.fromEntries(questions.flatMap(({ memory_id, since }) => (since === undefined ? [] : [[String(memory_id), since]]))),
+    });
   }
 
   /** Takes back a run's changes, or what the check last did to the given memories. */

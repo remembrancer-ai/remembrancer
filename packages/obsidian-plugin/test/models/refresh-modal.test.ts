@@ -54,7 +54,7 @@ describe('RefreshPricesModal (#755)', () => {
     expect(svc.refreshPrices).toHaveBeenCalledWith({ dryRun: true, overwriteManual: false });
     const headings = [...m.contentEl.querySelectorAll('h4')].map(h => h.textContent);
     expect(headings).toEqual(['Prices to write (1)', 'Hand-set prices kept (1)', 'No listed price, or the lookup failed (1)']);
-    expect(text(m)).toContain('3 models checked: 1 to write, 1 hand-set kept, 1 with no listed price or a failed lookup.');
+    expect(text(m)).toContain('3 models checked: 1 to write, 1 set by hand and kept, 1 with no listed price or a failed lookup.');
     expect(text(m)).toContain('OpenRouter lists no price for this model');
     const apply = button(m, /^Write 1 price$/);
     expect(apply.disabled).toBe(false);
@@ -88,7 +88,7 @@ describe('RefreshPricesModal (#755)', () => {
     await flush();
 
     expect(svc.refreshPrices).toHaveBeenLastCalledWith({ dryRun: false, overwriteManual: false });
-    expect(text(m)).toContain('Wrote 1 model note.');
+    expect(text(m)).toContain('Updated the price of 1 model.');
     expect([...m.contentEl.querySelectorAll('h4')].map(h => h.textContent)[0]).toBe('Prices written (1)');
     expect(text(m)).toContain('Written.');
     expect(text(m)).toContain('Undo id: op-1');
@@ -98,7 +98,7 @@ describe('RefreshPricesModal (#755)', () => {
     button(m, /^Undo this refresh$/).click();
     await flush();
     expect(svc.undo).toHaveBeenCalledWith('op-1');
-    expect(text(m)).toContain('Put back 1 note.');
+    expect(text(m)).toContain('Put back 1 price.');
   });
 
   it('says when an undo left notes changed since', async () => {
@@ -110,7 +110,7 @@ describe('RefreshPricesModal (#755)', () => {
     await flush();
     button(m, /^Undo this refresh$/).click();
     await flush();
-    expect(text(m)).toContain('Put back 1 note. 2 changed since and were left as they are.');
+    expect(text(m)).toContain('Put back 1 price. 2 changed since and were left as they are.');
   });
 
   it('offers no write when there is nothing to write, and says why a check failed', async () => {
@@ -138,7 +138,7 @@ describe('RefreshPricesModal (#755)', () => {
     button(m, /^Write 1 price$/).click();
     await flush();
 
-    expect(text(m)).toContain("The write's outcome is unknown (network error). Some prices may have been written");
+    expect(text(m)).toContain("It isn't clear whether this went through (network error). Some prices may have been written");
     expect(text(m)).not.toContain('Nothing was written');
     const again = button(m, /^Check again$/);
     expect(again.disabled).toBe(false);

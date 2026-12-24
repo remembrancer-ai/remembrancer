@@ -49,7 +49,7 @@ type MutableState = Omit<
 
 const FEATURES = ['output_input_comparisons_v1', 'input_text_v1'] as const;
 const message = (error: unknown) =>
-  error instanceof Error ? error.message : 'Impact review read failed';
+  error instanceof Error ? error.message : 'The build records couldn’t be read';
 
 const initial = (): MutableState => ({
   capability: 'loading',
@@ -255,7 +255,7 @@ export function useSourceImpactReview({
         session.boundNamespace !== data.vault_namespace
       ) {
         throw Error(
-          'Engine vault changed. Review the current source again before reading impact.',
+          'The Engine serves another vault now. Open this again.',
         );
       }
       session.boundNamespace ??= data.vault_namespace;

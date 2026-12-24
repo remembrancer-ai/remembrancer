@@ -56,10 +56,10 @@ it('leaves the operation undoable when it is called off, or when nothing would b
 it('asks before an undo that takes notes away, however many changes it covers', () => {
   const made = (source_tool: string, description = source_tool) => ({ source_tool, description });
   expect(madeWarning([made('update-node'), made('batch-mutate', 'batch-mutate: 3 ops (3 update)')])).toBeUndefined();
-  expect(madeWarning([made('materialize-transcript')])).toMatch(/^This removes the note it made, with everything written in it since\./);
-  expect(madeWarning([made('update-node'), made('materialize-transcript')])).toMatch(/^This removes the note they made/);
-  expect(madeWarning([made('create-node'), made('batch-mutate', 'batch-mutate: 5 ops (2 create, 3 update)')])).toMatch(/^This removes the 3 notes they made, with everything written in them since\./);
-  expect(madeWarning([made('wiki-write')])).toMatch(/^A wiki page that was new then is removed/);
+  expect(madeWarning([made('materialize-transcript')])).toMatch(/^This removes the node it made, with everything written in it since\./);
+  expect(madeWarning([made('update-node'), made('materialize-transcript')])).toMatch(/^This removes the node they made/);
+  expect(madeWarning([made('create-node'), made('batch-mutate', 'batch-mutate: 5 ops (2 create, 3 update)')])).toMatch(/^This removes the 3 nodes they made, with everything written in them since\./);
+  expect(madeWarning([made('wiki-write')])).toMatch(/^This also removes a wiki page if the change created it/);
 });
 
 it('reads every page of a query', async () => {

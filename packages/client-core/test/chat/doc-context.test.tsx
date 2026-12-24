@@ -110,8 +110,8 @@ it('hydrates the doc chip from client_state on open (doc:false → disabled)', a
   const docScope = makeDocScope(null);
   const { contextHolder, queryByRole } = renderPane({ docScope, client: convClient({ doc: false }) });
   await waitFor(() => expect(contextHolder.docEnabled).toBe(false));
-  // No doc known → no doc chip rendered (ContextChipsBar gates the whole chip row on docPath).
-  expect(queryByRole('button', { name: 'A' })).toBeNull();
+  // No doc known → nothing to share.
+  expect(queryByRole('button', { name: /^(Stop sharing|Share) / })).toBeNull();
 });
 
 it('resets the chip ON for a fresh conversation (follow to an unlinked note)', async () => {
@@ -128,15 +128,12 @@ it('renders the doc chip and persists a toggle read-modify-write', async () => {
   const docScope = makeDocScope({ path: 'Notes/Quarterly Planning.md', id: 'nq' });
   const client = convClient({ board: false, activeBoardId: 'b9' });
   const { contextHolder, getByRole } = renderPane({ docScope, client });
-  // The chip itself carries the doc's name (basename, no .md) — it must be obvious what joins the context.
-  const chip = await waitFor(() => getByRole('button', { name: 'Quarterly Planning' }));
-  expect(chip.classList.contains('ctx-chip-doc')).toBe(true);
-  expect(chip.classList.contains('on')).toBe(true);
-  fireEvent.click(chip);
+  // The line carries the doc's name (basename, no .md): it must be obvious what joins the context.
+  fireEvent.click(await waitFor(() => getByRole('button', { name: 'Stop sharing Quarterly Planning with the chat' })));
   // RMW: doc flips, web-managed board/activeBoardId/nodes preserved verbatim.
   await waitFor(() => expect(client.setState).toHaveBeenCalledWith(expect.any(String), { doc: false, board: false, nodes: [], activeBoardId: 'b9' }));
   expect(contextHolder.docEnabled).toBe(false);
-  await waitFor(() => expect(chip.classList.contains('on')).toBe(false));
+  await waitFor(() => getByRole('button', { name: 'Share Quarterly Planning' }));
 });
 
 it('reverts the chip when persistence fails', async () => {
@@ -144,11 +141,11 @@ it('reverts the chip when persistence fails', async () => {
   const client = convClient();
   client.setState = vi.fn(async () => { throw new Error('boom'); });
   const { contextHolder, getByRole } = renderPane({ docScope, client });
-  const chip = await waitFor(() => getByRole('button', { name: 'A' }));
+  const chip = await waitFor(() => getByRole('button', { name: 'Stop sharing A with the chat' }));
   fireEvent.click(chip);
   await waitFor(() => expect(client.setState).toHaveBeenCalled());
   await waitFor(() => expect(contextHolder.docEnabled).toBe(true)); // reverted
-  await waitFor(() => expect(chip.classList.contains('on')).toBe(true));
+  await waitFor(() => getByRole('button', { name: 'Stop sharing A with the chat' }));
 });
 
 it('reverts the chip when the engine reports ok:false (setState resolves false, not throws)', async () => {
@@ -156,11 +153,11 @@ it('reverts the chip when the engine reports ok:false (setState resolves false, 
   const client = convClient();
   client.setState = vi.fn(async () => false);
   const { contextHolder, getByRole } = renderPane({ docScope, client });
-  const chip = await waitFor(() => getByRole('button', { name: 'A' }));
+  const chip = await waitFor(() => getByRole('button', { name: 'Stop sharing A with the chat' }));
   fireEvent.click(chip);
   await waitFor(() => expect(client.setState).toHaveBeenCalled());
   await waitFor(() => expect(contextHolder.docEnabled).toBe(true)); // reverted
-  await waitFor(() => expect(chip.classList.contains('on')).toBe(true));
+  await waitFor(() => getByRole('button', { name: 'Stop sharing A with the chat' }));
 });
 
 it('a failed persist does not clobber another conversation opened mid-flight', async () => {
@@ -172,7 +169,7 @@ it('a failed persist does not clobber another conversation opened mid-flight', a
   let rejectSetState!: (err: unknown) => void;
   client.setState = vi.fn(() => new Promise<boolean>((_, rej) => { rejectSetState = rej; }));
   const { contextHolder, getByRole } = renderPane({ docScope, client });
-  const chip = await waitFor(() => getByRole('button', { name: 'A' }));
+  const chip = await waitFor(() => getByRole('button', { name: 'Stop sharing A with the chat' }));
   fireEvent.click(chip); // optimistic flip to false; the persist hangs
   await waitFor(() => expect(client.setState).toHaveBeenCalled());
   // Switch notes mid-flight: follow opens B's linked conversation c2 (hydrates doc:false).

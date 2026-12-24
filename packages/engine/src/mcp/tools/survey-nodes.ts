@@ -26,11 +26,11 @@ export const surveyNodesRequestSchema = z.strictObject({
 });
 
 const DESCRIPTION =
-  'Group notes by similarity to find the kinds hiding in untyped notes. Read-only. '
+  'Group notes by similarity to find the types hiding in untyped notes. Read-only. '
   + 'With no arguments it surveys every note that has no type; types looks for sub-groups inside those types, path_prefix limits it to a folder, and within splits one group of an earlier survey. '
   + 'Each group has a note count, cohesion (0–1: how alike its notes are), its most typical notes as samples, and what its notes share: folders, title patterns (such as "<date> …"), "Label: value" lines, headings and frontmatter fields, each with the share of the group that has it. '
-  + 'Use the samples and shared features to name a kind and its fields; get-node reads a sample in full. Group 0 is the rest: notes in clusters too small to report. '
-  + 'It always forms up to max_groups groups, so one kind is often split across several (by the app it was exported from, or how it is written): treat groups with the same shared features as one kind, using each group\'s nearest (its most similar other group) as a hint. Ask for fewer groups with max_groups, or split a mixed group with within. '
+  + 'Use the samples and shared features to name a type and its fields; get-node reads a sample in full. Group 0 is the rest: notes in clusters too small to report. '
+  + 'It always forms up to max_groups groups, so one type is often split across several (by the app it was exported from, or how it is written): treat groups with the same shared features as one type, using each group\'s nearest (its most similar other group) as a hint. Ask for fewer groups with max_groups, or split a mixed group with within. '
   + 'To act on a group, page its note ids with members_of and pass them as node_ids to query-nodes or to update-node (add_types, set_fields). '
   + 'Groups come from the search index\'s stored embeddings, which include each note\'s title and folder, and the same notes always give the same groups. Notes not embedded yet are counted in scope.not_indexed and left out. '
   + `Surveys are held in memory (the last ${SURVEY_LIMITS.storedSurveys}, lost on restart); NOT_FOUND for a survey_id means run the survey again. `

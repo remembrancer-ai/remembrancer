@@ -47,7 +47,7 @@ export function getWikiConfig(db: Database.Database): WikiConfig {
 }
 
 /** The refusal a wiki write returns when the vault map turns wiki pages off. */
-export const WIKIS_OFF_MESSAGE = 'Wiki pages are off: wikiType is none in Settings/Vault.md. Name the kind wiki pages take to write them.';
+export const WIKIS_OFF_MESSAGE = 'Wiki pages are off: wikiType is none in Settings/Vault.md. Name the type wiki pages take to write them.';
 
 /** The config narrowed for writing wiki pages, or null when the wiki page kind is none. */
 export function wikiWriteConfig(config: WikiConfig): WikiWriteConfig | null {

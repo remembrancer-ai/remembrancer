@@ -17,9 +17,9 @@
 .viz-head {
   display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px 0 14px; box-sizing: border-box;
 }
-.viz-head .vt { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.viz-head .vt { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; }
 .viz-head .vt .q { font-size: 14px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.viz-head .vt .vsub { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.viz-head .vt .vsub { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--text-dim); white-space: nowrap; }
 .viz-head .vactions { margin-left: auto; display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .viz-head .viz-chev { width: 18px; border: 0; background: transparent; box-shadow: none; padding: 0; color: var(--text-faint); font-size: 11px; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
 .viz-head .viz-chev:hover { color: var(--text); }
@@ -47,7 +47,7 @@
 .viz--pane .viz-toolbar { padding: 0 12px; }
 .viz--pane > .viz-toolbar:first-child { border-top: 0; }
 .viz-tb-spacer { flex: 1 1 auto; }
-.viz-tb-wrap { position: relative; display: inline-flex; }
+.viz-tb-wrap, .viz-tb-tabs { position: relative; display: inline-flex; gap: 2px; }
 .viz-tb-btn {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; margin: 0;
   border: 0; border-radius: var(--r-sm); background: transparent; box-shadow: none;
@@ -101,6 +101,8 @@
 /* Fit level 3 — the results count joins them. */
 .viz-toolbar.is-tight .viz-tb-results-wrap { display: contents; }
 .viz-toolbar.is-tight .viz-tb-results-wrap > .viz-tb-btn { display: none; }
+/* Nothing is left to fold away, so an open search gives way: the card must not widen a narrow pane. */
+.viz-toolbar.is-tight .viz-tb-search { min-width: 60px; }
 .viz-pop.viz-more-menu { min-width: 150px; }
 .viz-more-menu .viz-tb-badge { margin-left: auto; }
 .viz-spin {
@@ -234,6 +236,7 @@
   max-height: 280px; overflow-y: auto;
 }
 .typelock-mi {
+  border: 0; background: none; box-shadow: none;
   display: block; width: 100%; text-align: left; padding: 5px 9px; border-radius: var(--r-sm);
   font-size: 12px; color: var(--text-dim); transition: background var(--fast), color var(--fast);
 }
@@ -352,6 +355,7 @@
   box-shadow: 0 8px 24px rgba(0,0,0,.28);
 }
 .fchip-add-menu button {
+  border: 0; background: none; box-shadow: none;
   display: block; width: 100%; text-align: left; padding: 5px 9px; border-radius: var(--r-sm);
   font-size: 12px; color: var(--text-dim); transition: background var(--fast), color var(--fast);
 }
@@ -462,11 +466,16 @@
 .vfilter .fchip:hover { color: var(--text-dim); }
 .vfilter .fchip.on { background: var(--active); color: var(--text); border-color: var(--border-strong); }
 .vfilter .fchip .d { width: 7px; height: 7px; border-radius: 2px; }
+/* The status colours are too light to read as text (2.3:1 on their own tint), so the text is mixed with
+   the host's own text colour, which darkens it in a light theme and lightens it in a dark one. */
 .spill {
+  --st: var(--st-todo);
   font-size: 12.5px; padding: 1px 8px; border-radius: 999px;
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  color: color-mix(in srgb, var(--st) 55%, var(--text, var(--text-normal)));
+  background: color-mix(in srgb, var(--st) 15%, transparent);
 }
-.spill .d { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.spill .d { width: 6px; height: 6px; border-radius: 50%; background: var(--st); }
 .vkanban { display: flex; align-items: flex-start; gap: 12px; padding: 12px; min-width: min-content; }
 /* Per-column widths are set inline from spec.column_widths via the resize handle. */
 .kcol {
@@ -530,6 +539,11 @@
 .vtask .tproj, .vtask .tdue { font-size: 12px; color: var(--text-dim); }
 .viz-stale button { color: var(--accent); text-decoration: underline; }
 .cell-popover { min-width: 220px; max-width: 320px; max-height: 240px; overflow-y: auto; padding: 3px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--border-2); box-shadow: 0 6px 24px rgba(0, 0, 0, .28); }
+/* A menu floating over the page (`useFloatingMenu`), clear of the browser's own popover box. */
+.cell-popover-float { position: fixed; inset: auto; margin: 0; color: var(--text); }
+/* An enum's value while its menu is open, sized as the value it stands for so nothing moves. */
+.cell-enum-edit { display: inline-flex; align-items: center; max-width: 100%; }
+.cell-enum-none { color: var(--text-faint); }
 .cell-popover .opt { display: flex; align-items: center; gap: 7px; padding: 4px 7px; border-radius: 5px; cursor: pointer; color: var(--text); font-size: 11px; }
 .cell-popover .opt[data-active="true"] { background: var(--active); }
 .cell-popover .opt .swatch { width: 7px; height: 7px; border-radius: 2px; background: var(--accent); flex: none; }
@@ -671,14 +685,6 @@ button.ref-list-chip-x {
 }
 button.ref-list-chip-x:hover { background: var(--active); color: var(--text); }
 button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
-.ctx-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.ctx-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border-2); border-radius: var(--r-sm); background: transparent; color: var(--text-faint); font: 11px var(--font-ui); cursor: pointer; transition: var(--fast); }
-.ctx-chip:hover { color: var(--text-dim); border-color: var(--border-strong); }
-.ctx-chip.on { color: var(--accent-bright); border-color: var(--accent-line); background: var(--accent-dim); }
-.ctx-chip.node { cursor: default; }
-.ctx-chip.add { color: var(--text-faint); border-style: dashed; }
-.ctx-chip-x { border: none; background: none; color: inherit; cursor: pointer; padding: 0 0 0 2px; font-size: 13px; line-height: 1; opacity: .7; }
-.ctx-chip-x:hover { opacity: 1; }
 .cal-head { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 12px 8px; }
 .cal-month { min-width: 140px; text-align: center; font-size: 14px; font-weight: 600; color: var(--text); }
 .cal-nav {
@@ -750,7 +756,6 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 .cell-bool-opt:hover { background: var(--hover); color: var(--text); }
 .cell-bool-clear { color: var(--text-faint); }
 .cell-bool-clear:hover { background: var(--hover); color: var(--text-dim); }
-.cell-edit-date-input { display: block; }
 .c-bulk-check { width: 28px; }
 .bulk-bar {
   display: flex;
@@ -1078,6 +1083,7 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 
 /* Sections and groups: collapsible like Backlinks' "Linked mentions". */
 .vp-section { margin-top: 14px; }
+.vp-section[hidden] { display: none; }
 .vp-section > summary, .vp-group > summary { list-style: none; cursor: pointer; user-select: none; }
 .vp-section > summary::-webkit-details-marker, .vp-group > summary::-webkit-details-marker { display: none; }
 .vp-section-head { display: flex; align-items: center; gap: 4px; margin: 0 8px; padding: 4px 6px; border-radius: var(--radius-s); font-weight: 600; }
@@ -1213,9 +1219,6 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 .vp-dialog [role="alert"] { color: var(--text-error); }
 .vp-dialog details { margin-top: 8px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .vp-dialog details p { margin: 2px 0; }
-/* Single-home paid action is visually separate from read-only inspection refresh. */
-.vp-home-refresh { border: 1px solid var(--background-modifier-border); border-radius: 8px; margin-top: 16px; padding: 16px; }
-.vp-home-refresh h3:focus { outline: 2px solid var(--interactive-accent); outline-offset: 4px; }
 /* Topic wiki from a note (#387): the proposal's fields and alternatives. */
 .vp-topic-field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .vp-topic-field input, .vp-topic-field textarea { width: 100%; }
@@ -1330,10 +1333,10 @@ span.vz-note-chip > * { white-space: normal; }
   color: var(--text); font: inherit; font-size: 13px; text-align: left; overflow-wrap: anywhere; cursor: text;
   transition: background var(--fast);
 }
-/* The value is a flex row, which would drop the space after the comma. */
-.vz-note-editor-value .viz-ref-sep { white-space: pre; }
+.vz-note-editor-refs { min-width: 0; line-height: 1.55; }
 .vz-note-editor-value:hover { background: var(--hover); }
 .vz-note-editor-field dd .cell-edit-wrap { min-width: 0; width: 100%; }
+.vz-note-editor-field dd .cell-enum-edit { min-height: 28px; padding: 3px 8px; box-sizing: border-box; font-size: 13px; }
 .vz-note-editor-field dd .cell-error-msg { padding: 0 8px 4px; }
 /* The body, flush in the card: written in the interface face, as Obsidian's editor does. */
 .vz-note-editor-body { display: flex; flex-direction: column; min-width: 0; }
@@ -1351,3 +1354,50 @@ span.vz-note-chip > * { white-space: normal; }
   border-radius: var(--r-md); background: var(--panel-2); color: var(--text);
   white-space: pre-wrap; font-family: var(--font-ui); font-size: 12.5px; line-height: 1.5;
 }
+
+/* A phone (VizToolbar and VizCard's `phone`): one row of 44px controls, sheets instead of popovers, and a
+   list instead of a table. */
+.viz-toolbar.is-phone { gap: 0; min-height: 52px; padding: 0 4px; }
+.is-phone .viz-tb-btn, .viz-sheet .viz-tb-btn, .viz-more .viz-tb-btn { height: 44px; padding: 0 12px; font-size: 15px; gap: 8px; }
+.is-phone .viz-tb-btn svg { width: 18px; height: 18px; } .is-phone .viz-tb-icon.on { background: none; color: var(--accent); }
+.is-phone .viz-tb-btn:not(.viz-tb-layout, [title="Filter"]) .viz-tb-label { display: none; }
+.is-phone .viz-tb-wrap:has(> [title="Filter"]) { order: 1; }
+.viz-toolbar.is-phone:has(> .viz-tb-search) > :not(.viz-tb-search) { display: none; }
+.is-phone > .viz-tb-search { flex: 1; height: 44px; margin: 4px 8px; }
+.is-phone > .viz-tb-search input { flex: 1; width: 0; height: 100%; font-size: 16px; }
+.is-phone > .viz-tb-search .viz-tb-icon { width: 44px; height: 44px; }
+.viz-scrim { position: fixed; inset: 0; z-index: 45; background: rgba(20, 20, 22, .4); }
+.viz-sheet { position: fixed; inset: auto 0 0; z-index: 46; display: flex; flex-direction: column; max-height: 88dvh; border-radius: 16px 16px 0 0; background: var(--panel); color: var(--text); font-size: 15px; }
+.viz-sheet-head { display: flex; align-items: center; flex: none; min-height: 56px; padding: 4px 6px 4px 16px; border-bottom: 1px solid var(--border); }
+.viz-sheet-head > strong { flex: 1; font-size: 17px; font-weight: 600; }
+.viz-sheet-head .viz-tb-btn:disabled { opacity: .5; cursor: default; }
+.viz-sheet-in { overflow-y: auto; padding: 8px 0 20px; }
+.viz-sheet-foot { flex: none; padding: 12px 16px 20px; border-top: 1px solid var(--border); }
+.viz-sheet-done { width: 100%; height: 48px; border: 0; border-radius: var(--r-md); background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; }
+.viz-sheet :is(.viz-mi, .col-picker-row) { min-height: 48px; padding: 0 16px; border-radius: 0; font-size: 15px; }
+.viz-sheet .viz-pop-title { padding: 12px 16px 4px; font-size: 13px; }
+.viz-sheet :is(.viz-pop-note, .viz-pop-section) { padding: 8px 16px; font-size: 13px; }
+.viz-sheet :is(select, input:not([type="checkbox"])) { height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel); font-size: 16px; }
+.viz-sheet input[type="checkbox"] { width: 20px; height: 20px; }
+.viz-sheet .viz-filter-pop { display: flex; flex-direction: column; gap: 14px; width: auto; max-width: none; padding: 16px; overflow-y: auto; container: none; }
+.viz-sheet .viz-filter-row { grid-template-columns: auto auto minmax(0, 1fr) 44px; gap: 4px 6px; }
+.viz-sheet :is(.viz-filter-prop, .viz-filter-op, .fname) { height: auto; padding: 0; border: 0; background: none; color: var(--text-dim); font: 400 13px var(--font-ui); }
+.viz-sheet .viz-filter-row > :nth-child(3):not(.viz-filter-x) { grid-column: 1 / -1; } .viz-sheet .viz-filter-row:first-child > .viz-filter-op { display: none; } .viz-sheet .viz-filter-row:first-child > .typelock-wrap { grid-row: 2; } .viz-sheet .typelock-caret { font-size: 15px; }
+.viz-sheet .viz-filter-row > select:nth-child(2) { grid-column: 1 / 4; grid-row: 2; } .viz-sheet .viz-filter-row > select:nth-child(2) + input { grid-row: 3; }
+.viz-sheet .viz-filter-row > .viz-filter-x { grid-row: 1; grid-column: 4; width: 44px; height: 24px; }
+.viz-sheet .typelock-wrap { width: 100%; flex-direction: column; } .viz-sheet .typelock-chip, .viz-sheet .fchip-offer { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel); font-size: 15px; }
+.viz-sheet :is(.typelock-menu, .fchip-add-menu) { position: static; width: 100%; max-height: none; margin-top: 4px; box-shadow: none; box-sizing: border-box; }
+.viz-sheet :is(.typelock-mi, .fchip-add-menu button) { min-height: 44px; font-size: 15px; } .viz-sheet .typelock-box { width: 32px; height: 32px; }
+.viz-sheet .field-chips { flex-direction: column; align-items: stretch; gap: 14px; padding: 0; }
+.viz-sheet .fchip { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 6px 0; height: auto; padding: 0; border: 0; border-radius: 0; background: none; font-size: 15px; }
+.viz-sheet .fchip > :not(.fname, .flabel, .x) { grid-column: 1 / -1; order: 1; max-width: none; } .viz-sheet .fchip .x { width: 44px; height: 24px; padding: 0; border: 0; background: none; font-size: 20px; }
+.viz-sheet .fchip-editor { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; } .viz-sheet .fchip-editor > input { flex: 1; min-width: 0; max-width: none; } .viz-sheet .fchip-editor button { min-height: 40px; padding: 0 14px; font-size: 15px; }
+.viz-sheet :is(.fchip-end, .fchip-bound) { flex-wrap: wrap; gap: 6px; width: 100%; } .viz-sheet .fchip-bound { flex: 1; width: auto; } .viz-sheet .fchip-bound > * { flex: 1; min-width: 0; max-width: none; }
+.viz-sheet .fchip-offer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; height: auto; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.viz-sheet .fchip-offer-any { display: flex; align-items: center; height: 44px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: var(--r-md); color: var(--text-dim); }
+.viz-sheet .fchip-add-wrap { display: block; width: 100%; } .viz-sheet .fchip-add-btn { width: 100%; height: 44px; border: 1px solid var(--border-strong); border-radius: var(--r-md); color: var(--text); font: inherit; }
+.viz-prow { display: flex; align-items: center; gap: 12px; width: 100%; height: auto; min-height: 64px; margin: 0; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; box-shadow: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+.viz-prow.on { background: var(--accent-dim); } .viz-prow-text { display: grid; flex: 1; gap: 4px; min-width: 0; } .viz-prow-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--text-dim); font-size: 13px; }
+.viz-prow-box { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); font-size: 14px; } .viz-prow.on .viz-prow-box { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.viz-more { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; min-height: 52px; border-top: 1px solid var(--border); padding: 0 16px 0 4px; color: var(--text-dim); font-size: 13px; }
+.viz--phone .bulk-bar { padding: 8px 12px; font-size: 13px; } .viz--phone .bulk-btn { min-height: 40px; padding: 0 12px; font-size: 14px; } .viz--phone .bulk-bar :is(input, select) { min-height: 40px; font-size: 16px; }

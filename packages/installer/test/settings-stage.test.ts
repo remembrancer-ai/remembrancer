@@ -127,6 +127,73 @@ describe('runSettingsStage', () => {
     });
   });
 
+  /** The plan an OpenRouter-only install saved when its defaults were MiMo-V2.5. */
+  async function stoppedInstall(roles: Array<[setting: string, title: string]> = [
+    ['curator.model', 'GLM 5.2'], ['chat.titleModel', 'MiMo-V2.5'], ['engine.visionModel', 'MiMo-V2.5'],
+  ]) {
+    const { state, path } = await setup({
+      vision: 'model', seeded: false,
+      models: [
+        { title: 'GLM 5.2', provider: 'openrouter', model: 'z-ai/glm-5.2', add_to_catalog: true },
+        { title: 'MiMo-V2.5', provider: 'openrouter', model: 'xiaomi/mimo-v2.5', add_to_catalog: true },
+      ],
+      settings: roles.map(([setting, title]) => ({ setting, value: `[[${title}]]` })),
+    });
+    state.plan.providers = [{ provider: 'openrouter', source: 'entered', check: 'valid', detail: 'accepted' }];
+    state.plan.models.roles = roles.map(([setting, model]) => ({ setting, label: setting, model, inherits: false, off: null }));
+    const engine = fakeEngineTools();
+    engine.unlisted.add('xiaomi/mimo-v2.5');
+    const warnings: string[] = [];
+    const prompter = createScriptedPrompter({ version: 1, vault: { path: '/notes' } }, line => { if (line.startsWith('Warning: ')) warnings.push(line); });
+    return { state, path, engine, warnings, run: () => runSettingsStage(deps(engine, prompter).deps, state, path) };
+  }
+
+  it('gives a model its provider dropped the next choice, and saves it in the plan', async () => {
+    const { path, engine, warnings, run } = await stoppedInstall();
+
+    await run();
+
+    expect(engine.catalog.map(entry => entry.title)).toEqual(['GLM 5.2', 'MiMo-V2.6-Flash']);
+    expect(updates(engine)).toEqual([
+      ['engine', { visionModel: '[[MiMo-V2.6-Flash]]' }],
+      ['chat', { titleModel: '[[MiMo-V2.6-Flash]]' }],
+      ['curator', { model: '[[GLM 5.2]]' }],
+    ]);
+    expect(warnings).toEqual(['Warning: OpenRouter no longer offers MiMo-V2.5, so MiMo-V2.6-Flash at $0.14 in / $0.28 out per million tokens is used instead.']);
+    // Verification and the attachment prices read the saved plan.
+    const plan = (await loadState(path))!.plan;
+    expect(plan.models.roles.map(role => role.model)).toEqual(['GLM 5.2', 'MiMo-V2.6-Flash', 'MiMo-V2.6-Flash']);
+    expect(plan.models.models.map(model => model.title)).toEqual(['GLM 5.2', 'MiMo-V2.6-Flash']);
+  });
+
+  it('keeps going when the next choice is gone too', async () => {
+    const { engine, warnings, run } = await stoppedInstall();
+    engine.unlisted.add('xiaomi/mimo-v2.6-flash').add('xiaomi/mimo-v2.6-pro');
+
+    await run();
+
+    expect(engine.catalog.map(entry => entry.title)).toEqual(['GLM 5.2', 'Minimax M3 (OpenRouter)']);
+    expect(warnings).toHaveLength(2);
+  });
+
+  it('lets a job of Curator\'s follow its writing model when the one chosen for it is gone', async () => {
+    const { path, engine, warnings, run } = await stoppedInstall([['curator.model', 'GLM 5.2'], ['curator.wikiHomeModel', 'MiMo-V2.5']]);
+
+    await run();
+
+    expect(updates(engine)).toEqual([['curator', { model: '[[GLM 5.2]]', wikiHomeModel: null }]]);
+    expect(warnings).toEqual(['Warning: OpenRouter no longer offers MiMo-V2.5, so Curator\'s writing model is used instead.']);
+    expect((await loadState(path))!.plan.models.roles[1]).toMatchObject({ model: null, inherits: true });
+  });
+
+  it('stops before any setting when no other model can do the job', async () => {
+    const { engine, run } = await stoppedInstall();
+    for (const model of ['xiaomi/mimo-v2.6-flash', 'xiaomi/mimo-v2.6-pro', 'minimax/minimax-m3']) engine.unlisted.add(model);
+
+    await expect(run()).rejects.toThrow(/no longer offers .*no other model your keys allow can do its job \(engine\.visionModel\)/);
+    expect(updates(engine)).toEqual([]);
+  });
+
   it('applies the vault map in one call before the wiki and curator domains, a none as null', async () => {
     const { state, path } = await setup({
       vision: 'off',
@@ -341,7 +408,7 @@ describe('attachment extraction consent', () => {
 });
 
 describe('extractionPreview', () => {
-  it('counts files by kind for the chosen provider, with a rough cost', async () => {
+  it('counts files by type for the chosen provider, with a rough cost', async () => {
     const { state } = await setup({
       keys: ['GEMINI_API_KEY', 'DEEPGRAM_API_KEY'],
       files: { '.PNG': 100, '.jpg': 900, '.gif': 5, '.pdf': 7, '.mp3': 2, '.docx': 3 },

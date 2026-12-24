@@ -47,6 +47,7 @@ export function registerMemoryCheckPass(server: McpServer, service: MemoryServic
       limit: z.number().int().min(1).max(CHECK_PASS_LIMITS.queue).default(50).describe('queue and questions: how many.'),
       exclude: z.array(z.number().int()).optional().describe('queue: memories to leave out.'),
       ids: z.array(z.number().int().positive()).max(CHECK_PASS_LIMITS.queue).optional(),
+      since: z.record(z.string(), z.string()).optional().describe('asked: when the question put to them was raised, by memory id. A later one stays unasked.'),
       node_ids: z.array(z.string()).max(CHECK_PASS_LIMITS.notes).optional(),
       marks: z.array(z.object({ memory_id: z.number().int().positive(), why: z.string(), note_id: z.string().optional(), other_id: z.number().int().positive().optional() })).max(CHECK_PASS_LIMITS.marks).optional(),
       verdicts: z.array(verdictSchema).max(CHECK_PASS_LIMITS.verdicts).optional(),
@@ -69,7 +70,7 @@ export function registerMemoryCheckPass(server: McpServer, service: MemoryServic
             closeDeadQuestions(db);
             return ok({ questions: questionsForOwner(db, params.limit) });
           case 'asked':
-            return params.ids ? ok({ marked: markAsked(db, params.ids) }) : missing('ids');
+            return params.ids ? ok({ marked: markAsked(db, params.ids, params.since) }) : missing('ids');
           case 'mark_due':
             return params.marks ? ok({ marked: markDue(db, params.marks) }) : missing('marks');
           case 'note_read':

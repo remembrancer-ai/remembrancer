@@ -265,7 +265,7 @@ export interface LinkTarget { id: string; title: string | null; }
 
 // query-nodes shape we care about
 export type QueryArgs = Record<string, unknown>;
-import type { LinkCountRules, ServerSortBy } from "./link-counts.js";
+import type { LinkCountRules } from "./link-counts.js";
 
 // ---- caller-filter visibility (owned-args) ----
 /** The five filter-strip-owned keys, always materialized (engine defaults), plus the link-count
@@ -273,7 +273,8 @@ import type { LinkCountRules, ServerSortBy } from "./link-counts.js";
 export interface StripState {
   title_contains: string;
   query: string;
-  sort_by: ServerSortBy;
+  /** A column (`ServerSortBy`) or one of the notes' fields, as query-nodes takes it. */
+  sort_by: string;
   sort_order: "asc" | "desc";
   limit: number;
   link_counts?: LinkCountRules;

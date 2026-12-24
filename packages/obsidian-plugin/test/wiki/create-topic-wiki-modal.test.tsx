@@ -31,14 +31,14 @@ it('runs the free check over the Curator, and closes its connection when closed'
     connect: vi.fn(async () => conn as unknown as EngineConnection) });
   document.body.append(modal.contentEl);
   await act(async () => { modal.open(); });
-  await screen.findByRole('button', { name: 'Suggest a topic (paid)' });
+  await screen.findByRole('button', { name: 'Suggest a topic' });
   expect(note).toHaveBeenCalledWith('Clips/Field notes.md');
   expect(conn.call.mock.calls.map(([req]) => req)).toEqual(expect.arrayContaining([
     { name: 'propose-topic-wiki', arguments: { node_id: 'n1', dry_run: true } },
     { name: 'curator-status', arguments: { project: 'Field notes' } },
   ]));
   expect(conn.call).toHaveBeenCalledTimes(2);
-  await act(async () => { screen.getByRole('button', { name: 'Close' }).click(); });
+  await act(async () => { screen.getByRole('button', { name: 'Cancel' }).click(); });
   expect(conn.close).toHaveBeenCalled();
   expect(modal.contentEl.textContent).toBe('');
   modal.contentEl.remove();

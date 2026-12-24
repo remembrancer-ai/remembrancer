@@ -22,11 +22,15 @@ export interface SeededVizSpec {
   title: string;
   query: Record<string, unknown>;
   display_fields: string[];
+  /** Set when the call sorted by a field. */
+  column_sort?: { field: string; order: "asc" | "desc" };
   /** Set when the call selected a link count (#611): the card shows the link-count columns. */
   show_link_counts?: true;
 }
 
 const LINK_COUNT_COLUMNS = new Set(["inlink_count", "outlink_count", "unresolved_link_count"]);
+/** What `sort_by` names when it isn't a field. */
+const NOTE_COLUMNS = new Set(["title", "file_mtime", "indexed_at", "created_at", ...LINK_COUNT_COLUMNS]);
 
 function deriveSeedTitle(query: Record<string, unknown>): string {
   const types = Array.isArray(query.types)
@@ -51,8 +55,13 @@ export function specFromToolInput(input: unknown): SeededVizSpec | null {
     : [];
   const select = (input as Record<string, unknown>).select;
   const selectsLinkCounts = Array.isArray(select) && select.some((col) => LINK_COUNT_COLUMNS.has(col as string));
+  // Sorted by a field, not a column: the table says so with its column sort, as chat's does (chat-core's
+  // withFieldSort). With no columns named it picks its own, and the query's sort still orders it.
+  const sort = typeof query.sort_by === "string" && query.sort_by !== "" && !NOTE_COLUMNS.has(query.sort_by) ? query.sort_by : null;
+  const columns = sort === null || display.length === 0 || display.includes(sort) ? display : [...display.slice(0, MAX_DISPLAY_FIELDS - 1), sort];
   return {
-    kind: "table", title: deriveSeedTitle(query), query, display_fields: display,
+    kind: "table", title: deriveSeedTitle(query), query, display_fields: columns,
+    ...(sort !== null ? { column_sort: { field: sort, order: query.sort_order === "desc" ? "desc" as const : "asc" as const } } : {}),
     ...(selectsLinkCounts ? { show_link_counts: true as const } : {}),
   };
 }

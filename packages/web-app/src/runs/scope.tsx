@@ -19,14 +19,14 @@ export function ChooseNotes({ value, onChange, withKind = true }: { value: Chose
   return (
     <>
       {withKind && (
-        <label><span>Notes of the kind</span>
+        <label><span>Type</span>
           <select className="wa-select" value={value.kind} onChange={(event) => onChange({ ...value, kind: event.target.value })}>
-            <option value="">Any kind</option>
+            <option value="">Any type</option>
             {(stats.data?.type_counts ?? []).map(({ type, count: total }) => <option key={type} value={type}>{type} ({count(total)})</option>)}
           </select>
         </label>
       )}
-      <label><span>In the folder</span><input className="wa-input" list="wa-run-folders" value={value.folder} onChange={(event) => onChange({ ...value, folder: event.target.value })} placeholder="The whole vault" />
+      <label><span>Folder</span><input className="wa-input" list="wa-run-folders" value={value.folder} onChange={(event) => onChange({ ...value, folder: event.target.value })} placeholder="The whole vault" />
         <datalist id="wa-run-folders">{(stats.data?.folders ?? []).map(({ path }) => path && <option key={path} value={path} />)}</datalist></label>
     </>
   );

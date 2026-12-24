@@ -350,7 +350,7 @@ function sectionsView(sections: DossierSections) {
     ...(sections.issues.length > 0 ? { setting_issues: sections.issues } : {}),
     note: sections.from === 'setting'
       ? `The "${sections.list}" list of the dossierSections setting (Settings/Curator/Wikis.md).`
-      : `The built-in "${sections.list}" list. The dossierSections setting (Settings/Curator/Wikis.md) can give this kind its own.` };
+      : `The built-in "${sections.list}" list. The dossierSections setting (Settings/Curator/Wikis.md) can give this type its own.` };
 }
 
 /** The note's `dossier` field as a rebuild mode (#714), and what a live build with `rebuild` would set. */

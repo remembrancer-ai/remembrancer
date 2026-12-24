@@ -127,6 +127,8 @@ function modelAndCap(ctx: Ctx, job: string): string {
 }
 
 /** A folder list as people say it: "/" is the vault root. */
+/** "7d" → "7 days"; any other length of time as it is written. */
+const cadence = (value: string): string => { const days = /^(\d+)d$/.exec(value); return days ? plural(Number(days[1]), 'day') : value; };
 const folders = (dirs: readonly string[]): string => inWords(dirs.map(d => d === '/' || d === '' ? 'the vault root' : d));
 
 /** "0 3 * * *" → "every day at 03:00"; anything else is shown as written. */
@@ -221,17 +223,17 @@ const CURATOR_FEATURES: readonly Feature[] = [
     keys: ['dailyBudgetCents', 'runDailyBudgetCents'],
     summary: ({ s }) => {
       const daily = typeof s.dailyBudgetCents === 'number'
-        ? `the Curator's model work up to ${usd(s.dailyBudgetCents)} a day` : 'no daily limit on the Curator\'s model work';
-      const runs = s.runDailyBudgetCents === 0 ? 'on-demand runs are off'
-        : typeof s.runDailyBudgetCents === 'number' ? `on-demand runs up to ${usd(s.runDailyBudgetCents)} a day, apart from it`
-          : 'no limit on on-demand runs';
+        ? `the Curator may spend up to ${usd(s.dailyBudgetCents)} a day on models` : 'the Curator has no daily limit on what it spends on models';
+      const runs = s.runDailyBudgetCents === 0 ? 'runs you start yourself are off'
+        : typeof s.runDailyBudgetCents === 'number' ? `runs you start yourself have ${usd(s.runDailyBudgetCents)} a day of their own`
+          : 'runs you start yourself have no daily limit';
       return `${daily}; ${runs}`;
     },
   },
   {
     feature: 'nightly-run', domain: 'curator', label: 'Nightly run', section: 'general',
     keys: ['sweepAt', 'tz'],
-    summary: ({ s }) => `every day at ${text(s.sweepAt) || '05:00'}, ${text(s.tz) ? `in ${text(s.tz)}` : 'in the Curator host\'s time zone'}`,
+    summary: ({ s }) => `every day at ${text(s.sweepAt) || '05:00'}, ${text(s.tz) ? `in ${text(s.tz)}` : 'in the time zone of the Curator\'s computer'}`,
   },
   {
     feature: 'journal', domain: 'curator', label: 'Journal', section: 'general',
@@ -239,8 +241,8 @@ const CURATOR_FEATURES: readonly Feature[] = [
     state: ({ s }) => s.journalEnabled === false ? 'off' : 'on',
     sets: { off: () => ({ journalEnabled: false }), on: () => ({ journalEnabled: true }) },
     summary: ctx => ctx.s.journalEnabled === false
-      ? 'runs are recorded in the Curator\'s database only'
-      : `an entry in the Curator Journal after every run, its opening lines by ${modelAndCap(ctx, 'journal')}`,
+      ? 'nothing is written to a journal; the Curator still keeps its own record'
+      : `writes an entry in the Curator Journal after every run; its opening lines are by ${modelAndCap(ctx, 'journal')}`,
     notices: ctx => jobNotices(ctx, ['journal']),
   },
   {
@@ -253,12 +255,12 @@ const CURATOR_FEATURES: readonly Feature[] = [
       on: () => ({ wikiReconciliationMode: 'live' }),
     },
     summary: ({ s }) => {
-      if (s.wikiReconciliationMode === 'dry-run') return 'plans each night\'s wiki work and writes nothing';
+      if (s.wikiReconciliationMode === 'dry-run') return 'plans the wiki work each night and writes nothing';
       if (s.wikiReconciliationMode !== 'live') return 'project and topic wikis are built only when you ask';
       const hold = typeof s.wikiFailureHoldDays === 'number' && s.wikiFailureHoldDays > 0
-        ? `a wiki whose last build failed waits for a change, at most ${plural(s.wikiFailureHoldDays, 'day')}`
-        : 'a wiki whose last build failed is tried again every night';
-      return `keeps registered, unpaused wikis up to date each night; topic wikis with web are refreshed every ${text(s.topicWebCadence) || '7d'} unless set otherwise; ${hold}`;
+        ? `after a failed build, a wiki waits until something changes, for ${plural(s.wikiFailureHoldDays, 'day')} at most`
+        : 'a failed build is tried again every night';
+      return `brings every wiki that isn't paused up to date each night; topic wikis that use the web are refreshed every ${cadence(text(s.topicWebCadence) || '7d')}, unless one has its own time; ${hold}`;
     },
   },
   {
@@ -279,7 +281,7 @@ const CURATOR_FEATURES: readonly Feature[] = [
     ],
   },
   {
-    feature: 'stale-project-nudge', domain: 'curator', label: 'Stale-project nudge', section: 'nightly',
+    feature: 'stale-project-nudge', domain: 'curator', label: 'Idle projects', section: 'nightly',
     keys: ['staleProjectDays', 'staleProjectStatus', 'staleSkipStatuses'],
     alsoReads: ['wikiReconciliationMode', 'vault.projectStatusField'], states: ON_OFF_INACTIVE,
     state: ctx => {
@@ -294,9 +296,9 @@ const CURATOR_FEATURES: readonly Feature[] = [
       on: ({ s }) => (text(s.staleProjectStatus) === '' ? { staleProjectStatus: defaultsFor('curator').staleProjectStatus } : {}),
     },
     summary: ctx => {
-      if (ctx.input.effective.vault.projectStatusField === null) return 'projects have no status field in the vault map, so there is no status to set';
+      if (ctx.input.effective.vault.projectStatusField === null) return 'the vault map names no status field for projects, so there is no status to set';
       const status = text(ctx.s.staleProjectStatus);
-      if (status === '') return 'no project status is changed';
+      if (status === '') return 'idle projects keep their status';
       const skip = strings(ctx.s.staleSkipStatuses);
       const rule = `a project's status to "${status}" when its wiki is more than ${plural(Number(ctx.s.staleProjectDays), 'day')} old${skip.length > 0 ? `, except projects that are ${inWords(skip, 'or')}` : ''}`;
       return wikiUpkeepLive(ctx) ? `sets ${rule}`
@@ -320,21 +322,21 @@ const CURATOR_FEATURES: readonly Feature[] = [
     sets: { off: () => ({ memorySweepEnabled: false }), on: () => ({ memorySweepEnabled: true }) },
     summary: ctx => {
       const { s } = ctx;
-      if (s.memorySweepEnabled !== true) return 'no memories are drawn from notes at night';
+      if (s.memorySweepEnabled !== true) return 'no facts are collected from your notes at night';
       const types = strings(s.memorySweepTypes);
       const paths = strings(s.memorySweepPaths);
-      if (types.length === 0 && paths.length === 0) return 'memorySweepTypes and memorySweepPaths are both empty, so it reads no notes';
+      if (types.length === 0 && paths.length === 0) return 'memorySweepTypes and memorySweepPaths are both empty, so it reads nothing';
       const scope = [
-        ...(types.length > 0 ? [`changed ${inWords(types)} notes`] : []),
-        ...(paths.length > 0 ? [`changed notes under ${folders(paths)}`] : []),
+        ...(types.length > 0 ? [`reads new and changed nodes of type ${inWords(types, 'or')}`] : []),
+        ...(paths.length > 0 ? [`${types.length > 0 ? 'those in' : 'reads new and changed nodes in'} ${folders(paths)}`] : []),
       ].join(' and ');
       // With the nightly check on the notes are read together, so only the per-note cap holds.
-      if (s.memoryCheckEnabled === true) return `${scope}, up to ${plural(Number(s.memorySweepExtractionCap), 'note')} a night, ${plural(Number(s.memorySweepNoteCap), 'memory', 'memories')} from each; ${modelAndCap(ctx, 'memory-sweep')}`;
-      return `${scope}, up to ${plural(Number(s.memorySweepExtractionCap), 'note')} and ${plural(Number(s.memorySweepCap), 'memory', 'memories')} a night (${num(s.memorySweepNoteCap)} per note); ${modelAndCap(ctx, 'memory-sweep')}`;
+      if (s.memoryCheckEnabled === true) return `${scope}, up to ${plural(Number(s.memorySweepExtractionCap), 'node')} a night and ${plural(Number(s.memorySweepNoteCap), 'fact')} from each; ${modelAndCap(ctx, 'memory-sweep')}`;
+      return `${scope}, up to ${plural(Number(s.memorySweepExtractionCap), 'node')} and ${plural(Number(s.memorySweepCap), 'fact')} a night (${num(s.memorySweepNoteCap)} per node); ${modelAndCap(ctx, 'memory-sweep')}`;
     },
     notices: ctx => [
       ...(ctx.s.memorySweepEnabled === true && strings(ctx.s.memorySweepTypes).length === 0 && strings(ctx.s.memorySweepPaths).length === 0
-        ? ['memorySweepEnabled is on, but memorySweepTypes and memorySweepPaths are both empty, so the sweep reads no notes'] : []),
+        ? ['memorySweepEnabled is on, but memorySweepTypes and memorySweepPaths are both empty, so nothing is read'] : []),
       ...(ctx.s.memorySweepEnabled === true ? jobNotices(ctx, ['memory-sweep']) : []),
     ],
   },
@@ -347,8 +349,8 @@ const CURATOR_FEATURES: readonly Feature[] = [
     sets: { off: () => ({ conversationSweepEnabled: false }), on: () => ({ conversationSweepEnabled: true }) },
     summary: ctx => {
       const { s } = ctx;
-      if (s.conversationSweepEnabled !== true) return 'no memories are drawn from chats';
-      return `chats quiet for ${plural(Number(s.conversationSweepSettleHours), 'hour')} with at least ${num(s.conversationSweepMinUserChars)} characters from you, up to ${plural(Number(s.conversationSweepCap), 'memory', 'memories')} a night (${num(s.conversationSweepPerConversationCap)} per chat); ${modelAndCap(ctx, 'conversation-sweep')}`;
+      if (s.conversationSweepEnabled !== true) return 'no facts are collected from your chats';
+      return `reads chats that have been quiet for ${plural(Number(s.conversationSweepSettleHours), 'hour')} and in which you wrote at least ${num(s.conversationSweepMinUserChars)} characters, and saves up to ${plural(Number(s.conversationSweepCap), 'fact')} a night (${num(s.conversationSweepPerConversationCap)} per chat); ${modelAndCap(ctx, 'conversation-sweep')}`;
     },
     notices: ctx => ctx.s.conversationSweepEnabled === true ? jobNotices(ctx, ['conversation-sweep']) : [],
   },
@@ -358,14 +360,14 @@ const CURATOR_FEATURES: readonly Feature[] = [
     state: ({ s }) => s.memoryCheckEnabled === false ? 'off' : 'on',
     sets: { off: () => ({ memoryCheckEnabled: false }), on: () => ({ memoryCheckEnabled: true }) },
     summary: ctx => ctx.s.memoryCheckEnabled === false
-      ? 'memories are checked only when you ask (check-memories); look at a preview before you turn this on'
-      : 'the memories that new notes and chats bear on are checked against their sources and the newest notes, then older ones; '
+      ? 'memories are checked only when you ask (check-memories). Look at a preview before you turn this on'
+      : 'checks the memories that new notes and chats bear on, then older ones, against where they came from and your newest notes; '
         + `the Curator's memory work stops at ${usd(Number(ctx.s.memoryDailyBudgetCents))} a day; ${modelAndCap(ctx, 'memory-check')}`,
     notices: ctx => {
       if (ctx.s.memoryCheckEnabled === false) return [];
       const model = ctx.job('memory-check')?.model;
       return [...jobNotices(ctx, ['memory-check']), ...(model && ctx.input.unpriced?.(model)
-        ? [`${model.title} has no price in its model note, so the night's limit could not be kept: nothing is checked at night, and a new memory is compared with the others only as it is saved.`] : [])];
+        ? [`${model.title} has no price in Settings/Models, so the nightly limit can't be kept: nothing is checked at night, and a new memory is only compared with the others as it is saved`] : [])];
     },
   },
   {
@@ -383,15 +385,15 @@ const CURATOR_FEATURES: readonly Feature[] = [
     },
     summary: ctx => {
       const { s } = ctx;
-      if (s.conversationCaptureMode === 'off') return 'no notes are written from chats';
-      const which = `chats quiet for ${plural(Number(s.conversationCaptureSettleHours), 'hour')} with at least ${num(s.conversationCaptureMinAssistantChars)} characters from the assistant (the first run looks back ${plural(Number(s.conversationCaptureInitialLookbackDays), 'day')})`;
-      if (s.conversationCaptureMode === 'preview') return `previews the notes it would write from ${which}, and writes none`;
-      return `writes notes from ${which}: plans up to ${plural(Number(s.conversationCaptureEvaluationCap), 'chat')} a night and writes up to ${plural(Number(s.conversationCaptureWriteCap), 'note')}, ${num(s.conversationCaptureArtifactCap)} per chat; ${ctx.job('conversation-capture')?.model?.title ?? 'no model'}`;
+      if (s.conversationCaptureMode === 'off') return 'nothing is saved from your chats';
+      const which = `chats that have been quiet for ${plural(Number(s.conversationCaptureSettleHours), 'hour')} and whose answers come to at least ${num(s.conversationCaptureMinAssistantChars)} characters (the first run looks back ${plural(Number(s.conversationCaptureInitialLookbackDays), 'day')})`;
+      if (s.conversationCaptureMode === 'preview') return `shows what it would save from ${which}, and saves nothing`;
+      return `saves useful answers from ${which}. It reads up to ${plural(Number(s.conversationCaptureEvaluationCap), 'chat')} a night and writes up to ${plural(Number(s.conversationCaptureWriteCap), 'node')}, ${num(s.conversationCaptureArtifactCap)} per chat; ${ctx.job('conversation-capture')?.model?.title ?? 'no model'}`;
     },
     notices: ctx => ctx.s.conversationCaptureMode === 'off' ? [] : jobNotices(ctx, ['conversation-capture', 'conversation-capture-coverage']),
   },
   {
-    feature: 'typing-notes', domain: 'curator', label: 'Typing notes', section: 'nightly',
+    feature: 'typing-notes', domain: 'curator', label: 'Giving nodes a type', section: 'nightly',
     keys: ['orgSweepEnabled', 'orgTypePaths', 'orgTypeExcludePaths', 'orgTypeExclude', 'orgTypeCap', 'orgSweepModel', 'orgSweepMaxTokens'],
     jobs: ['note-typing'], states: ON_OFF,
     state: ({ s }) => s.orgSweepEnabled === true ? 'on' : 'off',
@@ -399,17 +401,17 @@ const CURATOR_FEATURES: readonly Feature[] = [
     sets: { off: () => ({ orgSweepEnabled: false }), on: () => ({ orgSweepEnabled: true }) },
     summary: ctx => {
       const { s } = ctx;
-      if (s.orgSweepEnabled !== true) return 'untyped notes are left as they are at night';
+      if (s.orgSweepEnabled !== true) return 'nodes without a type are left as they are';
       const paths = strings(s.orgTypePaths);
       const excluded = strings(s.orgTypeExcludePaths);
       const never = strings(s.orgTypeExclude);
       const where = paths.length > 0 ? `under ${folders(paths)}` : 'anywhere outside the settings folder';
-      return `gives untyped notes a type, up to ${num(s.orgTypeCap)} a night, ${where}${excluded.length > 0 ? ` except under ${folders(excluded)}` : ''}${never.length > 0 ? `; never ${inWords(never, 'or')}` : ''}; ${modelAndCap(ctx, 'note-typing')}`;
+      return `gives nodes without a type one, up to ${num(s.orgTypeCap)} a night, ${where}${excluded.length > 0 ? ` except under ${folders(excluded)}` : ''}${never.length > 0 ? `; never ${inWords(never, 'or')}` : ''}; ${modelAndCap(ctx, 'note-typing')}`;
     },
     notices: ctx => ctx.s.orgSweepEnabled === true ? jobNotices(ctx, ['note-typing']) : [],
   },
   {
-    feature: 'filing-notes', domain: 'curator', label: 'Filing notes', section: 'nightly',
+    feature: 'filing-notes', domain: 'curator', label: 'Filing nodes', section: 'nightly',
     keys: ['orgMoveEnabled', 'orgMovePaths', 'orgMovePin', 'orgMoveCap'], alsoReads: ['orgSweepEnabled'], states: ON_OFF,
     state: ({ s }) => s.orgSweepEnabled === true && s.orgMoveEnabled !== false && strings(s.orgMovePaths).length > 0 ? 'on' : 'off',
     // On needs the organization sweep too, which also turns typing on; folders come back as the default when none are left.
@@ -421,12 +423,12 @@ const CURATOR_FEATURES: readonly Feature[] = [
       }),
     },
     summary: ({ s }) => {
-      if (s.orgSweepEnabled !== true) return 'notes are not moved at night (orgSweepEnabled is off)';
-      if (s.orgMoveEnabled === false) return 'notes are not moved at night (orgMoveEnabled is off)';
+      if (s.orgSweepEnabled !== true) return 'nodes are not moved at night (orgSweepEnabled is off)';
+      if (s.orgMoveEnabled === false) return 'nodes are not moved at night (orgMoveEnabled is off)';
       const dirs = strings(s.orgMovePaths);
-      if (dirs.length === 0) return 'notes are not moved: orgMovePaths is empty';
+      if (dirs.length === 0) return 'nodes are not moved: orgMovePaths is empty';
       const pins = strings(s.orgMovePin);
-      return `moves typed notes from ${folders(dirs)} (not ${dirs.length === 1 ? 'its' : 'their'} subfolders) to their kind's folder, up to ${num(s.orgMoveCap)} a night${pins.length > 0 ? `; never moves ${inWords(pins, 'or')}` : ''}`;
+      return `moves typed nodes from ${folders(dirs)} (not ${dirs.length === 1 ? 'its' : 'their'} subfolders) to their type's folder, up to ${num(s.orgMoveCap)} a night${pins.length > 0 ? `; never moves ${inWords(pins, 'or')}` : ''}`;
     },
   },
   {
@@ -436,7 +438,7 @@ const CURATOR_FEATURES: readonly Feature[] = [
     alsoReads: ['vault.personType', 'vault.companyType', 'vault.projectType'],
     states: [{ id: 'off', label: 'Off' }, { id: 'report', label: 'Report only' }, { id: 'apply', label: 'Adding links' }, { id: 'inactive', label: 'Inactive' }],
     notices: ctx => ctx.s.linkSweepEnabled === true && linkKinds(ctx).length === 0
-      ? ['linkSweepEnabled is on, but linkSweepTargetTypes is empty and the vault map names no project, person or company kind, so the sweep reads nothing'] : [],
+      ? ['linkSweepEnabled is on, but linkSweepTargetTypes is empty and the vault map names no project, person or company type, so nothing is read'] : [],
     state: ctx => ctx.s.linkSweepEnabled !== true ? 'off' : linkKinds(ctx).length === 0 ? 'inactive'
       : ctx.s.linkSweepMode === 'apply' ? 'apply' : 'report',
     sets: {
@@ -447,17 +449,17 @@ const CURATOR_FEATURES: readonly Feature[] = [
     summary: ctx => {
       const { s } = ctx;
       if (s.linkSweepEnabled !== true) return s.linkSweepMode === 'apply' ? 'set to add links when turned on' : 'set to list links when turned on';
-      if (linkKinds(ctx).length === 0) return 'set on, but it has no kinds of notes to look for: linkSweepTargetTypes is empty and the vault map names no project, person or company kind';
-      const when = s.linkSweepSchedule === 'timer' ? 'every 30 minutes' : 'nightly';
-      const order = s.linkSweepBacklog === 'off' ? 'new notes only' : 'new notes first, then those it has never read, fewest links first';
-      const quiet = Number(s.linkSweepQuietMinutes) > 0 ? `; skips notes edited in the last ${plural(Number(s.linkSweepQuietMinutes), 'minute')}` : '';
+      if (linkKinds(ctx).length === 0) return 'set on, but it has no types to look for: linkSweepTargetTypes is empty and the vault map names no project, person or company type';
+      const when = s.linkSweepSchedule === 'timer' ? 'every 30 minutes' : 'every night';
+      const order = s.linkSweepBacklog === 'off' ? 'reads new nodes only' : 'reads new nodes first, then those it has never read, fewest links first';
+      const quiet = Number(s.linkSweepQuietMinutes) > 0 ? `, and skips nodes edited in the last ${plural(Number(s.linkSweepQuietMinutes), 'minute')}` : '';
       const targets = strings(s.linkSweepTargetTypes);
       const v = ctx.input.effective.vault;
-      const of = targets.length > 0 ? `${inWords(targets)} notes`
+      const of = targets.length > 0 ? `nodes of type ${inWords(targets, 'or')}`
         : inWords([...(v.personType !== null ? ['people'] : []), ...(v.companyType !== null ? ['companies'] : []), ...(v.projectType !== null ? ['projects'] : [])]);
-      const read = `${order}, up to ${plural(Number(s.linkSweepNoteCap), 'note')} a run${quiet}`;
-      if (s.linkSweepMode !== 'apply') return `lists ${when} in the journal the mentions of ${of} it could link, and changes no note; ${read}`;
-      return `adds links ${when} to people (names of two or more words) and companies; ${read}. Other matches are listed in the journal`;
+      const read = `${order}, up to ${plural(Number(s.linkSweepNoteCap), 'node')} a run${quiet}`;
+      if (s.linkSweepMode !== 'apply') return `lists missing links to ${of} in the journal ${when}, and changes nothing; ${read}`;
+      return `adds missing links to people (names of two or more words) and companies ${when}; ${read}. Other missing links are listed in the journal`;
     },
   },
   {
@@ -470,7 +472,7 @@ const CURATOR_FEATURES: readonly Feature[] = [
     },
     summary: ctx => ctx.s.fieldGuessEnabled === false ? 'empty fields are not filled at night (fieldGuessEnabled is off)'
       : ctx.s.fieldGuessCap === 0 ? 'empty fields are not filled at night (fieldGuessCap is 0)'
-        : `fills empty fields a model may guess, up to ${plural(Number(ctx.s.fieldGuessCap), 'model call')} a night; ${modelAndCap(ctx, 'field-guess')}`,
+        : `fills the empty fields you let a model fill, up to ${plural(Number(ctx.s.fieldGuessCap), 'model call')} a night; ${modelAndCap(ctx, 'field-guess')}`,
     notices: ctx => ctx.s.fieldGuessEnabled === false || ctx.s.fieldGuessCap === 0 ? [] : jobNotices(ctx, ['field-guess']),
   },
   {
@@ -484,23 +486,23 @@ const CURATOR_FEATURES: readonly Feature[] = [
     jobs: ['wiki-planning', 'wiki-pages', 'wiki-home'],
     summary: ctx => {
       const { s } = ctx;
-      const cut = typeof s.bodyCharCap === 'number' ? `each cut at ${num(s.bodyCharCap)} characters` : 'no length cut';
-      const parts = [`read up to ${plural(Number(s.meetingReads), 'meeting')} and ${plural(Number(s.noteReads), 'note')} in full (${cut})`];
+      const cut = typeof s.bodyCharCap === 'number' ? `each cut at ${num(s.bodyCharCap)} characters` : 'however long';
+      const parts = [`read up to ${plural(Number(s.meetingReads), 'meeting')} and ${plural(Number(s.noteReads), 'other node')} in full (${cut})`];
       if (s.semanticGapFill !== false) {
-        parts[0] += `, plus up to ${num(s.semanticGapFillLimit)} related notes that aren't linked (${num(s.semanticGapFillBodyReads)} read in full)`;
+        parts[0] += `, plus up to ${num(s.semanticGapFillLimit)} related nodes that aren't linked (${num(s.semanticGapFillBodyReads)} of them read)`;
       }
       parts.push(s.wikiPageCreatesPerRun === 0 ? 'add no pages on their own'
-        : `add up to ${plural(Number(s.wikiPageCreatesPerRun), 'page')} a build (${num(s.archetypeTotalCap)} in all, ${num(s.archetypeKindCap)} of a kind)`);
-      parts.push(s.wikiTaskOnlyRefreshDays === 0 ? 'a change to tasks rewrites the text too'
-        : `a change to tasks only refreshes the task sections, and the text at most every ${plural(Number(s.wikiTaskOnlyRefreshDays), 'day')}`);
-      if (s.projectHomeProvenanceEnabled === true) parts.push('provenance kept');
-      parts.push(s.memoryWriteEnabled === false ? 'no memories saved' : `up to ${plural(Number(s.memoryWriteCap), 'memory', 'memories')} saved a build`);
-      parts.push(`topic wikis with web take ${plural(Number(s.webSearchResults), 'search result')} and read the top ${num(s.webFetchTop)} (${num(s.webFetchCharCap)} characters each)`);
+        : `add up to ${plural(Number(s.wikiPageCreatesPerRun), 'page')} a build (${num(s.archetypeTotalCap)} in all, ${num(s.archetypeKindCap)} of one page type)`);
+      parts.push(s.wikiTaskOnlyRefreshDays === 0 ? 'rewrite the text when only tasks change, too'
+        : `when only tasks change, update the task lists, and rewrite the text every ${plural(Number(s.wikiTaskOnlyRefreshDays), 'day')} at most`);
+      if (s.projectHomeProvenanceEnabled === true) parts.push('record what a home was written from');
+      parts.push(s.memoryWriteEnabled === false ? 'save no facts' : `save up to ${plural(Number(s.memoryWriteCap), 'fact')} a build`);
+      parts.push(`with the web, look at ${plural(Number(s.webSearchResults), 'result')} and read the first ${num(s.webFetchTop)} (${num(s.webFetchCharCap)} characters each)`);
       const stage = (label: string, job: string, key: string) => {
         const budget = s[`${key}ReasoningBudget`];
         return `${label}: ${modelAndCap(ctx, job).replace(' a call', '')}${typeof budget === 'number' && budget > 0 ? `, reasoning budget ${num(budget)}` : ''}`;
       };
-      return `${parts.join('; ')}. ${[stage('Planning', 'wiki-planning', 'wikiPlanning'), stage('pages', 'wiki-pages', 'wikiPage'), stage('home and dossiers', 'wiki-home', 'wikiHome')].join('; ')}`;
+      return `builds ${parts.join('; ')}. ${[stage('Planning', 'wiki-planning', 'wikiPlanning'), stage('pages', 'wiki-pages', 'wikiPage'), stage('home and dossiers', 'wiki-home', 'wikiHome')].join('; ')}`;
     },
     notices: ctx => [
       ...stageReasoningNotices(ctx, 'wikiPlanning', 'wiki-planning', 'Wiki planning'),
@@ -515,18 +517,18 @@ const CURATOR_FEATURES: readonly Feature[] = [
     alsoReads: ['webSearchResults', 'webFetchTop', 'webFetchCharCap', 'wikiHomeModel', 'wikiHomeMaxTokens', 'wikiHomeReasoningEffort', 'wikiHomeReasoningBudget'],
     jobs: ['wiki-home'],
     summary: ({ s }) => {
-      const reads = s.dossierBodyReads === 0 ? 'read no meetings or notes in full, only their titles'
-        : `read the newest ${plural(Number(s.dossierBodyReads), 'meeting or note', 'meetings and notes')} about the subject in full (4,000 characters each)`;
-      return `${reads}; ${text(s.dossierSections) === '' ? 'built-in sections' : 'sections from dossierSections'}; web search as for topic wikis when asked; written by the wiki home model`;
+      const reads = s.dossierBodyReads === 0 ? 'read no meetings or nodes in full, only their titles'
+        : `read the newest ${plural(Number(s.dossierBodyReads), 'meeting or node', 'meetings and nodes')} about the subject in full (4,000 characters each)`;
+      return `dossiers ${reads}, and have ${text(s.dossierSections) === '' ? 'the built-in sections' : 'the sections in dossierSections'}. They use the web only when you ask for it; written by the model for wiki homes`;
     },
   },
   {
-    feature: 'defaults', domain: 'curator', label: 'Defaults the jobs inherit', section: 'defaults',
+    feature: 'defaults', domain: 'curator', label: 'Defaults for every job', section: 'defaults',
     keys: ['model', 'reasoningEffort', 'homeMaxTokens'],
     summary: ({ s, input }) => {
       const model = input.jobs.find(r => r.domain === 'curator' && r.inherited_from === 'model')?.model?.title ?? text(s.model).replace(/^\[\[|\]\]$/g, '');
       const effort = text(s.reasoningEffort);
-      return `model ${model}; reasoning ${effort === '' ? 'not sent' : `"${effort}"`}; output cap ${num(s.homeMaxTokens)} where a job sets none`;
+      return `a job with no settings of its own uses ${model}, ${effort === '' ? 'the provider\'s usual reasoning' : `"${effort}" reasoning`} and up to ${num(s.homeMaxTokens)} tokens a call`;
     },
     notices: ({ s, input }) => {
       const effort = text(s.reasoningEffort);
@@ -547,7 +549,7 @@ const CURATOR_FEATURES: readonly Feature[] = [
     keys: descriptorsFor('curator').map(d => d.key).filter(k => /^curator.+Prompt$/.test(k)),
     summary: ({ s }) => {
       const own = Object.keys(s).filter(k => /^curator.+Prompt$/.test(k) && text(s[k]) !== '');
-      return own.length === 0 ? 'all built-in' : `your own for ${inWords(own)}; the rest built-in`;
+      return own.length === 0 ? 'the built-in instructions are used for everything' : `your own are used for ${inWords(own)}, and the built-in ones for the rest`;
     },
   },
 ];
@@ -560,9 +562,9 @@ const ENGINE_FEATURES: readonly Feature[] = [
     state: ({ s }) => s.extractionEnabled === false ? 'off' : 'on',
     sets: { off: () => ({ extractionEnabled: false }), on: () => ({ extractionEnabled: true }) },
     summary: ctx => {
-      if (ctx.s.extractionEnabled === false) return 'paid reading is off: attachments are read only by the free local readers (Markdown, Office, text PDFs, SVG)';
+      if (ctx.s.extractionEnabled === false) return 'only the free readers are used: Markdown, Office files, PDFs with text and SVG';
       const title = (job: string) => ctx.job(job)?.model?.title ?? 'no model';
-      return `images read by ${title('images')}, scanned PDFs by ${title('scanned-pdfs')}, audio transcribed by ${title('audio')}`;
+      return `${title('images')} reads pictures, ${title('scanned-pdfs')} reads scanned PDFs, and ${title('audio')} transcribes recordings`;
     },
     notices: ctx => {
       const out: string[] = [];
@@ -577,8 +579,8 @@ const ENGINE_FEATURES: readonly Feature[] = [
     feature: 'merging-memories', domain: 'engine', label: 'Merging memories', section: 'engine',
     keys: ['memoryConsolidationModel', 'memoryMergeScores'], jobs: ['memory-merging', 'merge-scores'], alsoReads: ['curator.memoryCheckEnabled'],
     summary: ctx => {
-      const trial = ctx.s.memoryMergeScores === 'record' ? '; each decision is also scored on this machine and the score recorded (the #775 trial)' : '';
-      const nightly = ctx.input.effective.curator.memoryCheckEnabled === true ? ' (where the nightly memory check runs, only for what you say yourself)' : '';
+      const trial = ctx.s.memoryMergeScores === 'record' ? '. A trial also scores each decision on this computer (#775)' : '';
+      const nightly = ctx.input.effective.curator.memoryCheckEnabled === true ? ', for what you say yourself (the nightly check does the rest)' : '';
       return `${ctx.job('memory-merging')?.model?.title ?? 'no model'} decides whether a new memory repeats, updates or contradicts one already kept${nightly}${trial}`;
     },
     notices: ctx => jobNotices(ctx, ['memory-merging']),
@@ -590,8 +592,8 @@ const ENGINE_FEATURES: readonly Feature[] = [
     // On needs a schedule, which no state can choose: set normalizeCron.
     sets: { off: () => ({ normalizeCron: '' }) },
     summary: ({ s }) => text(s.normalizeCron) === ''
-      ? 'notes are not re-rendered on a schedule'
-      : `re-renders notes in the Engine's format ${cronInWords(text(s.normalizeCron))}, skipping notes edited in the last ${plural(Number(s.normalizeQuiescenceMinutes), 'minute')}`,
+      ? 'files are not tidied on a schedule'
+      : `writes files again in the Engine's format ${cronInWords(text(s.normalizeCron))}, skipping those edited in the last ${plural(Number(s.normalizeQuiescenceMinutes), 'minute')}`,
   },
   {
     feature: 'link-repair', domain: 'engine', label: 'Link repair at start', section: 'engine',
@@ -599,16 +601,16 @@ const ENGINE_FEATURES: readonly Feature[] = [
     states: [{ id: 'on', label: 'On' }, { id: 'report', label: 'Report only' }, { id: 'off', label: 'Off' }],
     state: ({ s }) => s.linkRepair === 'report' ? 'report' : s.linkRepair === 'off' ? 'off' : 'on',
     sets: { on: () => ({ linkRepair: 'on' }), report: () => ({ linkRepair: 'report' }), off: () => ({ linkRepair: 'off' }) },
-    summary: ({ s }) => s.linkRepair === 'report' ? 'at each Engine start, logs the notes a repair would re-save, writing nothing'
-      : s.linkRepair === 'off' ? 'skipped; vault-doctor still reports such links'
-        : 'at each Engine start, re-saves notes whose links name no file so each link names its file',
+    summary: ({ s }) => s.linkRepair === 'report' ? 'at each Engine start, logs the links it would repair, and writes nothing'
+      : s.linkRepair === 'off' ? 'links are not checked at start; vault-doctor still reports broken ones'
+        : 'at each Engine start, repairs links that Obsidian can\'t follow',
   },
   {
     feature: 'folders-left-out', domain: 'engine', label: 'Folders left out', section: 'engine',
     keys: ['excludeDirs'],
     summary: ({ s }) => {
       const dirs = strings(s.excludeDirs);
-      return dirs.length === 0 ? 'none: every folder is read' : `the Engine ignores notes under ${folders(dirs)}`;
+      return dirs.length === 0 ? 'every folder is read' : `the Engine ignores ${folders(dirs)}`;
     },
   },
   {
@@ -617,8 +619,8 @@ const ENGINE_FEATURES: readonly Feature[] = [
     state: ({ s }) => s.featureNotes === true ? 'on' : 'off',
     sets: { off: () => ({ featureNotes: false }), on: () => ({ featureNotes: true }) },
     summary: ({ s }) => s.featureNotes === true
-      ? 'a Features note in the Curator\'s and the Engine\'s settings folders says what each feature does, rewritten with the settings notes'
-      : 'no Features notes are written; get-settings still returns the features',
+      ? 'the Curator\'s and the Engine\'s settings folders each have a Features note that says what each feature does'
+      : 'no Features notes are written',
   },
   {
     feature: 'backups', domain: 'engine', label: 'Backups', section: 'engine',

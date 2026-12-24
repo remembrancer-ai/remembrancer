@@ -45,9 +45,9 @@ it('maps curator selections to plain uses', () => {
   expect(sourceUse(null)).toBe('other');
   expect(internalInputLabel('system:v1')).toBe('Curator instructions');
   expect(internalInputLabel('opaque-timeline-projection:v1')).toBe(
-    'Heading and layout of the timeline of dated tasks and meetings',
+    'Headings of the timeline of dated tasks and meetings',
   );
-  expect(internalInputLabel('mystery:v1')).toBe('Other curator input');
+  expect(internalInputLabel('mystery:v1')).toBe('Other text');
 });
 
 it('folds each source into one row and groups rows by how they were used', () => {

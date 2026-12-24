@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icon.js';
 import type { VizKind, VizRow, VizSpec } from './viz-spec.js';
-import { columnLabel, defaultDisplayFields, deriveVizTitle, foldedGroups, groupByOptions, groupsByDay, nextTableSort, sectionField, showsLinkCounts, sortsByColumn, specTypes, specWithFoldToggled, tableSortOf, type ServerSortKey } from './viz-spec.js';
+import { columnLabel, defaultDisplayFields, deriveVizTitle, foldedGroups, groupByOptions, groupsByDay, isServerColumn, nextTableSort, ranksByRelevance, sectionField, serverSortOf, showsLinkCounts, sortsByColumn, specTypes, specWithFoldToggled, tableSortOf, type ServerSortKey } from './viz-spec.js';
 import { VizTable, type RowSections } from './VizTable.js';
 import { VizKanban } from './VizKanban.js';
 import { VizTaskList } from './VizTaskList.js';
 import { VizCalendar } from './VizCalendar.js';
 import { VizToolbar } from './VizToolbar.js';
+import { VizRows } from './VizRows.js';
 import { useVizData } from './use-viz-data.js';
+import { sortMeaning, sortRows } from './viz-state.js';
 import { useVizRefFields } from './use-viz-refs.js';
 import { useVizQuery } from './use-viz-query.js';
 import { useVizTypes, useVizSchema, useVizSchemas, useVizTypeCounts } from './use-viz-schema.js';
@@ -23,7 +25,7 @@ import { useVizJustCreated, mergeJustCreated } from './use-viz-just-created.js';
 import { useVizExpand } from './use-viz-expand.js';
 import type { VizExpandAPI } from './use-viz-expand.js';
 import { useSeedFields } from './use-seed-fields.js';
-import { useVizClient, useVizTimeZone, useVizVocabulary } from './viz-client-context.js';
+import { useStatusScale, useVizClient, useVizTimeZone, useVizVocabulary } from './viz-client-context.js';
 import { calendarDateFields, enumValuesOf, viewStatusField } from './view-vocabulary.js';
 import { useVizStatusMutate } from './use-viz-status-mutate.js';
 import type { Schema } from "@vault/query-core";
@@ -52,7 +54,7 @@ function withColumnWidth(kind: 'kanban' | 'table', widths: unknown, key: string,
   return { kanban, table, [kind]: { ...(kind === 'kanban' ? kanban : table), [key]: width } };
 }
 
-export function VizCardView({ spec, kind, rows, total, ranked, loading, error, onKind, onRefresh, onPin, pinned, onClose, collapsed, onToggleCollapse, onOpenPreview, refFields, onSpecChange, edit: editProp, bulk: bulkProp, draft: draftProp, expand: expandProp, allSchemas: allSchemasProp, justAddedIds, presentation = 'card', toolbarActions }: {
+export function VizCardView({ spec, kind, rows, total, ranked, loading, error, onKind, onRefresh, onPin, pinned, onClose, collapsed, onToggleCollapse, onOpenPreview, refFields, onSpecChange, edit: editProp, bulk: bulkProp, draft: draftProp, expand: expandProp, allSchemas: allSchemasProp, justAddedIds, presentation = 'card', toolbarActions, layoutTabs, onNewFields, phone, selecting }: {
   spec: VizSpec;
   kind: VizKind;
   rows: VizRow[];
@@ -88,8 +90,17 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   presentation?: VizPresentation;
   /** Host buttons placed in the toolbar before New (e.g. the board composer's sparkles). */
   toolbarActions?: ReactNode;
+  /** The layouts as tabs in the toolbar, for a page that is this one view. */
+  layoutTabs?: boolean;
+  /** The page has its own New button, so the toolbar shows none. Called with the values the view's filters give a new node. */
+  onNewFields?: (fields: Record<string, unknown>) => void;
+  /** Laid out for a phone: a table's rows as a list, and the toolbar's menus as sheets. */
+  phone?: boolean;
+  /** On a phone: a tap picks a row for a change to many, where it otherwise opens it. */
+  selecting?: boolean;
 }) {
   const vocabulary = useVizVocabulary();
+  const scale = useStatusScale();
   const timeZone = useVizTimeZone();
   // The kanban's column field: the spec's, else the vault map's task status field. None: one column.
   const groupField = viewStatusField(spec, vocabulary);
@@ -112,6 +123,8 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   // Passed down to both the checkbox column in VizTable and the BulkBar above the table.
   const ownBulk = useVizBulk(ownClient, rows, onRefresh);
   const bulk = bulkProp ?? ownBulk;
+  const { clear: clearPicked } = bulk;
+  useEffect(() => { if (phone && !selecting) clearPicked(); }, [phone, selecting, clearPicked]);
 
   // Editable filter UI — only rendered when onSpecChange is provided and card is not collapsed.
   // The hooks (useVizQuery, useVizTypes, useVizSchema) are always called (Rules of Hooks),
@@ -149,6 +162,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   // Seed values from active filter chips — incl. async-resolved reference (link)
   // filters so a board "filtered by project" inherits the project into new rows.
   const seedFields = useSeedFields(vm.lockedType ? schema : null, vm.chips, vm.fragments);
+  useEffect(() => { onNewFields?.(seedFields); }, [seedFields, onNewFields]);
 
   // Map addableFields (string[]) to SchemaField[] for FieldChips. A view of several types offers the
   // fields they share; its rows, columns and New button still need one type (`schema`).
@@ -213,13 +227,23 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   const sortByColumn = (key: string): void => {
     if (!onSpecChange) return;
     const next = nextTableSort(spec, key, ranked);
-    if (next.client) onSpecChange({ ...spec, column_sort: { field: next.key, order: next.order } });
+    if (next.client) {
+      // Engine loads the rows by this field too: turned with it, or the far end of the result stays unloaded.
+      const query = spec.query['sort_by'] === key && !isServerColumn(key) ? { ...spec.query, sort_order: next.order } : spec.query;
+      onSpecChange({ ...spec, query, column_sort: { field: next.key, order: next.order } });
+    }
     else vm.setSort(next.key as ServerSortKey, next.order);
   };
   // A column sort and sections (#573) both work on the loaded rows only: say so when the limit cut
   // the result off, since a section's count (or a whole section) can then come up short.
   const cutOff = total > rows.length;
-  const sortsLoaded = columnSorts && !!onSpecChange && !!tableSort?.client && cutOff;
+  // Unless Engine put the whole result in this same order, so these are the first of all: not in a search,
+  // which it ranks by relevance, nor by a status or priority, which it sorts by spelling and a table by
+  // meaning, however right the loaded rows look.
+  const inLoadedOrder = (key: string, order: 'asc' | 'desc'): boolean => spec.query['sort_by'] === key && serverSortOf(spec.query).sort_order === order
+    && !ranksByRelevance(spec, ranked) && sortMeaning(rows, key, scale) === null
+    && sortRows(rows, { key, dir: order === 'asc' ? 1 : -1 }, scale).every((r, i) => r === rows[i]);
+  const sortsLoaded = columnSorts && !!onSpecChange && !!tableSort?.client && cutOff && !inLoadedOrder(tableSort.key, tableSort.order);
   const groupsLoaded = sections !== undefined && cutOff;
   const sortNote = sortsLoaded && groupsLoaded
     ? `Sorted by ${columnLabel(tableSort!.key)} and grouped within the ${rows.length} loaded rows, not all ${total}.`
@@ -233,6 +257,12 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
     <div className="viz-error">{error}</div>
   ) : !hasRows && loading ? (
     <div className="viz-loading">Loading vault items…</div>
+  ) : kind === 'table' && phone ? (
+    <>
+      {selecting && editable && <BulkBar bulk={bulk} schema={schema} />}
+      <VizRows rows={rows} sort={tableSort?.client ? tableSort : null} sections={sections} displayFields={spec.display_fields} statusField={groupField} schema={schema}
+        onOpenPreview={onOpenPreview} bulk={selecting && editable ? bulk : undefined} />
+    </>
   ) : kind === 'table' ? (
     <>
       {editable && (bulk.selectedCount > 0 || bulk.outcome !== null) && (
@@ -308,7 +338,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   const canNew = editable && !!vm.lockedType && !!schema;
 
   return (
-    <div className={`viz viz--${presentation}`}>
+    <div className={`viz viz--${presentation}${phone ? ' viz--phone' : ''}`}>
       {showTitleRow && (
         <div className="viz-head">
           {onToggleCollapse && (
@@ -354,18 +384,22 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
               availableTypes,
               typeCounts,
               addableSchemaFields,
-              ...(columnSorts ? { tableSort: { sort: tableSort, onColumn: sortByColumn, ...(kind === 'list' ? { fields: spec.display_fields } : {}) } } : {}),
+              ...(columnSorts ? { tableSort: { sort: tableSort, onColumn: sortByColumn, ...(kind === 'list' || phone ? { fields: spec.display_fields } : {}) } } : {}),
               ...(kind === 'calendar' ? { calendar: { dateField: calendarField, options: calendarOptions } } : {}),
               ...(kind !== 'calendar' ? { grouping: { field: groupPickerField, options: groupOptions, allowNone: kind !== 'kanban' } } : {}),
             } : undefined}
-            onNew={canNew && kind === 'table' ? () => draft.start(seedFields) : undefined}
+            onNew={canNew && kind === 'table' && !onNewFields ? () => draft.start(seedFields) : undefined}
             newLabel={vm.lockedType ? `New ${vm.lockedType}` : undefined}
             actions={toolbarActions}
+            layoutTabs={layoutTabs}
+            phone={phone}
           />
           {staleError && <div className="viz-stale" role="status">Couldn’t refresh. Showing previous results: {staleError}</div>}
           {sm.error && <div className="viz-stale" role="status">Couldn’t update this item: {sm.error}</div>}
           {sortNote && <div className="viz-sort-note" role="note">{sortNote}</div>}
           <div className="viz-main">{body}</div>
+          {/* A phone's toolbar has no results menu, which holds the limit in a wide window. */}
+          {phone && cutOff && <div className="viz-more">{onSpecChange && vm.strip.limit < 200 && <button type="button" className="viz-tb-btn" onClick={() => vm.setStrip({ ...vm.strip, limit: Math.min(200, vm.strip.limit * 2) })}>Show more</button>}<span>{rows.length} of {total}</span></div>}
         </>
       )}
     </div>
@@ -374,7 +408,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
 
 export type VizPresentation = 'card' | 'pane';
 
-export function VizCard({ spec, onPin, pinned, onClose, collapsed, onToggleCollapse, onOpenPreview, onSpecChange, presentation, toolbarActions }: {
+export function VizCard({ spec, onPin, pinned, onClose, collapsed, onToggleCollapse, onOpenPreview, onSpecChange, presentation, toolbarActions, layoutTabs, onNewFields, phone, selecting, refreshKey = 0 }: {
   spec: VizSpec;
   onPin?: () => void;
   pinned?: boolean;
@@ -385,6 +419,16 @@ export function VizCard({ spec, onPin, pinned, onClose, collapsed, onToggleColla
   onSpecChange?: (next: VizSpec) => void;
   presentation?: VizPresentation;
   toolbarActions?: ReactNode;
+  /** The layouts as tabs in the toolbar, for a page that is this one view. */
+  layoutTabs?: boolean;
+  /** The page has its own New button, so the toolbar shows none. Called with the values the view's filters give a new node. */
+  onNewFields?: (fields: Record<string, unknown>) => void;
+  /** Laid out for a phone: a table's rows as a list, and the toolbar's menus as sheets. */
+  phone?: boolean;
+  /** On a phone: a tap picks a row for a change to many, where it otherwise opens it. */
+  selecting?: boolean;
+  /** Reads the rows again when this changes: the page made a node of its own. */
+  refreshKey?: number;
 }) {
   const [kind, setKind] = useState<VizKind>(spec.kind);
   // An external spec change (a composer tweak, a persisted layout switch) re-seeds the layout.
@@ -448,6 +492,7 @@ export function VizCard({ spec, onPin, pinned, onClose, collapsed, onToggleColla
 
   // Keep the ref in sync with the latest refresh callback each render.
   refreshRef.current = refresh;
+  useEffect(() => { if (refreshKey > 0) refreshRef.current(); }, [refreshKey]);
 
   // Merge just-created pinned rows with live query rows.
   // Query rows win on id collision; extras (out-of-filter) are flagged with justAddedIds.
@@ -490,6 +535,10 @@ export function VizCard({ spec, onPin, pinned, onClose, collapsed, onToggleColla
       justAddedIds={justAddedIds}
       presentation={presentation}
       toolbarActions={toolbarActions}
+      layoutTabs={layoutTabs}
+      onNewFields={onNewFields}
+      phone={phone}
+      selecting={selecting}
     />
   );
 }

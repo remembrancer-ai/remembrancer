@@ -6,18 +6,15 @@ import { NewNote } from '../note/dialogs.js';
 import { NotePreview } from '../note/preview.js';
 import { useAction } from '../lib/data.js';
 import { useInterpret } from '../lib/interpret.js';
+import { usePhone } from '../lib/phone.js';
 import { go, href, usePlace } from '../lib/router.js';
 import { engine } from '../lib/server.js';
 import { say } from '../lib/toasts.js';
 import { useVault } from '../lib/vault.js';
-import { Icon, type Glyph } from '../ui/icon.js';
+import { Icon } from '../ui/icon.js';
 import { useBoardPicker } from '../ui/board-picker.js';
+import { Head } from '../ui/head.js';
 import { Button, Trouble } from '../ui/parts.js';
-
-const KINDS: ReadonlyArray<{ kind: VizKind; label: string; icon: Glyph }> = [
-  { kind: 'table', label: 'Table', icon: 'table' }, { kind: 'kanban', label: 'Kanban', icon: 'kanban' },
-  { kind: 'list', label: 'List', icon: 'list' }, { kind: 'calendar', label: 'Calendar', icon: 'calendar' },
-];
 
 /** A view of a query, unlike a note, overview or spend card. */
 const isView = (spec: BoardCardSpec): spec is VizSpec => (VIZ_KINDS as readonly string[]).includes(spec.kind);
@@ -50,10 +47,17 @@ export default function Explore() {
   }, [address, type, vault]);
   const show = useCallback((next: VizSpec, replace = true) => go(href('explore', { view: JSON.stringify(next) }), { replace }), []);
 
-  const kindShown = (spec.query.types as string[] | undefined)?.[0];
+  const typeShown = (spec.query.types as string[] | undefined)?.[0];
   const [preview, setPreview] = useState<PreviewRef | null>(null);
   const [describing, setDescribing] = useState(false);
   const [creating, setCreating] = useState(false);
+  const phone = usePhone();
+  const [selecting, setSelecting] = useState(false);
+  const picks = phone && spec.kind === 'table';
+  const [made, setMade] = useState(0);
+  // What the view's filters say a new node needs, so that it belongs in the view it was made from.
+  const [fields, setFields] = useState<Record<string, unknown>>({});
+  const given = useCallback((next: Record<string, unknown>) => setFields((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next)), []);
   const interpret = useInterpret();
   const { choose, dialog } = useBoardPicker();
   const { error, run } = useAction();
@@ -88,30 +92,29 @@ export default function Explore() {
 
   return (
     <div className="wa-page is-full">
-      <header className="wa-head">
-        <h1>Explore</h1><span className="wa-spring" />
-        {KINDS.map(({ kind, label, icon }) => <Button key={kind} icon={icon} pressed={spec.kind === kind} onClick={() => layout(kind)}>{label}</Button>)}
-        {interpret && <Button icon="sparkles" look="outline" onClick={() => setDescribing(!describing)} aria-expanded={describing}>Describe a view…</Button>}
-        <Button icon="plus" look="outline" onClick={() => setCreating(true)}>New note</Button>
-      </header>
+      <Head title="Explore" actions={[
+        ...(interpret ? [{ label: 'Describe a view…', icon: 'sparkles' as const, run: () => setDescribing(!describing), open: describing }] : []),
+        { label: 'Save to board…', icon: 'boards', run: saveToBoard },
+        ...(picks ? [{ label: selecting ? 'Stop selecting' : 'Select nodes', icon: 'check' as const, run: () => setSelecting(!selecting) }] : []),
+        { label: `New ${typeShown ?? 'node'}`, icon: 'plus', look: 'outline', run: () => setCreating(true), keep: true },
+      ]} />
       {describing && interpret && (
         <BoardComposer interpret={interpret} scope={{ cardId: 'explore', title: spec.title || 'this view', spec }} onClearScope={() => setDescribing(false)} onClose={() => setDescribing(false)}
           onCreate={(next) => { if (isView(next)) show(next, false); }} onTweak={(_id, next) => { if (isView(next)) show(next, false); }} stayScopedAfterTweak
-          onBoardOps={() => null} onBoardPlan={async () => { throw new Error('Describe one view here. Boards make several at once.'); }} onRevert={() => history.back()} revert={null} boardCards={[]} boardKey={null} />
+          onBoardOps={() => null} onBoardPlan={async () => { throw new Error('Describe one view here. To make several at once, use a board.'); }} onRevert={() => history.back()} revert={null} boardCards={[]} boardKey={null} />
       )}
       {error && <Trouble>{error}</Trouble>}
       <div className="wa-split">
         <div className="is-body wa-explore">
-          <VizCard spec={spec} presentation="pane" onSpecChange={(next) => show(next)} onOpenPreview={setPreview} />
-          <details className="wa-query"><summary><Icon name="right" size={14} />Query behind this view<span className="wa-spring" />
-            <Button icon="boards" onClick={(event) => { event.preventDefault(); saveToBoard(); }}>Save to board…</Button>
+          <VizCard spec={spec} presentation="pane" layoutTabs={!phone} phone={phone} selecting={picks && selecting} onNewFields={given} refreshKey={made} onSpecChange={(next) => (next.kind === spec.kind ? show(next) : layout(next.kind))} onOpenPreview={setPreview} />
+          {!phone && <details className="wa-query"><summary><Icon name="right" size={14} />Query for this view<span className="wa-spring" />
             <Button icon="link" onClick={(event) => { event.preventDefault(); void navigator.clipboard.writeText(queryText(spec, vault)).then(() => say('Query copied.')); }}>Copy</Button></summary>
-            <pre className="wa-mono">{queryText(spec, vault)}</pre></details>
+            <pre className="wa-mono">{queryText(spec, vault)}</pre></details>}
         </div>
         {preview && <NotePreview key={JSON.stringify(preview)} target={preview} onOpen={setPreview} onClose={() => setPreview(null)} />}
       </div>
       {dialog}
-      {creating && <NewNote {...(kindShown ? { type: kindShown } : {})} onClose={() => setCreating(false)} onCreated={(id) => { setPreview({ nodeId: id }); }} />}
+      {creating && <NewNote {...(typeShown ? { type: typeShown } : {})} fields={fields} onClose={() => setCreating(false)} onCreated={(id) => { setMade((n) => n + 1); setPreview({ nodeId: id }); }} />}
     </div>
   );
 }

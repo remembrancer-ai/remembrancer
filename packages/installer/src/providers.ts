@@ -279,6 +279,16 @@ export async function checkKey(
   return { status: 'unreachable', detail: `HTTP ${status}` };
 }
 
+/**
+ * The model ids OpenRouter lists now, or null when its list can't be read. The list is
+ * public, so no key is sent; Engine's add-model reads the same one.
+ */
+export async function openRouterModelIds(host: Host): Promise<ReadonlySet<string> | null> {
+  const body = await host.readJson('https://openrouter.ai/api/v1/models', CHECK_TIMEOUT_MS) as { data?: unknown } | null;
+  if (!Array.isArray(body?.data)) return null;
+  return new Set(body.data.flatMap((model: { id?: unknown } | null) => typeof model?.id === 'string' ? [model.id] : []));
+}
+
 export function hasKey(keys: readonly ProviderKey[], provider: ProviderId): boolean {
   return keys.some(key => key.provider === provider);
 }

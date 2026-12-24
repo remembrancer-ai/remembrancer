@@ -144,6 +144,12 @@ dependency, shared-contract, or release-facing changes.
 - Ask before expanding a task into an unrelated package or subsystem. If a necessary
   contract change widens scope, explain the affected consumers first.
 
+## Words people read
+
+Before writing text for a screen, a message, the installer, a settings description or a doc, read
+[`docs/words.md`](docs/words.md): it gives the word for each thing (a node has a *type*, never a
+"kind") and how to write a line. `npm run lint:words` checks part of it.
+
 ## Real vault content stays out of the repository and GitHub
 
 Nothing from a real vault goes into a tracked file or onto GitHub: company, client and

@@ -14,9 +14,9 @@ Markdown. Engine and Curator own those effects.
 | --- | --- | --- |
 | `engine` | Engine | backups, retention, exclusions, normalization, vision, memory consolidation |
 | `wiki` | Engine wiki primitives | sub-page cap, live section caps, related sections |
-| `chat` | Chat hosts | default/title/viz models, context budget, step limit, prompt text |
+| `chat` | Chat hosts | default/title/viz models, step limit, prompt text |
 | `curator` | Curator | synthesis models, sweep timing, wiki policy, memory and organization controls |
-| `vault` | Every package (Engine stores it) | the vault's vocabulary: kinds of notes, fields, status meaning, folders |
+| `vault` | Every package (Engine stores it) | the vault's vocabulary: note types, fields, status meaning, folders |
 
 ### Which note shows a setting
 
@@ -33,6 +33,14 @@ or in two. Settings are still stored one blob per domain: only the notes are spl
 - `settingsNoteLabel(domain, key?)` — the path to name in a message (`Settings/Curator/Wikis.md`).
 - `settingsNotesForKeys(domain, keys)` — the notes a write of those keys changes.
 
+### The words of a setting
+
+A descriptor's `description` is one plain sentence saying what the setting does, by the rules
+in `docs/words.md`. `src/words.ts` holds its `label`, what a settings screen calls it, and its
+`details`, what else is worth knowing: the settings note prints them under the description,
+and the web app shows them behind "More". A test checks that every setting has a name and that
+settings shown together have different ones.
+
 Each descriptor includes a `reload` class:
 
 - `next-use` — read the new value on the next operation.
@@ -48,12 +56,12 @@ map existed, so an install that never touches it behaves as before.
 
 | Group | Keys (default) |
 | --- | --- |
-| Kinds of notes | `projectType` (`project`), `taskType` (`task`), `meetingType` (`meeting`), `personType` (`person`), `companyType` (`company`), `journalType` (`note`), `topicType` (`topic`), `wikiType` (`wiki`), `transcriptType` (`transcript`), `dailyNoteType` (`daily-note`); `entityTypes` (empty): the kinds whose notes memories can be about (#554); empty means the person, company and project kinds above, a list replaces them (`[person, company, project, pet]` adds pets), `[]` is none; read it with `entityKinds`; `ownerNote` (empty): your own person note, never made a memory's subject except by your own edit |
+| Note types | `projectType` (`project`), `taskType` (`task`), `meetingType` (`meeting`), `personType` (`person`), `companyType` (`company`), `journalType` (`note`), `topicType` (`topic`), `wikiType` (`wiki`), `transcriptType` (`transcript`), `dailyNoteType` (`daily-note`); `entityTypes` (empty): the types whose notes memories can be about (#554); empty means the person, company and project types above, a list replaces them (`[person, company, project, pet]` adds pets), `[]` is none; read it with `entityKinds`; `ownerNote` (empty): your own person note, never made a memory's subject except by your own edit |
 | Fields | `dueField` (`due`), `dateField` (`date`), `peopleField` (`people involved`), `companyField` (`company`), `priorityField` (`priority`), `scheduledField` (`scheduled`), `wikiFlagField` (`wiki`, the "make a wiki" flag) |
 | Project status | `projectStatusField` (`status`); `projectActiveStatuses` (`open`, `in-progress`), `projectDoneStatuses` (`done`), `projectBlockedStatuses` (`blocked`), `projectBacklogStatuses` (`backlog`), `projectIgnoredStatuses` (`dropped`) |
 | Task status | `taskStatusField` (`status`); `taskActiveStatuses`, `taskDoneStatuses`, `taskBlockedStatuses`, `taskBacklogStatuses`, `taskIgnoredStatuses` (same defaults); `taskTickStatus` (`done`) and `taskUntickStatus` (`open`), the values ticking and unticking a task writes |
 | More task fields | `taskProjectField`, `taskBlockedByField`, `taskCompletedField` (each empty: none). The field linking a task to its project or to the task it is part of, the field listing the tasks that must be done first, and the field holding the day a task was completed (#814). A vault's tasks need not have any of them, so each is none until you name it, and nothing is read or written by a default name |
-| Folders | `wikiDir` (`Wikis`), `topicDir` (null: the topic kind's own folder), `transcriptDir` (`Transcripts`) |
+| Folders | `wikiDir` (`Wikis`), `topicDir` (null: the topic type's own folder), `transcriptDir` (`Transcripts`) |
 
 The settings and attachments folders and the type key (the frontmatter key that holds a
 note's types) are set at install (`VAULT_SETTINGS_DIR`, `VAULT_ATTACHMENT_DIR`,
@@ -64,8 +72,8 @@ lists them. A client reading note frontmatter itself reads types from `typeKey`
 
 ### None
 
-Every kind and field (`VAULT_KIND_KEYS`, `VAULT_FIELD_KEYS`) is `string | null`. Null is
-**none**: the vault has no such kind or field, and whatever depends on it is off. A
+Every type and field (`VAULT_KIND_KEYS`, `VAULT_FIELD_KEYS`) is `string | null`. Null is
+**none**: the vault has no such type or field, and whatever depends on it is off. A
 consumer must:
 
 - skip the dependent work when the name is null: no query, no write, no prompt example;
@@ -75,13 +83,13 @@ consumer must:
   `wiki-write` with `wikiType: null` answers "Wiki pages are off: wikiType is none").
 
 Status lists may be empty (nothing has that meaning). Tick/untick values, `wikiDir` and
-`transcriptDir` are never null. `topicDir` keeps its own null meaning (the kind's folder).
+`transcriptDir` are never null. `topicDir` keeps its own null meaning (the type's folder).
 A List view shows its task checkbox only when ticking can work: `taskTickStatus` is one of
 `taskDoneStatuses`, `taskUntickStatus` is not, and a status field the view knows is an enum
 takes both; otherwise each task shows its status.
 
 In `Settings/Vault.md` none is an empty value (`projectType:`). Through `update-settings`
-on the `vault` domain, `null` sets a kind or field to none; to restore a vault default, send
+on the `vault` domain, `null` sets a type or field to none; to restore a vault default, send
 the default value (or delete the line in `Settings/Vault.md`). Every other domain keeps its
 meaning of `null`: reset to the default.
 
@@ -97,7 +105,7 @@ meaning of `null`: reset to the default.
   wiki domain and the vault map merged (`WikiSettings & VaultSettings`).
 - **Inside Curator:** `EffectiveSettings.vault` from `CuratorSettingsClient`, carried into
   the run config as `config.vault` (read with `vaultOf(config)`; `projectTypeOf(config)`
-  for the project kind).
+  for the project type).
 
 ### Old keys are aliases
 
@@ -130,8 +138,8 @@ first start, each project status list without an old key of its own starts as a 
 task list that used to serve both. Curator's `CURATOR_ACTIVE_STATUSES` and
 `CURATOR_PROJECT_STATUS_FIELD` still seed a never-seeded curator domain through the old keys.
 
-Engine reports each designated kind or field that no note in the vault has as a
-`SETTINGS_NOT_IN_VAULT` issue of the vault domain (kinds and fields the suite creates on
+Engine reports each designated type or field that no note in the vault has as a
+`SETTINGS_NOT_IN_VAULT` issue of the vault domain (types and fields the suite creates on
 first use, `VAULT_SELF_CREATED_KEYS`, are not checked).
 
 ## Model providers
@@ -175,7 +183,7 @@ const entry = resolveModelRef(catalog, '[[Claude Sonnet 4.6]]');
 
 Disabled catalog entries do not resolve.
 
-## Which model each job uses
+## Models by job
 
 `MODEL_JOBS` (`src/model-jobs.ts`) lists the jobs that call a model: the Curator's (wiki
 planning, pages and homes, the sweeps, conversation capture, field filling, the journal),

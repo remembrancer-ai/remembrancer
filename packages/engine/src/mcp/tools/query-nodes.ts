@@ -17,13 +17,18 @@ import { hybridSearchPrepared } from '../../search/search.js';
 import { computeJoinWarning } from '../join-warning.js';
 import { QUERY_NODES_UI_RESOURCE_URI } from '../ui/query-nodes/register.js';
 import { exampleNamesFor, type ExampleNames } from '../example-names.js';
+import { fieldSortSql, isKnownField } from '../field-sort.js';
 import { LINK_COUNT_COLUMNS, LINK_COUNT_COLUMN_NAMES, ensureLinkCountFunctions, linkCountSql, readLinkCounts, type LinkCountColumn } from '../link-counts.js';
+
+/** The node columns `sort_by` can name. Any other value is a field's name. */
+const SORT_COLUMNS: readonly string[] = ['title', 'file_mtime', 'indexed_at', 'created_at', ...LINK_COUNT_COLUMN_NAMES];
 
 const paramsShape = {
   ...queryFilterShape,
   query: z.string().optional(),
   search_mode: z.enum(['fts', 'semantic', 'hybrid']).default('hybrid'),
-  sort_by: z.enum(['title', 'file_mtime', 'indexed_at', 'created_at', ...LINK_COUNT_COLUMN_NAMES]).default('title'),
+  sort_by: z.string().min(1).default('title')
+    .describe(`${SORT_COLUMNS.join(', ')}, or a field such as "due" (notes without it come last). A query ranks by relevance instead.`),
   sort_order: z.enum(['asc', 'desc']).default('asc'),
   limit: z.number().int().min(1).max(200).default(50),
   offset: z.number().int().min(0).default(0),
@@ -386,19 +391,34 @@ export function registerQueryNodes(
         throw new Error('query-nodes: failed to inject file_mtime into the data query — the query-builder SELECT changed; update the regex in query-nodes.ts');
       }
       // A link-count sort ties often, so it falls back to title, then id, for stable pages.
-      const countKind = (LINK_COUNT_COLUMNS as Record<string, (typeof LINK_COUNT_COLUMNS)[LinkCountColumn] | undefined>)[sortBy];
+      // Own names only: a field may be called anything, `constructor` too.
+      const countKind = Object.hasOwn(LINK_COUNT_COLUMNS, sortBy) ? LINK_COUNT_COLUMNS[sortBy as LinkCountColumn] : undefined;
       if (countKind === 'unresolved') ensureLinkCountFunctions(db);
-      const orderSql = countKind
-        ? `${linkCountSql(countKind, 'n').sql} ${sortOrder.toUpperCase()}, n.title ASC, n.id ASC`
-        : `${sortBy === 'title' ? 'n.title' : sortBy === 'file_mtime' ? 'n.file_mtime' : sortBy === 'created_at' ? 'n.created_at' : 'n.indexed_at'} ${sortOrder.toUpperCase()}`;
-      const dataSql = `${selectSql} ORDER BY ${orderSql} LIMIT ? OFFSET ?`;
-      const dataParams = [...sqlParams, limit, offset];
+      // A field nothing in the vault has orders nothing: title order, and a warning that says so.
+      const sortField = SORT_COLUMNS.includes(sortBy) ? null : sortBy;
+      const sortFieldKnown = sortField !== null && isKnownField(db, sortField);
+      const sortColumn = sortField === null ? sortBy : 'title';
+      const order = countKind
+        ? { sql: `${linkCountSql(countKind, 'n').sql} ${sortOrder.toUpperCase()}, n.title ASC, n.id ASC`, params: [] }
+        : sortField !== null && sortFieldKnown
+          ? fieldSortSql(sortField, sortOrder)
+          : { sql: `${sortColumn === 'title' ? 'n.title' : sortColumn === 'file_mtime' ? 'n.file_mtime' : sortColumn === 'created_at' ? 'n.created_at' : 'n.indexed_at'} ${sortOrder.toUpperCase()}`, params: [] };
+      const dataSql = `${selectSql} ORDER BY ${order.sql} LIMIT ? OFFSET ?`;
+      const dataParams = [...sqlParams, ...order.params, limit, offset];
       const rows = db.prepare(dataSql).all(...dataParams) as NodeRow[];
 
       const nodes = enrichRows(db, rows, includeFields, selectSet);
 
       const warnings: Issue[] = [];
       warnings.push(...queryWarnings(db,pickQueryFilter(params)));
+      if (sortField !== null && !sortFieldKnown) {
+        warnings.push({
+          code: 'SORT_FIELD_UNKNOWN',
+          severity: 'warning',
+          message: `No note has a field '${sortField}', so the results are in title order. sort_by takes ${SORT_COLUMNS.join(', ')}, or a field's exact name.`,
+          field: sortField,
+        });
+      }
       return ok({ nodes, total, ...dependencies(), ...relativeDay() }, warnings);
       }).deferred(); } catch(error) {
         if (error instanceof ClassificationError) return fail(error.code,error.message,{details:error.details as Record<string,unknown>});

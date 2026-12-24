@@ -17,8 +17,8 @@ export function MergeInto({ gone, kept, project, onClose, onOpenKept }: { gone: 
     connect: async () => ({ call: engine.call, close: async () => {} }),
   }), [gone.id, gone.title, kept.id, kept.title]);
   return (
-    <Dialog title="Merge notes" onClose={onClose} keep={busy}>
-      <div className="wa-form"><MergeNotes api={api} gone={gone.title ?? 'Untitled'} kept={kept.title ?? 'Untitled'} project={project} undoLater="After you close this, it can still be undone from What changed on Home, for a day unless you changed how long undo records are kept." onClose={onClose} onOpenKept={onOpenKept}
+    <Dialog title="Merge nodes" onClose={onClose} keep={busy}>
+      <div className="wa-form"><MergeNotes api={api} gone={gone.title ?? 'Untitled'} kept={kept.title ?? 'Untitled'} project={project} undoLater="After you close this, you can still undo it from Recent changes on Home, for one day unless you changed how long undo records are kept." onClose={onClose} onOpenKept={onOpenKept}
         onBusy={(now) => { setBusy(now); if (!now) dataChanged(); }} /></div>
     </Dialog>
   );
@@ -29,5 +29,5 @@ export function MergeNote({ note, onClose, onMerged }: { note: NoteRef & { types
   const { map: { vault } } = useVault();
   const [kept, setKept] = useState<NodeRow | null>(null);
   if (kept) return <MergeInto gone={note} kept={kept} project={vault.projectType !== null && note.types.includes(vault.projectType)} onClose={onClose} onOpenKept={() => onMerged(kept)} />;
-  return <NotePicker title={`Merge “${note.title}” into…`} placeholder="The note to keep" leaveOut={(other) => other.id === note.id || (vault.wikiType !== null && other.types.includes(vault.wikiType))} onPick={setKept} onClose={onClose} />;
+  return <NotePicker title={`Merge “${note.title}” into…`} placeholder="The node to keep" leaveOut={(other) => other.id === note.id || (vault.wikiType !== null && other.types.includes(vault.wikiType))} onPick={setKept} onClose={onClose} />;
 }

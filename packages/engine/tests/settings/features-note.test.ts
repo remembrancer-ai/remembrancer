@@ -72,12 +72,12 @@ describe('the Features notes (#756)', () => {
     expect(curator).toMatch(/^---\ntypes:\nvault_engine_projection: settings-features\n---\n/);
     expect(curator).toContain('# Curator features');
     expect(curator).toContain('## Every night at 05:00 (the Curator host\'s time zone)');
-    expect(curator).toContain('- **Memories from notes** — Off: no memories are drawn from notes at night. [[Settings/Curator/Memories|Memories]]');
-    expect(read(ENGINE)).toContain('- **Features notes** — On: a Features note in the Curator\'s and the Engine\'s settings folders says what each feature does');
+    expect(curator).toContain('- **Memories from notes** — Off: no facts are collected from your notes at night. [[Settings/Curator/Memories|Memories]]');
+    expect(read(ENGINE)).toContain('- **Features notes** — On: the Curator\'s and the Engine\'s settings folders each have a Features note that says what each feature does');
 
     await h['update-settings']({ domain: 'curator', patch: { memorySweepEnabled: true } });
-    expect(read(CURATOR)).toContain('- **Memories from notes** — On, reading nothing: memorySweepTypes and memorySweepPaths are both empty, so it reads no notes. [[Settings/Curator/Memories|Memories]]\n'
-      + '  - Notice: memorySweepEnabled is on, but memorySweepTypes and memorySweepPaths are both empty, so the sweep reads no notes.');
+    expect(read(CURATOR)).toContain('- **Memories from notes** — On, reading nothing: memorySweepTypes and memorySweepPaths are both empty, so it reads nothing. [[Settings/Curator/Memories|Memories]]\n'
+      + '  - Notice: memorySweepEnabled is on, but memorySweepTypes and memorySweepPaths are both empty, so nothing is read.');
 
     await h['update-settings']({ domain: 'engine', patch: { featureNotes: false } });
     expect(exists(CURATOR)).toBe(false);

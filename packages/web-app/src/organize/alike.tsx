@@ -19,7 +19,7 @@ function Side({ id }: { id: string }) {
 }
 
 function Compare({ a, b, onClose }: { a: Copy; b: Copy; onClose: () => void }) {
-  return <Dialog title="Side by side" wide onClose={onClose}><div className="wa-compare"><Side id={a.id} /><Side id={b.id} /></div></Dialog>;
+  return <Dialog title="Compare" wide onClose={onClose}><div className="wa-compare"><Side id={a.id} /><Side id={b.id} /></div></Dialog>;
 }
 
 function Copies({ group, onKeep, onMerge }: { group: CopyGroup; onKeep: () => void; onMerge: (gone: Copy, kept: Copy) => void }) {
@@ -29,11 +29,11 @@ function Copies({ group, onKeep, onMerge }: { group: CopyGroup; onKeep: () => vo
   const kept = group.notes.find((note) => note.id === keep) ?? group.notes[0]!;
   return (
     <article className="wa-card">
-      <header className="wa-card-head"><Pill tone={group.kind === 'exact' ? 'blocked' : 'progress'}>{group.kind === 'exact' ? 'Same text' : `${Math.round(group.similarity * 100)}% alike`}</Pill><span className="wa-spring" /><Button onClick={onKeep}>Not the same</Button></header>
+      <header className="wa-card-head"><Pill tone={group.kind === 'exact' ? 'blocked' : 'progress'}>{group.kind === 'exact' ? 'Same text' : `${Math.round(group.similarity * 100)}% alike`}</Pill><span className="wa-spring" /><Button onClick={onKeep}>Not duplicates</Button></header>
       {group.notes.map((note) => (
         <div key={note.id} className="wa-row"><input type="radio" name={`keep:${group.notes[0]!.id}`} aria-label={`Keep ${note.title}`} checked={note.id === kept.id} onChange={() => setKeep(note.id)} />
           <div className="wa-row-text"><div><Link className="wa-link" to={noteHref({ nodeId: note.id })}>{note.title}</Link>{note.id === kept.id && <span className="wa-faint"> · keep this one</span>}</div><div className="wa-note">{note.types.join(', ') || 'no type'} · {counted(note.words, 'word')} · {counted(note.inlink_count, 'link')} to it · edited {dayText(note.modified_at)} · {note.path}</div></div>
-          {note.id !== kept.id && <div className="wa-row-actions"><Button onClick={() => setComparing(note)}>Compare</Button><Button look="outline" icon="merge" onClick={() => onMerge(note, kept)}>Fold in…</Button></div>}</div>
+          {note.id !== kept.id && <div className="wa-row-actions"><Button onClick={() => setComparing(note)}>Compare</Button><Button look="outline" icon="merge" onClick={() => onMerge(note, kept)}>Merge…</Button></div>}</div>
       ))}
       {comparing && <Compare a={kept} b={comparing} onClose={() => setComparing(null)} />}
     </article>
@@ -53,12 +53,12 @@ export function CopiesOfNotes() {
   const keyOf = (group: CopyGroup): string => group.notes.map((note) => note.id).sort().join('-');
   return (
     <>
-    <Shown read={read} empty={(data) => data.total_groups === 0 && 'No two notes hold the same text, or nearly the same.'}>{(data) => {
+    <Shown read={read} empty={(data) => data.total_groups === 0 && 'No nodes with the same or nearly the same text.'}>{(data) => {
       const groups = data.groups.filter((group) => !kept.has(keyOf(group)));
       return (
         <div className="wa-stack">
-          <p className="wa-dim">{counted(data.total_groups, 'group')} of notes hold the same or nearly the same text. Folding one into another keeps every link; one undo brings both back.{data.scope.near_incomplete && ' The vault is too large to find every near copy.'}</p>
-          {groups.length === 0 && <Quiet>You have been through all of these.</Quiet>}
+          <p className="wa-dim">{counted(data.total_groups, 'group')} of nodes with the same or nearly the same text. Merging keeps every link and can be undone.{data.scope.near_incomplete && ' The vault is too large to find every near copy.'}</p>
+          {groups.length === 0 && <Quiet>You have handled all of these.</Quiet>}
           {groups.map((group) => <Copies key={keyOf(group)} group={group} onKeep={() => kept.keep(keyOf(group))} onMerge={(gone, stays) => setMerging({ gone, kept: stays })} />)}
           <Pager offset={offset} page={PAGE} total={data.total_groups} onChange={setOffset} />
         </div>

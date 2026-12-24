@@ -180,11 +180,10 @@ early 2018", "As of 2020"), and the note that mentions it can be years later. Ow
   and the day the memory would otherwise have had in `metadata.noted_on`. A period that reaches
   the note's date ("in 2026" from an August 2026 note) changes nothing. A time the Engine can't
   read (a season, "a while back") is ignored with a `TRUE_SINCE_UNREAD` warning.
-- **Existing memories:** `backfill-memory-dates` with `from: "text"` is a free pass over each live
-  memory's own text. It takes the one time stated after "as of", "since", "until", "in" and
-  similar words, under the same rule. A text naming several times or any other year is left
-  alone ("from 2014 to 2018"), and so is a bare year followed by a noun ("in 2000 branches"). It previews by default, and `undo: true` puts the
-  dates and metadata back.
+- **Existing memories:** tidying up (`tidy-memories`, below) reads each live memory's own text. It
+  takes the one time stated after "as of", "since", "until", "in" and similar words, under the same
+  rule. A text naming several times or any other year is left alone ("from 2014 to 2018"), and so is
+  a bare year followed by a noun ("in 2000 branches").
 - **What pages show:** a dossier line shows the time as written and bare ("· early 2018 ·"), in
   every section. Such times often mark an end ("until early 2018"), so it never says "since"
   (owner, 2026-12-06, after a side agent pointed this out). Wiki and dossier prompts get "early
@@ -220,14 +219,13 @@ memory's date, else now; a date in the future is refused, since every reader wou
 as past at once) and `reactivate: true` clears an end; each is kept in `memory_history`
 (`ended`, `reactivated`). A new version of an ended memory's text (`update-memory`, or an edit in
 the memory note) keeps its end. Retiring is for a memory that was never right or repeats another.
-Memories retired as contradicted before #903 are given the same state by `backfill-ended-facts`
-(preview by default): each comes back live and ended, its end the `invalid_at` it had, else the
+Memories retired as contradicted before #903 are given the same state by tidying up
+(`tidy-memories`): each comes back live and ended, its end the `invalid_at` it had, else the
 replacing memory's date (no later than the retirement), else the time it was retired, with
 `superseded_by` kept as it was. An `invalid_at` equal to the retirement time is ignored: older
 retirements stamped one, and it marks when a sweep ran, not when the fact changed. No end, here
 or when a fact is ended at all, falls before the memory's own `valid_at`: a replacement drawn
-from an older note would otherwise end a fact before a later note stated it. `retired_before` leaves out memories retired later, which were
-retired on purpose; `undo: true` retires again, as before, those nothing has changed since.
+from an older note would otherwise end a fact before a later note stated it.
 
 **Changing without creating:**
 - **The nightly check** (`memoryCheckEnabled`, on by default in a new install; memory plan step 4). An
@@ -265,15 +263,15 @@ retired on purpose; `undo: true` retires again, as before, those nothing has cha
     company or project (your own company aside), and a disagreement between two memories only once. What
     the owner said is over is asked about when a newer source says it still holds. A question whose other
     source is gone, over or no longer says so is closed, and its memory checked again. An older one waits
-    until a chat needs it, or in "To settle" on the web app's Memory page. Any chat can record the answer.
+    until a chat needs it, or under "Needs your answer" on the web app's Memory page. Any chat can record the answer.
   - Every other change in a folded list at the end, with how to take one or all of them back. What an
     erased memory said is not repeated.
 - **An answer reaches further than its memory.** When the owner rules on a memory, up to five others
   close to it that they have not ruled on go in line for the check, which reads their word beside them.
 - **With the check off** nothing compares or re-checks memories until someone runs `check-memories`; what is
   put in line waits. A new memory is then compared with the others as it is saved. The journal says so
-  after the update and once a month from then on, with how many wait, and `curator-status` shows it under
-  `memory_check`.
+  after the update, once a month from then on, and when the reason changes, with how many wait, and
+  `curator-status` shows it under `memory_check`.
 - **Node deletion:** expires memories scoped to or evidenced by the deleted note
   (`source-deleted`). The exception is `Settings/Memories.md`, a rendered view of the store:
   memories written or edited there record it as their evidence, but deleting it retires none
@@ -317,9 +315,8 @@ Wiki-synthesis memories ride on the home call and cost nothing extra.
   note is recent news, and a page that keeps only the newest few must not drop it (owner,
   2026-12-06, after a side agent pointed this out). Dossier History and line labels still use the
   stated time.
-  `backfill-memory-dates` (preview by default) gives the memories written before this their
-  notes' days by the same rule; each change is kept in the memory's history and `undo: true`
-  puts the old dates back. Wiki prompts show a midnight-UTC date as that day in any zone.
+  Tidying up (`tidy-memories`) gives the memories written before this their notes' days by the
+  same rule. Wiki prompts show a midnight-UTC date as that day in any zone.
 - **Searchable two ways:** a vector per memory (`memory_embedding_vec`), and FTS over
   content and category. A memory created while the Engine ran without an embedder gets
   its vector at the next start that has one (`MemoryService.backfillVectors`), and a
@@ -332,7 +329,7 @@ Wiki-synthesis memories ride on the home call and cost nothing extra.
   is filed under, most specific first: the project's own note, then notes filed under the
   fewest projects, then newest (#413, #414).
 - **What a memory is about (#554):** its subjects, links to notes of the vault map's entity
-  kinds: its person, company and project kinds, unless `entityTypes` lists the kinds (to
+  types: its person, company and project types, unless `entityTypes` lists the types (to
   add a pet, list `[person, company, project, pet]`). `create-memory` and `update-memory` take `subjects`: note titles, aliases,
   `[[links]]` or note ids. A name is matched by the note's vault path, then its title, then
   its aliases. A name no such note answers to is kept as a name and matched once one does;
@@ -341,20 +338,27 @@ Wiki-synthesis memories ride on the home call and cost nothing extra.
   title or alias only when the memory's source note is that note or links to it, whenever it
   is matched, so an old memory about another Dana never joins a Dana note made later; a
   path, a note id, and a name the owner types in the memory note are exempt. Companies,
-  projects and other kinds match one-word names freely ("Acme"). `list-memories subject_of: <node id>` returns the memories
+  projects and other types match one-word names freely ("Acme"). `list-memories subject_of: <node id>` returns the memories
   about a note (with `include_superseded`, their earlier versions too). Every memory result
   carries `subjects`. A new version, and a memory that replaces another (merge verdicts,
   `expire-memory superseded_by`), carry the old one's subjects; a note merge moves them to
   the kept note. The nightly sweeps give each memory they write its subjects, by full
   name. The vault map's `ownerNote` names your own person note, which is never made a
   subject except by your own edit.
-  `backfill-memory-subjects` (no model, preview by default) gives each memory with no
-  subjects the entity notes its text names by title or alias (a one-word name only
-  through its source note), plus its source note when that is one; `clear: true` takes
-  them back out. The Curator's `guess-memory-subjects` then asks a model about the live
+  A memory saved with no subjects gets the entity notes its text names by title or alias (a
+  one-word name only through its source note), plus its source note when that is one, with no
+  model; tidying up (`tidy-memories`) does the same for the older ones. The Curator's `guess-memory-subjects` then asks a model about the live
   memories still left with none, and about those the free match tagged, for the names it
   missed (preview with a sample first; its own dollar limit; it only adds, and its undo
   takes back what one run wrote).
+- **Tidying up, all at once:** `tidy-memories` (no model, preview by default) checks every live
+  memory for the three things above that need no model: subjects its text names, a date from its
+  text or its source note, and facts retired as contradicted that should be past facts instead.
+  It writes them as one run, counts each memory once, and `undo: "<run>"` takes back exactly that
+  run, on every memory nothing has changed since. `groups` runs only some of the three. It replaced
+  three tools, one for each group; the dates and past facts those wrote are among its earlier runs
+  and can be undone there. A memory you settled keeps its date. The web app's Memory page shows it
+  as "Tidy up".
 - **Nothing expires by time.** A memory stays live until something expires it. Expired
   rows stay readable:
   - `get-memory`, and `list-memories` with `include_superseded`;

@@ -6,6 +6,7 @@ import type { DocScope } from '@vault/board-core';
 let chatProps: {
   conversationId?: string;
   initialMessages?: unknown[];
+  onSent?: (m: unknown[]) => void;
   onSettled?: (m: unknown[]) => void;
   onAddNodeChip?: (c: { id: string; title: string; type?: string }) => void;
   onPinToBoard?: (spec: unknown) => void;
@@ -599,5 +600,66 @@ describe('a host that keeps the conversation in an address', () => {
     await waitFor(() => expect(chatProps.conversationId).toBe('c7'));
     await act(async () => { chatProps.onSettled?.([{ id: 'm', role: 'user', parts: [{ type: 'text', text: 'hi' }] }]); });
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('keeping what was asked', () => {
+  const asked = [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Which tasks are due?' }] }];
+  const answered = [...asked, { id: 'a', role: 'assistant', parts: [{ type: 'text', text: 'Two.' }] }];
+  const settings = { effective: async () => ({ settings: { defaultModel: null, maxSteps: 6 }, catalog: [] }), resolvedDefault: async () => ({ title: 'M' }) };
+  const open = (client: ReturnType<typeof fakeClient>, over: object = {}) => render(
+    <ChatPane notify={() => {}} client={client as never} transport={tx} docScope={docScope as never} boardClient={boardClient} contextHolder={contextHolder} newBoardName={newBoardName}
+      searchNodes={searchNodes} resolveNodes={resolveNodes} settingsClient={settings as never} keys={keys} onModelRefChange={onModelRefChange} generateTitle={async () => true} {...over} />);
+  const saves = (client: ReturnType<typeof fakeClient>): unknown[] => (client.save.mock.calls as unknown[][]).map((call) => call[0]);
+
+  it('saves a new conversation as its first question is sent, named after it and linked to its note', async () => {
+    const client = fakeClient({ list: vi.fn(async () => []) });
+    open(client, { docScope: makeDocScope({ key: 'Trip.md', nodeId: 'n1' }) });
+    await waitFor(() => expect(chatProps.conversationId).toMatch(/-/));
+    const id = chatProps.conversationId;
+    await act(async () => { chatProps.onSent!(asked); });
+    expect(saves(client)).toEqual([{ id, messages: asked, title: 'Which tasks are due?' }]);
+    expect(client.linkToDoc.mock.calls).toEqual([[id, 'n1']]);
+    await act(async () => { chatProps.onSettled!(answered); });
+    // The link is made once, and the answer's save leaves the title to the titling flow.
+    expect(saves(client)[1]).toEqual({ id, messages: answered });
+    expect(client.linkToDoc).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the title of a conversation that has one', async () => {
+    const client = fakeClient();
+    open(client);
+    await waitFor(() => expect(chatProps.conversationId).toBe('c1'));
+    await act(async () => { chatProps.onSent!(asked); });
+    expect(saves(client)).toEqual([{ id: 'c1', messages: asked }]);
+  });
+
+  it('saves the answer only after a slow save of the question, so the older one never lands last', async () => {
+    let finish!: () => void;
+    const client = fakeClient();
+    client.save.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    open(client);
+    await waitFor(() => expect(chatProps.conversationId).toBe('c1'));
+    await act(async () => { chatProps.onSent!(asked); });
+    await act(async () => { chatProps.onSettled!(answered); });
+    expect(saves(client)).toEqual([{ id: 'c1', messages: asked }]);
+    await act(async () => { finish(); });
+    expect(saves(client)[1]).toEqual({ id: 'c1', messages: answered });
+  });
+
+  it('says when a finished turn could not be saved, and tries the next one', async () => {
+    const client = fakeClient();
+    const notify = vi.fn();
+    const onSaved = vi.fn();
+    open(client, { notify, onSaved });
+    await waitFor(() => expect(chatProps.conversationId).toBe('c1'));
+    client.save.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));
+    await act(async () => { chatProps.onSent!(asked); });
+    expect(notify).not.toHaveBeenCalled();
+    await act(async () => { chatProps.onSettled!(answered); });
+    expect(notify.mock.calls).toEqual([['This chat wasn’t saved: offline']]);
+    expect(onSaved).not.toHaveBeenCalled();
+    await act(async () => { chatProps.onSettled!(answered); });
+    expect(onSaved).toHaveBeenCalledTimes(1);
   });
 });

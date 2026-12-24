@@ -22,9 +22,9 @@ it('takes stopping the turn as a no', async () => {
 });
 
 it('says what a call would do', () => {
-  expect(callInWords('update-node', { node_id: 'x', set_fields: { status: 'done', due: null }, append_body: 'x' }, 'Plan')).toBe('Change the note “Plan”: set status to done, clear due, add to its text');
-  expect(callInWords('create-node', { title: 'Acme' })).toBe('Create the note “Acme”');
-  expect(callInWords('update-node', { query: { types: ['task'] }, set_fields: { status: 'done' } })).toBe('Change every note that matches a query');
+  expect(callInWords('update-node', { node_id: 'x', set_fields: { status: 'done', due: null }, append_body: 'x' }, 'Plan')).toBe('Change the node “Plan”: set status to done, clear due, add to its text');
+  expect(callInWords('create-node', { title: 'Acme' })).toBe('Create the node “Acme”');
+  expect(callInWords('update-node', { query: { types: ['task'] }, set_fields: { status: 'done' } })).toBe('Change every node that matches a query');
   expect(callInWords('update-schema', { name: 'task' })).toBe('update-schema “task”');
 });
 

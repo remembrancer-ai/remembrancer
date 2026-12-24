@@ -76,7 +76,7 @@ export function makeBoardPipelines(deps: BoardInterpreterDeps): BoardInterpret {
 
         case 'get-node': {
           const hit = await topHit(deps, { query: text, limit: 1 });
-          if (!hit) return { ok: false as const, error: 'no note matched — try different words' };
+          if (!hit) return { ok: false as const, error: 'No nodes match. Try different words.' };
           const expanded = current?.kind === 'node' && current.expanded === true ? { expanded: true as const } : {};
           return { ok: true as const, spec: { kind: 'node', title: hit.title, node_id: hit.id, ...expanded } satisfies NodeCardSpec };
         }
@@ -108,7 +108,7 @@ export function makeBoardPipelines(deps: BoardInterpreterDeps): BoardInterpret {
             let hit: SearchHit | undefined;
             if (first.target !== undefined) {
               const found = await topHit(deps, { query: first.target, limit: 1 });
-              if (!found) return { ok: false as const, error: 'no note matched — try different words' };
+              if (!found) return { ok: false as const, error: 'No nodes match. Try different words.' };
               hit = found;
             }
             const name = hit ? (substitute(first.name ?? '{{title}}', hit) as string) : (first.name ?? 'New board');
@@ -124,7 +124,7 @@ export function makeBoardPipelines(deps: BoardInterpreterDeps): BoardInterpret {
             };
           }
           const expanded = await expandPlanOps(deps, result.value.ops);
-          if (expanded.ops.length === 0) return { ok: false as const, error: 'matched nothing — nothing applied' };
+          if (expanded.ops.length === 0) return { ok: false as const, error: 'matched nothing, so nothing was changed' };
           return { ok: true as const, ops: expanded.ops, summary: result.value.summary, capped: expanded.capped };
         }
       }

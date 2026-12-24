@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FailureDetails } from '@vault/viz-ui';
 import { useAction, useRead, useTool } from '../lib/data.js';
 import { ago, count, counted, money, timeText } from '../lib/format.js';
 import { href } from '../lib/router.js';
@@ -7,11 +8,11 @@ import { say } from '../lib/toasts.js';
 import type { CuratorRun, CuratorStatus } from '../lib/types.js';
 import { RunList } from '../runs/run-list.js';
 import { Button, ButtonLink, Dialog, Pill, Quiet, Row, Section, Shown, Trouble } from '../ui/parts.js';
-import { built, runText } from '../wiki/runs.js';
+import { built, runFailure, runText } from '../wiki/runs.js';
 
 interface SweepLook { results: Array<{ project: string; outcome: string; detail?: string | null }> }
 
-const LOOK: Record<string, string> = { would_curate: 'Has something new', skipped_unchanged: 'Nothing new', skipped_paused: 'Paused', skipped_budget: 'No room in today’s cap', skipped_cadence_not_due: 'Built lately, not due yet', skipped_failure_hold: 'Failed lately, tried again later', skipped_mode_disabled: 'Wiki building is off', error: 'Can’t be built' };
+const LOOK: Record<string, string> = { would_curate: 'Out of date', skipped_unchanged: 'Up to date', skipped_paused: 'Paused', skipped_budget: 'Daily limit reached', skipped_cadence_not_due: 'Not due yet', skipped_failure_hold: 'Failed recently, will be tried again later', skipped_mode_disabled: 'Nightly builds are off', error: 'Can’t be built' };
 
 /** Builds every project wiki that is behind, after a free look at which those are. */
 function BuildAll({ onClose }: { onClose: () => void }) {
@@ -21,14 +22,14 @@ function BuildAll({ onClose }: { onClose: () => void }) {
   const due = rows.filter((row) => row.outcome === 'would_curate');
   const start = (): void => void run(async () => {
     await curator.run('curate-project-wiki', {});
-    say('Started. Each wiki shows here when it is done.');
+    say('Started. Each wiki appears here when it is done.');
     onClose();
   });
   return (
-    <Dialog title="Build the wikis that are behind" onClose={onClose} keep={busy}>
+    <Dialog title="Build out-of-date wikis" onClose={onClose} keep={busy}>
       <div className="wa-form">
         <Shown read={look} empty={() => rows.length === 0 && 'There is no project wiki to build.'}>{() => (
-          <><p>{due.length === 0 ? (rows.every((row) => row.outcome === 'skipped_unchanged') ? 'Every project wiki is up to date.' : 'None of these can be built now.') : `${counted(due.length, 'wiki has', 'wikis have')} something new. Building costs money, within the Curator’s daily cap.`}</p>
+          <><p>{due.length === 0 ? (rows.every((row) => row.outcome === 'skipped_unchanged') ? 'Every project wiki is up to date.' : 'None of these can be built now.') : `${counted(due.length, 'wiki is', 'wikis are')} out of date. Building uses paid models, within the Curator’s daily limit.`}</p>
             <div className="wa-card wa-choices">{rows.map((row) => <Row key={row.project} title={row.project} note={row.outcome === 'error' && row.detail ? row.detail : LOOK[row.outcome] ?? row.outcome.replaceAll('_', ' ')} />)}</div></>
         )}</Shown>
         {error && <Trouble>{error}</Trouble>}
@@ -40,8 +41,9 @@ function BuildAll({ onClose }: { onClose: () => void }) {
 
 function RunRow({ run }: { run: CuratorRun }) {
   const wrote = built(run);
-  return <Row title={run.project} note={<>{runText(run)} · {run.trigger === 'scheduled' ? 'nightly' : 'asked for'} · {Math.max(1, Math.round(run.duration_ms / 1000))} s{run.error && <><br />{run.error}</>}</>}>
-    <span className="wa-dim" title={timeText(run.ts)}>{ago(run.ts)}</span><span className="wa-dim">{run.cost_usd ? money(run.cost_usd) : ''}</span><Pill tone={wrote ? 'done' : run.error ? 'blocked' : 'todo'}>{wrote ? 'Written' : run.error ? 'Failed' : 'Nothing written'}</Pill></Row>;
+  const failure = runFailure(run);
+  return <Row title={run.project} note={<>{runText(run)} · {run.trigger === 'scheduled' ? 'nightly' : 'started by you'} · {Math.max(1, Math.round(run.duration_ms / 1000))} s{failure && <><br />{failure.text}<FailureDetails raw={failure.raw} /></>}</>}>
+    <span className="wa-dim" title={timeText(run.ts)}>{ago(run.ts)}</span><span className="wa-dim">{run.cost_usd ? money(run.cost_usd) : ''}</span><Pill tone={wrote ? 'done' : run.outcome === 'error' ? 'blocked' : 'todo'}>{wrote ? 'Written' : run.outcome === 'error' ? 'Failed' : 'Nothing written'}</Pill></Row>;
 }
 
 /** What the Curator did and is doing, and what runs next. */
@@ -58,13 +60,13 @@ export function CuratorRuns() {
       return (
         <div className="wa-stack">
           <section className="wa-card">
-            <header className="wa-card-head"><h2>{status.queue.running ? `Working${status.queue.depth > 0 ? `, ${counted(status.queue.depth, 'job')} waiting` : ''}` : 'Idle'}</h2><ButtonLink to={href('settings', 'curator')}>What runs overnight</ButtonLink><Button look="outline" onClick={() => setBuilding(true)}>Build wikis now…</Button></header>
+            <header className="wa-card-head"><h2>{status.queue.running ? `Working${status.queue.depth > 0 ? `, ${counted(status.queue.depth, 'job')} waiting` : ''}` : 'Idle'}</h2><ButtonLink to={href('settings', 'curator')}>Nightly settings</ButtonLink><Button look="outline" onClick={() => setBuilding(true)}>Build wikis now…</Button></header>
             <dl className="wa-pairs">
-              <div className="wa-pair"><dt>Today’s cap</dt><dd>{cap === null ? `No cap, ${money(spent)} spent` : `${money(spent)} of ${money(cap)}`}</dd></div>
-              <div className="wa-pair"><dt>Next night run</dt><dd>{server.next_sweep_at ? timeText(server.next_sweep_at) : 'Not scheduled'}</dd></div>
-              <div className="wa-pair"><dt>Last work</dt><dd>{server.last_sweep_at ? timeText(server.last_sweep_at) : 'None yet'}</dd></div>
+              <div className="wa-pair"><dt>Spent today</dt><dd>{cap === null ? `${money(spent)}, no daily limit` : `${money(spent)} of ${money(cap)}`}</dd></div>
+              <div className="wa-pair"><dt>Next nightly run</dt><dd>{server.next_sweep_at ? timeText(server.next_sweep_at) : 'Not scheduled'}</dd></div>
+              <div className="wa-pair"><dt>Last run</dt><dd>{server.last_sweep_at ? timeText(server.last_sweep_at) : 'None yet'}</dd></div>
               <div className="wa-pair"><dt>Running since</dt><dd>{timeText(server.started_at)}</dd></div>
-              {status.requests && status.requests.pending > 0 && <div className="wa-pair"><dt>Pages asked for</dt><dd>{count(status.requests.pending)} waiting for the next build</dd></div>}
+              {status.requests && status.requests.pending > 0 && <div className="wa-pair"><dt>Requested pages</dt><dd>{count(status.requests.pending)} waiting for the next build</dd></div>}
             </dl>
           </section>
           <section className="wa-card"><RunList jobs={['type-notes', 'fill-fields', 'extract-memories', 'guess-memory-subjects']} title="Runs you started" /></section>

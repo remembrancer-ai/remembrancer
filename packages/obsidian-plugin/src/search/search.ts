@@ -3,9 +3,9 @@ import type { Client, NodeRow } from '@vault/query-core';
 export type SearchMode = 'hybrid' | 'fts' | 'semantic';
 
 export const SEARCH_MODES: { value: SearchMode; label: string }[] = [
-  { value: 'hybrid', label: 'Hybrid (FTS + semantic)' },
-  { value: 'fts', label: 'FTS5' },
-  { value: 'semantic', label: 'Semantic' },
+  { value: 'hybrid', label: 'Text and meaning' },
+  { value: 'fts', label: 'Text' },
+  { value: 'semantic', label: 'Meaning' },
 ];
 
 export const SEARCH_RESULT_LIMIT = 100;

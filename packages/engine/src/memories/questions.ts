@@ -1,14 +1,18 @@
 import type Database from 'better-sqlite3';
+import { linkKey } from '../resolver/near-miss.js';
 import { noteStillSays } from './check-packets.js';
 import { markDue } from './attention.js';
 import { isRuledOut, markOpen, openQuestionOf, ownerWordOf, type OpenQuestion } from './owner-word.js';
 import { evidenceNoteDate, getMemoryRow, memoryRecencySql } from './service.js';
 import { SubjectGuard } from './subject-guard.js';
+import { subjectsOf } from './subjects.js';
 import type { MemoryRow } from './types.js';
 
 /** What only the owner can settle, as the Curator's journal puts it to them. */
 export interface QuestionForOwner {
   memory_id: number;
+  /** When it was raised: tells it from a later one about the same memory (`markAsked`). */
+  since: string;
   content: string;
   /** The memory is what they said themselves. */
   owner_said: boolean;
@@ -73,12 +77,13 @@ export function questionsForOwner(db: Database.Database, limit: number, now = ne
   const rows = db.prepare(
     `SELECT m.*, CASE WHEN m.owner_word_json IS NOT NULL THEN 0 WHEN a.shown_at >= @shown THEN 1
          WHEN m.category IN (${MATTERS_ALWAYS.map((category) => `'${category}'`).join(', ')}) THEN 2
-         WHEN ${memoryRecencySql('m')} >= @noted THEN 3 END AS place,
-       (SELECT json_group_array(COALESCE(s.node_id, s.name_key)) FROM memory_subjects s WHERE s.memory_id = m.id) AS about
+         WHEN ${memoryRecencySql('m')} >= @noted THEN 3 END AS place
      FROM memories m LEFT JOIN memory_attention a ON a.memory_id = m.id
      WHERE m.open_question_json IS NOT NULL AND m.expired_at IS NULL AND (m.invalid_at IS NULL OR m.owner_word_json IS NOT NULL) AND place IS NOT NULL
      ORDER BY place, json_extract(m.open_question_json, '$.since') DESC, m.id DESC`,
-  ).all({ shown: since(RECENT_DAYS.shown), noted: since(RECENT_DAYS.noted) }) as Array<MemoryRow & { about: string }>;
+  ).all({ shown: since(RECENT_DAYS.shown), noted: since(RECENT_DAYS.noted) }) as MemoryRow[];
+  // As they read now: one saved by name before its note was there is about that note too (#934).
+  const subjects = subjectsOf(db, rows.map((row) => row.id));
   const found: QuestionForOwner[] = [];
   const own = SubjectGuard.build(db).ownCompanies;
   const taken = new Set<string>();
@@ -88,7 +93,7 @@ export function questionsForOwner(db: Database.Database, limit: number, now = ne
     const question = standingQuestion(db, row);
     const word = ownerWordOf(row);
     if (row.invalid_at !== null && word?.act !== 'ended') continue;
-    const about = (JSON.parse(row.about) as string[]).filter((subject) => !own.has(subject));
+    const about = (subjects.get(row.id) ?? []).map((subject) => subject.node_id ?? linkKey(subject.name)).filter((subject) => !own.has(subject));
     if (!question || question.asked_at !== undefined || about.some((subject) => taken.has(subject))) continue;
     const other = question.memory_id === undefined ? undefined : getMemoryRow(db, question.memory_id);
     if (other) {
@@ -103,7 +108,7 @@ export function questionsForOwner(db: Database.Database, limit: number, now = ne
       : db.prepare('SELECT title FROM nodes WHERE id = ?').pluck().get(question.node_id) as string | null | undefined;
     const day = title ? evidenceNoteDate(db, question.node_id) : (other?.valid_at ?? other?.created_at)?.slice(0, 10) ?? null;
     found.push({
-      memory_id: row.id, content: row.content, owner_said: word !== null, ...(row.invalid_at !== null ? { over: true as const } : {}), says: question.says,
+      memory_id: row.id, since: question.since, content: row.content, owner_said: word !== null, ...(row.invalid_at !== null ? { over: true as const } : {}), says: question.says,
       ...(question.ask !== undefined ? { ask: question.ask } : {}), ...(title ? { title } : {}),
       ...(other ? { other_id: other.id, ...(isRuledOut(other) ? { ruled_out: true as const } : {}) } : {}), ...(day !== null ? { day } : {}),
     });
@@ -111,8 +116,13 @@ export function questionsForOwner(db: Database.Database, limit: number, now = ne
   return found;
 }
 
-/** The journal has put these to the owner: it does so once. A new question about the same memory is asked again. */
-export function markAsked(db: Database.Database, memoryIds: readonly number[], now = new Date().toISOString()): number {
-  const mark = db.prepare("UPDATE memories SET open_question_json = json_set(open_question_json, '$.asked_at', ?) WHERE id = ? AND json_valid(open_question_json)");
-  return db.transaction(() => memoryIds.reduce((sum, id) => sum + mark.run(now, id).changes, 0))();
+/**
+ * The journal has put these to the owner: it does so once. A new question about the same memory is asked
+ * again, also one that came while the entry was being written (#932): `since` says when the one in the
+ * entry was raised, by memory id. A Curator from before that sends none.
+ */
+export function markAsked(db: Database.Database, memoryIds: readonly number[], since: Readonly<Record<string, string>> = {}, now = new Date().toISOString()): number {
+  const mark = db.prepare(`UPDATE memories SET open_question_json = json_set(open_question_json, '$.asked_at', @now)
+    WHERE id = @id AND json_valid(open_question_json) AND (@since IS NULL OR json_extract(open_question_json, '$.since') = @since)`);
+  return db.transaction(() => memoryIds.reduce((sum, id) => sum + mark.run({ now, id, since: since[String(id)] ?? null }).changes, 0))();
 }

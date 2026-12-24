@@ -194,7 +194,7 @@ describe('buildReview', () => {
     expect(renderReview(summary)).toMatch(/model settings = none \(they use Curator's writing model\): curator\.wikiPlanningModel, curator\.wikiPageModel/);
   });
 
-  it('writes the map through the vault keys, a none as null, and the journal kind only with Curator', async () => {
+  it('writes the map through the vault keys, a none as null, and the journal type only with Curator', async () => {
     const structure = {
       ...NO_KINDS,
       roles: { project: 'initiative', task: 'task', meeting: null, person: 'contact', company: null },
@@ -417,11 +417,11 @@ describe('plan output', () => {
     });
     expect(report.vault_map.status.project).toMatchObject({ field: 'status', from: 'vault', active: ['open'] });
     expect(report.vault_map.off).toEqual([
-      expect.stringContaining('No task kind'),
-      expect.stringContaining('No meeting kind'),
-      expect.stringContaining('No person kind'),
-      expect.stringContaining('No company kind'),
-      expect.stringContaining('No daily-note kind'),
+      expect.stringContaining('No task type'),
+      expect.stringContaining('No meeting type'),
+      expect.stringContaining('No person type'),
+      expect.stringContaining('No company type'),
+      expect.stringContaining('No daily-note type'),
       ...['due-date', 'date', 'people', 'company', 'priority', 'scheduled-date'].map(field => expect.stringContaining(`No ${field} field`)),
     ]);
     // A default plan creates no type the notes do not have: no note, no starter project.

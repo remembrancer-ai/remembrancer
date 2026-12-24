@@ -116,7 +116,7 @@ async function pickBoard(id: string) {
   await act(async () => { fireEvent.click(item); });
 }
 
-/** Switcher menu → `selector` (e.g. "Show all boards…", "Link a board to this note…"). */
+/** Switcher menu → `selector` (e.g. "Show all boards…", "Link a board to this node…"). */
 async function clickSwitcherItem(selector: string) {
   await openBoardMenu();
   await act(async () => { fireEvent.click(document.querySelector(`.vb-board-menu ${selector}`) as HTMLElement); });
@@ -241,7 +241,7 @@ describe('Boards header — switcher and ⋯ menu', () => {
     await waitFor(() => expect(document.querySelector('.vb-board-name')?.textContent).toBe('Newest'));
 
     await openBoardMenu();
-    expect(document.querySelector('.vb-board-menu .vb-menu-title')?.textContent).toBe('Boards on this note');
+    expect(document.querySelector('.vb-board-menu .vb-menu-title')?.textContent).toBe('Boards linked to this node');
     expect(boardItems()).toEqual(['old', 'mid', 'new']);
     expect(Array.from(document.querySelectorAll('.vb-board-item .vb-menu-label')).map((l) => l.textContent)).toEqual(['Oldest', 'Middle', 'Newest']);
     const checked = Array.from(document.querySelectorAll('.vb-board-item[aria-checked="true"]')).map((b) => b.getAttribute('data-board-id'));
@@ -634,7 +634,7 @@ describe('Boards follow / freeze', () => {
     const emptyActions = document.querySelector('.vb-empty-actions') as HTMLElement;
     const actionBtns = Array.from(emptyActions.querySelectorAll('button[type="button"]'));
     expect(actionBtns.some((b) => b.textContent === 'Show all boards…')).toBe(true);
-    // No note → nothing to link to: the switcher offers no "Link a board to this note…".
+    // No note → nothing to link to: the switcher offers no "Link a board to this node…".
     await openBoardMenu();
     expect(document.querySelector('.vb-board-menu .vb-menu-title')?.textContent).toBe('No active note');
     expect(document.querySelector('.vb-board-menu .vb-menu-link-existing')).toBeNull();
@@ -654,13 +654,13 @@ describe('Boards follow / freeze', () => {
 
     await act(async () => { openMenu(); });
     const linkItem = document.querySelector('.vb-menu-link') as HTMLElement;
-    expect(linkItem.textContent).toContain('Link to this note');
+    expect(linkItem.textContent).toContain('Link to this node');
     await act(async () => { fireEvent.click(linkItem); });
     expect(linkToDoc).toHaveBeenCalledWith('b1', 'node-1');
 
     await act(async () => { openMenu(); });
     const linkItem2 = document.querySelector('.vb-menu-link') as HTMLElement;
-    expect(linkItem2.textContent).toContain('Unlink from this note');
+    expect(linkItem2.textContent).toContain('Unlink from this node');
     await act(async () => { fireEvent.click(linkItem2); });
     expect(unlinkFromDoc).toHaveBeenCalledWith('b1', 'node-1');
   });
@@ -770,7 +770,7 @@ describe('Boards all-boards escape', () => {
 describe('Boards link-a-board flow', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('switcher "Link a board to this note…" links the picked board and keeps following', async () => {
+  it('switcher "Link a board to this node…" links the picked board and keeps following', async () => {
     const daily: BoardSummary = { id: 'daily', name: 'Daily Board', updated_at: 5, card_count: 0 };
     const linkToDoc = vi.fn(async () => true);
     const client = makeClient({
@@ -942,7 +942,7 @@ describe('Boards view tabs', () => {
     const items = (): string[] => screen.getAllByRole('menuitem').map((m) => (m.textContent ?? '').trim());
     expect(items()).toEqual([
       'Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Tally (usage and cost)',
-      'One note…', 'Describe a view…',
+      'One node…', 'Describe a view…',
     ]);
     unmount();
 
@@ -987,7 +987,7 @@ describe('Boards view tabs', () => {
     });
     const docScope = makeDocScope('node-1', () => 'Projects/Alpha Launch.md');
     await act(async () => { renderBoards(client, { docScope }); });
-    await waitFor(() => expect(screen.getByText(/No board linked to this note yet/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/No board is linked to this node yet/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Vault overview' })); });
 
@@ -1485,8 +1485,8 @@ describe('board composer — tweak the open view', () => {
     const interpret = vi.fn(async () => ({ ok: true as const, spec: { kind: 'node' as const, title: 'Other', node_id: 'n2' } }));
     renderBoards(client, { interpret });
     fireEvent.click(await screen.findByLabelText('describe a change to this view'));
-    fireEvent.change(screen.getByPlaceholderText('which note?…'), { target: { value: 'other note' } });
-    fireEvent.keyDown(screen.getByPlaceholderText('which note?…'), { key: 'Enter' });
+    fireEvent.change(screen.getByPlaceholderText('which node?…'), { target: { value: 'other note' } });
+    fireEvent.keyDown(screen.getByPlaceholderText('which node?…'), { key: 'Enter' });
     await waitFor(() => expect(interpret).toHaveBeenCalledWith('get-node', 'other note', { kind: 'node', title: 'Charter', node_id: 'n1' }, expect.any(Array)));
   });
 
@@ -1497,7 +1497,7 @@ describe('board composer — tweak the open view', () => {
     expect(screen.queryByLabelText('describe a change to this view')).toBeNull();
     await openPlus();
     expect(screen.queryByRole('menuitem', { name: 'Describe a view…' })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'One note…' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'One node…' })).toBeNull();
     expect(screen.queryByLabelText('composer tool')).toBeNull();
   });
 
@@ -1724,7 +1724,7 @@ describe('board composer — new views', () => {
     const interpret = vi.fn(async () => ({ ok: true as const, ops, summary: 'two views', capped: false }));
     const docScope = makeDocScope('node-1', () => 'Projects/Alpha.md');
     await act(async () => { renderBoards(client, { interpret, docScope }); });
-    await waitFor(() => expect(screen.getByText(/No board linked to this note yet/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/No board is linked to this node yet/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Describe a view…' })); });
     await submit('board', 'describe a set of views…', 'tasks two ways');
@@ -1758,7 +1758,7 @@ describe('board composer — new views', () => {
     const interpret = vi.fn(async () => ({ ok: true as const, spec: CREATED }));
     const docScope = makeDocScope('node-1', () => 'Projects/Alpha.md');
     await act(async () => { renderBoards(client, { interpret, docScope }); });
-    await waitFor(() => expect(screen.getByText(/No board linked to this note yet/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/No board is linked to this node yet/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Describe a view…' })); });
     await submit('query-nodes', 'describe a view…', 'open tasks by status');
@@ -1778,14 +1778,14 @@ describe('board composer — new views', () => {
     await waitFor(() => expect(selectedBoard()).toBe(''));
   });
 
-  it('+ → One note… opens the composer on the note tool', async () => {
+  it('+ → One node… opens the composer on the note tool', async () => {
     const client = setup();
     await act(async () => { renderBoards(client, { interpret: vi.fn() }); });
     await waitFor(() => expect(tabIds()).toEqual(['c1']));
     await openPlus();
-    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'One note…' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'One node…' })); });
     expect((screen.getByLabelText('composer tool') as HTMLSelectElement).value).toBe('get-node');
-    expect(screen.getByPlaceholderText('which note?…')).toBeTruthy();
+    expect(screen.getByPlaceholderText('which node?…')).toBeTruthy();
   });
 
   it('an empty pane\'s chooser offers what the + menu does, One note… included, only when the host can interpret', async () => {
@@ -1795,7 +1795,7 @@ describe('board composer — new views', () => {
     await waitFor(() => expect(screen.getByText(/“Empty” has no views yet/)).toBeTruthy());
     expect(chooserItems()).toEqual([
       'Table', 'Kanban', 'List', 'Calendar', 'Vault overview', 'Tally (usage and cost)',
-      'One note…', 'Describe a view…',
+      'One node…', 'Describe a view…',
     ]);
     unmount();
 
@@ -1820,11 +1820,11 @@ describe('board composer — new views', () => {
     const interpret = vi.fn(async () => ({ ok: true as const, spec: NOTE_SPEC }));
     const docScope = makeDocScope('node-1', () => 'Projects/Alpha.md');
     await act(async () => { renderBoards(client, { interpret, docScope }); });
-    await waitFor(() => expect(screen.getByText(/No board linked to this note yet/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/No board is linked to this node yet/)).toBeTruthy());
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'One note…' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'One node…' })); });
     expect((screen.getByLabelText('composer tool') as HTMLSelectElement).value).toBe('get-node');
-    const input = screen.getByPlaceholderText('which note?…');
+    const input = screen.getByPlaceholderText('which node?…');
     fireEvent.change(input, { target: { value: 'the charter' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 

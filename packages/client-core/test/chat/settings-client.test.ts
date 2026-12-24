@@ -18,7 +18,7 @@ function envelope(defaultModel: string, catalog: ModelCatalogEntry[] = CATALOG):
     data: {
       domains: {
         chat: {
-          effective: { defaultModel, maxSteps: 10, contextBudget: 32768, responseReserve: 4096 },
+          effective: { defaultModel, maxSteps: 10 },
           stored: {}, version: 1, seeded: true, issues: [],
         },
         models: { catalog, providers: {}, version: 1, issues: [] },

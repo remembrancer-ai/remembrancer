@@ -81,11 +81,20 @@ it('follow OFF: the board is frozen when the active note changes', async () => {
 
   await waitFor(() => expect(contextHolder.activeBoardId).toBe('ba'));
 
-  // Freeze: turn the board-follow toggle off (distinct from the conversation 'follow active note' toggle).
-  fireEvent.click(getByRole('button', { name: /follow active note.s board/i }));
+  // Freeze: turn the board's follow switch off (the chat has one of its own).
+  fireEvent.click(getByRole('button', { name: 'More' }));
+  fireEvent.click(getByRole('menuitemcheckbox', { name: 'Change boards with the open node' }));
 
   await act(async () => { docScope.fire('node-b'); });
   // The note's boards reloaded, but the resolved board stays frozen on the prior selection.
   await waitFor(() => expect(boardClient.listForDoc).toHaveBeenCalledWith('node-b'));
   expect(contextHolder.activeBoardId).toBe('ba');
+
+  // A node with no boards: the chat still reads the first node's, so the line still names it, and it can be taken off.
+  await act(async () => { docScope.fire('node-c'); });
+  await waitFor(() => expect(boardClient.listForDoc).toHaveBeenCalledWith('node-c'));
+  const kept = getByRole('combobox', { name: 'Board the chat reads' }) as HTMLSelectElement;
+  expect(kept.selectedOptions[0]!.textContent).toBe(board('ba', 1).name);
+  fireEvent.change(kept, { target: { value: '' } });
+  await waitFor(() => expect(contextHolder.activeBoardId).toBeUndefined());
 });

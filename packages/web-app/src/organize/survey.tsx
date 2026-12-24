@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTool } from '../lib/data.js';
-import { count } from '../lib/format.js';
+import { count, counted } from '../lib/format.js';
 import { engine } from '../lib/server.js';
 import { sayTrouble, wrote } from '../lib/toasts.js';
 import { noteHref } from '../lib/vault.js';
@@ -69,26 +69,26 @@ export function SurveyUntyped() {
     } catch (error) { sayTrouble(schemaTrouble(error)); } finally { setBusy(false); }
     // A note whose text doesn't fit the type's fields is refused by itself; the others go through.
     if (failed.length > 0) sayTrouble(failedWords(failed));
-    if (updated > 0) { wrote(`${count(updated)} ${updated === 1 ? 'note has' : 'notes have'} a type now.`, operations); again(); }
+    if (updated > 0) { wrote(`${count(updated)} ${updated === 1 ? 'node has' : 'nodes have'} a type now.`, operations); again(); }
   };
   return (
-    <Shown read={read} empty={(data) => data.scope.notes === 0 && 'Every note has a type.'}>{(survey) => {
+    <Shown read={read} empty={(data) => data.scope.notes === 0 && 'Every node has a type.'}>{(survey) => {
       const chosen = survey.groups.filter((group) => given[group.group]);
       return (
         <section className="wa-card">
-          <header className="wa-card-head"><h2>Alike among {count(survey.scope.notes)} notes</h2><Button icon="refresh" disabled={read.busy || busy} onClick={again}>{read.busy ? 'Looking…' : 'Look again'}</Button>
+          <header className="wa-card-head"><h2>{counted(survey.scope.notes, 'node')} without a type</h2><Button icon="refresh" disabled={read.busy || busy} onClick={again}>{read.busy ? 'Checking…' : 'Check again'}</Button>
             <Button look="primary" disabled={busy || chosen.length === 0} onClick={() => void apply(survey)}>{busy ? 'Working…' : chosen.length === 0 ? 'Give them types' : `Give ${count(chosen.reduce((sum, group) => sum + group.notes, 0))} a type`}</Button></header>
-          <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Such as</th><th>In common</th><th className="is-num">Notes</th><th>Type</th></tr></thead><tbody>
+          <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Examples</th><th>In common</th><th className="is-num">Nodes</th><th>Type</th></tr></thead><tbody>
             {survey.groups.map((group) => (
               <tr key={group.group}>
                 <td><button type="button" className="wa-link" onClick={() => setShown(group)}>{group.samples.slice(0, 3).map((note) => note.title).join(', ')}{group.notes > 3 && '…'}</button></td>
                 <td className="wa-dim">{sharedWords(group.shared) || '—'}</td><td className="is-num">{count(group.notes)}</td>
-                <td><select className="wa-select" aria-label={`Type for ${group.samples[0]?.title ?? 'this group'}`} value={given[group.group] ?? ''} onChange={(event) => { if (event.target.value === NEW) setMaking(group.group); else setGiven({ ...given, [group.group]: event.target.value }); }}><option value="">Leave them</option>{types.map((row) => <option key={row.name}>{row.name}</option>)}<option value={NEW}>A new type…</option></select></td>
+                <td><select className="wa-select" aria-label={`Type for ${group.samples[0]?.title ?? 'this group'}`} value={given[group.group] ?? ''} onChange={(event) => { if (event.target.value === NEW) setMaking(group.group); else setGiven({ ...given, [group.group]: event.target.value }); }}><option value="">No change</option>{types.map((row) => <option key={row.name}>{row.name}</option>)}<option value={NEW}>A new type…</option></select></td>
               </tr>
             ))}
           </tbody></table></div>
-          {survey.ungrouped.notes > 0 && <Quiet>{count(survey.ungrouped.notes)} more are like no other.</Quiet>}
-          {survey.scope.not_indexed > 0 && <Quiet>{count(survey.scope.not_indexed)} aren’t read for meaning yet, so they are left out.</Quiet>}
+          {survey.ungrouped.notes > 0 && <Quiet>{count(survey.ungrouped.notes)} more don’t fit a group.</Quiet>}
+          {survey.scope.not_indexed > 0 && <Quiet>{count(survey.scope.not_indexed)} aren’t indexed yet, so they are left out.</Quiet>}
           {making !== null && <TypeForm onClose={() => setMaking(null)} onSaved={(name) => setGiven((now) => ({ ...now, [making]: name }))} />}
           {shown && <GroupNotes survey={survey.survey_id} group={shown} onClose={() => setShown(null)} />}
         </section>

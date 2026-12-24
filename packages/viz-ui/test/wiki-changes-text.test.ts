@@ -20,14 +20,14 @@ describe('what changed since a wiki\'s build, in words (#781)', () => {
   it('names a few items of one kind', () => {
     expect(wikiChangesText(compared([item('meeting', 'new', 'Weekly sync')]))).toEqual({ what: '1 new meeting', titles: ['Weekly sync'] });
     expect(wikiChangesText(compared([item('note', 'edited', 'Budget'), item('note', 'edited', 'Scope')])))
-      .toEqual({ what: '2 notes edited', titles: ['Budget', 'Scope'] });
+      .toEqual({ what: '2 nodes edited', titles: ['Budget', 'Scope'] });
   });
 
   it('counts by kind only past three items or across kinds', () => {
     const four = ['A', 'B', 'C', 'D'].map(t => item('note', 'edited', t));
-    expect(wikiChangesText(compared(four))).toEqual({ what: '4 notes edited', titles: [] });
+    expect(wikiChangesText(compared(four))).toEqual({ what: '4 nodes edited', titles: [] });
     expect(wikiChangesText(compared([item('note', 'edited', 'A'), item('note', 'edited', 'B'), item('task', 'done', 'C')])))
-      .toEqual({ what: '2 notes edited and 1 task done', titles: [] });
+      .toEqual({ what: '2 nodes edited and 1 task done', titles: [] });
   });
 
   it('names a deleted note by count only', () => {
@@ -53,7 +53,7 @@ describe('what changed since a wiki\'s build, in words (#781)', () => {
 
   it('says a meeting is no longer filed under the project', () => {
     expect(wikiChangesText(compared([item('meeting', 'removed', 'Kickoff')])))
-      .toEqual({ what: '1 meeting no longer filed under the project', titles: ['Kickoff'] });
+      .toEqual({ what: '1 meeting removed from the project', titles: ['Kickoff'] });
   });
 
   it('has nothing to name when the build\'s evidence wasn\'t kept', () => {
@@ -83,12 +83,12 @@ describe('the wiki row when it is behind (#781)', () => {
 
   it('says when the notes match the build again', () => {
     expect(wikiState(wiki('behind'), live, read({ kept: true, matches_build: true, counts: [], changes: [], omitted: 0 })).detail)
-      .toBe('Its notes changed since its last build, and now match it again.');
+      .toBe('Its sources changed since its last build, then changed back.');
   });
 
   it('says only that notes changed when the Engine can\'t say what', () => {
     for (const changes of [read({ kept: false }), read(null), { changes: null, loading: false, error: 'failed' }, null]) {
-      expect(wikiState(wiki('behind'), live, changes).detail).toBe('Notes have changed since its last build.');
+      expect(wikiState(wiki('behind'), live, changes).detail).toBe('Its sources have changed since its last build.');
     }
   });
 });

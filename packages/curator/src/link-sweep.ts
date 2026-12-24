@@ -237,7 +237,7 @@ async function linkSweep(deps: LinkSweepDeps, db: Database.Database, dryRun: boo
   const result: LinkSweepResult = { ...emptyResult(dryRun), ran: true };
   const nowIso = now.toISOString();
   const types = linkTargetTypes(config);
-  if (types.length === 0) return { ...result, detail: 'no kinds to link to: the vault map has no project, person or company kind' };
+  if (types.length === 0) return { ...result, detail: 'no types to link to: the vault map has no project, person or company type' };
   const apply = config.linkSweepMode === 'apply';
 
   const vault = vaultOf(config);

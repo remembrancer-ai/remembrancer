@@ -55,7 +55,7 @@ beforeEach(() => { vi.clearAllMocks(); });
 
 /** Open the ⋯ conversation-actions menu (the action buttons live inside it now). */
 function openMenu(r: ReturnType<typeof renderPane>): void {
-  fireEvent.click(r.getByRole('button', { name: /conversation actions/i }));
+  fireEvent.click(r.getByRole('button', { name: 'More' }));
 }
 
 it('opening an archived conversation shows unarchive + attach, not archive', async () => {
@@ -63,8 +63,8 @@ it('opening an archived conversation shows unarchive + attach, not archive', asy
   const r = renderPane(archivedClient(), makeDocScope(null));
   openMenu(r);
   await waitFor(() => expect(r.getByRole('menuitem', { name: /unarchive/i })).toBeTruthy());
-  expect(r.getByRole('menuitem', { name: /attach to this note/i })).toBeTruthy();
-  expect(r.queryByRole('menuitem', { name: /archive \(start fresh\)/i })).toBeNull();
+  expect(r.getByRole('menuitem', { name: /attach to this node/i })).toBeTruthy();
+  expect(r.queryByRole('menuitem', { name: /archive and start a new chat/i })).toBeNull();
 });
 
 it('unarchive calls client.unarchive and swaps back to the archive button', async () => {
@@ -75,7 +75,7 @@ it('unarchive calls client.unarchive and swaps back to the archive button', asyn
   fireEvent.click(r.getByRole('menuitem', { name: /unarchive/i })); // also closes the menu
   await waitFor(() => expect(client.unarchive).toHaveBeenCalledWith('a1'));
   openMenu(r); // re-open: the menu now offers the archive action again
-  await waitFor(() => expect(r.getByRole('menuitem', { name: /archive \(start fresh\)/i })).toBeTruthy());
+  await waitFor(() => expect(r.getByRole('menuitem', { name: /archive and start a new chat/i })).toBeTruthy());
 });
 
 it('attach links to the active note AND auto-unarchives', async () => {
@@ -85,8 +85,8 @@ it('attach links to the active note AND auto-unarchives', async () => {
   const docScope: DocScope = { current: vi.fn(async () => 'node-1'), currentKey: vi.fn(() => null), subscribe: () => () => {} };
   const r = renderPane(client, docScope);
   openMenu(r);
-  await waitFor(() => expect(r.getByRole('menuitem', { name: /attach to this note/i })).toBeTruthy());
-  fireEvent.click(r.getByRole('menuitem', { name: /attach to this note/i }));
+  await waitFor(() => expect(r.getByRole('menuitem', { name: /attach to this node/i })).toBeTruthy());
+  fireEvent.click(r.getByRole('menuitem', { name: /attach to this node/i }));
   await waitFor(() => expect(client.linkToDoc).toHaveBeenCalledWith('a1', 'node-1'));
   await waitFor(() => expect(client.unarchive).toHaveBeenCalledWith('a1'));
 });
@@ -95,10 +95,10 @@ it('attach with no active note is a no-op (no link, no unarchive)', async () => 
   const client = archivedClient();
   const r = renderPane(client, makeDocScope(null));
   openMenu(r);
-  await waitFor(() => expect(r.getByRole('menuitem', { name: /attach to this note/i })).toBeTruthy());
+  await waitFor(() => expect(r.getByRole('menuitem', { name: /attach to this node/i })).toBeTruthy());
   // Awaited act flushes the click handler's async chain (matches doc-anchor.test.tsx);
   // docScope.current() resolves null, so the handler returns before any engine call.
-  await act(async () => { fireEvent.click(r.getByRole('menuitem', { name: /attach to this note/i })); });
+  await act(async () => { fireEvent.click(r.getByRole('menuitem', { name: /attach to this node/i })); });
   expect(client.linkToDoc).not.toHaveBeenCalled();
   expect(client.unarchive).not.toHaveBeenCalled();
 });

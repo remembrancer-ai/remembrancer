@@ -19,7 +19,7 @@ function changes(p: MergePreview, gone: string, kept: string): string[] {
   const moved = [...(memories > 0 ? [plural(memories, 'memory', 'memories')] : []), ...(boards > 0 ? [plural(boards, 'board link')] : []),
     ...(chats > 0 ? [plural(chats, 'chat link')] : []), ...(transcripts > 0 ? [plural(transcripts, 'transcript')] : [])];
   return [
-    { added: `Its text is added to “${kept}”.`, same: 'Both notes have the same text, so none is added.', none: 'It has no text to add.' }[p.text],
+    { added: `Its text is added to “${kept}”.`, same: 'Both have the same text, so nothing is added.', none: 'It has no text to add.' }[p.text],
     ...(p.gains.length > 0 ? [`“${kept}” also gets its ${words(p.gains)}.`] : []),
     ...(p.types.length > 0 ? [`“${kept}” also gets the ${p.types.length === 1 ? 'type' : 'types'} ${words(p.types)}.`] : []),
     ...(p.alias ? [`“${kept}” gets the alias “${gone}”, so the old name still finds it.`] : []),
@@ -107,7 +107,7 @@ export function MergeNotes({ api, gone, kept, project, undoLater, onClose, onOpe
   const open = phase.at === 'ready' || phase.at === 'merging' ? phase : null;
   const after = phase.at === 'done' || phase.at === 'undoing' ? phase : null;
 
-  return <section className="vp-dialog vm-merge" aria-label="Merge notes">
+  return <section className="vp-dialog vm-merge" aria-label="Merge nodes">
     <h2 ref={heading} tabIndex={-1}>{title}</h2>
     {phase.at === 'checking' && <p role="status" className="vp-hint">Checking…</p>}
     {phase.at === 'blocked' && <p role="alert">{phase.why}</p>}
@@ -119,18 +119,18 @@ export function MergeNotes({ api, gone, kept, project, undoLater, onClose, onOpe
       {open.note && <p role="alert">{open.note}</p>}
       <p className="vp-lede">“{gone}” is removed, and “{kept}” stays.</p>
       <ul className="vm-changes">
-        <li>{open.preview.links.notes === 0 ? 'No other note links to it.'
-          : `${plural(open.preview.links.notes, 'note')} that ${open.preview.links.notes === 1 ? 'links' : 'link'} to it will link to “${kept}”.`}</li>
+        <li>{open.preview.links.notes === 0 ? 'No other node links to it.'
+          : `${plural(open.preview.links.notes, 'node')} that ${open.preview.links.notes === 1 ? 'links' : 'link'} to it will link to “${kept}”.`}</li>
         {changes(open.preview, gone, kept).map(line => <li key={line}>{line}</li>)}
       </ul>
       {open.preview.links.examples.length > 0 && <details>
-        <summary>Which notes</summary>
+        <summary>Show them</summary>
         <ul className="vm-notes">{open.preview.links.examples.map(note => <li key={note.id}>{note.title}</li>)}
           {open.preview.links.notes > open.preview.links.examples.length
             && <li>and {(open.preview.links.notes - open.preview.links.examples.length).toLocaleString()} more</li>}</ul>
       </details>}
       {open.preview.links.left.length > 0 && <p role="alert">
-        {plural(open.preview.links.left.length, 'link')} can't be changed, because the note holds a value Engine didn't accept:{' '}
+        {plural(open.preview.links.left.length, 'link')} can't be changed, because Engine doesn't accept a value in the node:{' '}
         {words(open.preview.links.left.map(({ path, field }) => `${field} in ${path}`))}.
       </p>}
 
@@ -147,13 +147,13 @@ export function MergeNotes({ api, gone, kept, project, undoLater, onClose, onOpe
 
       {open.preview.wiki.removed.length > 0 && <div className="vm-wiki">
         <h3>Wiki pages that are deleted</h3>
-        <p className="vp-hint">“{kept}” has its own wiki or dossier. Refresh it afterwards to take in the notes from “{gone}”.</p>
+        <p className="vp-hint">“{kept}” has its own wiki or dossier. Rebuild it afterwards to include what “{gone}” had.</p>
         <ul>{open.preview.wiki.removed.map(page => <li key={page.id}>{page.title}
           {(page.pinned || page.own_text) && <strong>
-            {' '}({words([...(page.pinned ? ['pinned'] : []), ...(page.own_text ? ['has text of its own outside the generated sections'] : [])])})
+            {' '}({words([...(page.pinned ? ['pinned'] : []), ...(page.own_text ? ['has text outside the generated sections'] : [])])})
           </strong>}</li>)}</ul>
         {open.preview.wiki.links_left > 0 && <p className="vp-hint">
-          {plural(open.preview.wiki.links_left, 'note')} {open.preview.wiki.links_left === 1 ? 'links' : 'link'} to one of these pages. Those links will lead nowhere.
+          {plural(open.preview.wiki.links_left, 'node')} {open.preview.wiki.links_left === 1 ? 'links' : 'link'} to one of these pages. Those links will stop working.
         </p>}
       </div>}
       {open.preview.wiki.moved.length > 0 && <p>
@@ -165,11 +165,11 @@ export function MergeNotes({ api, gone, kept, project, undoLater, onClose, onOpe
     </>}
 
     {after && <>
-      <p role="status" className="vp-lede">{after.done.notes === 0 ? 'No other note had to change.' : `${plural(after.done.notes, 'note')} now ${after.done.notes === 1 ? 'links' : 'link'} to “${kept}”.`}</p>
+      <p role="status" className="vp-lede">{after.done.notes === 0 ? 'No other node had to change.' : `${plural(after.done.notes, 'node')} now ${after.done.notes === 1 ? 'links' : 'link'} to “${kept}”.`}</p>
       {after.done.warnings.map(warning => <p key={warning} role="alert">{warning}</p>)}
       {after.error && <p role="alert">{after.error}</p>}
       {after.changed.length > 0 && <p role="alert">
-        Changed since the merge: {words(after.changed)}. Undoing now leaves {after.changed.length === 1 ? 'that note as it is' : 'those notes as they are'} and
+        Changed since the merge: {words(after.changed)}. Undoing now leaves {after.changed.length === 1 ? 'that node as it is' : 'those nodes as they are'} and
         puts everything else back. It can only be undone once.
       </p>}
       <p className="vp-hint">{phase.at === 'undoing' ? 'Undoing…' : undoLater}</p>
@@ -184,7 +184,7 @@ export function MergeNotes({ api, gone, kept, project, undoLater, onClose, onOpe
       {phase.at === 'blocked' && <button onClick={() => void check()}>Check again</button>}
       {after && <button disabled={phase.at === 'undoing'} onClick={() => void undo(after)}>{after.changed.length > 0 ? 'Undo the rest' : 'Undo'}</button>}
       <button disabled={phase.at === 'merging' || phase.at === 'undoing'} onClick={onClose}>{open || phase.at === 'checking' ? 'Cancel' : 'Close'}</button>
-      {open && <button className="mod-cta" disabled={phase.at === 'merging'} onClick={() => void merge(open.preview)}>Merge notes</button>}
+      {open && <button className="mod-cta" disabled={phase.at === 'merging'} onClick={() => void merge(open.preview)}>Merge nodes</button>}
       {after && <button className="mod-cta" disabled={phase.at === 'undoing'} onClick={onOpenKept}>Open “{kept}”</button>}
     </div>
   </section>;

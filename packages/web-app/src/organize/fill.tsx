@@ -19,10 +19,10 @@ export function FillFields({ type: given = '', fields: wanted, onClose }: { type
   useEffect(() => { if (schema.data && !wanted) setPicked(schema.data.fields.filter((field) => field.ai_guessable).map((field) => field.name)); }, [schema.data, wanted]);
   return (
     <RunDialog job="fill-fields" ready={type !== '' && picked.length > 0} args={{ fields: picked, ...chosenQuery({ kind: type, folder }), ...(replace ? { replace_invalid: true } : {}) }} onClose={onClose}>
-      <label><span>On notes of the type</span><select className="wa-select" value={type} onChange={(event) => { setType(event.target.value); setPicked([]); }}><option value="">Pick one</option>{types.map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
+      <label><span>Type</span><select className="wa-select" value={type} onChange={(event) => { setType(event.target.value); setPicked([]); }}><option value="">Pick one</option>{types.map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
       <ChooseNotes withKind={false} value={{ kind: type, folder }} onChange={(next) => setFolder(next.folder)} />
       {fields.length > 0 && <div className="wa-field"><span>Fields to fill</span><div className="wa-kinds">{fields.map(({ name }) => <label key={name} className="wa-check"><input type="checkbox" checked={picked.includes(name)} onChange={(event) => setPicked(event.target.checked ? [...picked, name] : picked.filter((entry) => entry !== name))} /><span>{name}</span></label>)}</div></div>}
-      <label className="wa-check"><input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} /><span>Also replace values that don’t fit the field<span className="wa-dim">A date that says “TBD”, a status that isn’t on the list. Undo brings them back.</span></span></label>
+      <label className="wa-check"><input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} /><span>Also replace values that don’t fit the field<span className="wa-dim">Such as a date that says “TBD”, or a status that isn’t on the list. You can undo this.</span></span></label>
     </RunDialog>
   );
 }
@@ -35,7 +35,7 @@ export function TypeNotes({ onClose }: { onClose: () => void }) {
   return (
     <RunDialog job="type-notes" args={{ ...chosenQuery(chosen), ...(offered.length > 0 ? { types: offered } : {}) }} onClose={onClose}>
       <ChooseNotes withKind={false} value={chosen} onChange={setChosen} />
-      <div className="wa-field"><span>Types to choose from (all of them when none is ticked; fewer make a surer choice)</span><div className="wa-kinds">{types.map(({ name }) => <label key={name} className="wa-check"><input type="checkbox" checked={offered.includes(name)} onChange={(event) => setOffered(event.target.checked ? [...offered, name] : offered.filter((entry) => entry !== name))} /><span>{name}</span></label>)}</div></div>
+      <div className="wa-field"><span>Types to choose from (all if none are selected; a short list gives better results)</span><div className="wa-kinds">{types.map(({ name }) => <label key={name} className="wa-check"><input type="checkbox" checked={offered.includes(name)} onChange={(event) => setOffered(event.target.checked ? [...offered, name] : offered.filter((entry) => entry !== name))} /><span>{name}</span></label>)}</div></div>
     </RunDialog>
   );
 }

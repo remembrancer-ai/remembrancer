@@ -79,7 +79,8 @@ it('with follow toggled OFF, a later doc change does NOT switch conversation', a
   client.listForDoc.mockImplementation(async (id: string) => (id === 'node-y' ? [meta('linked-y')] : [meta('linked-x')]));
   const { getByRole } = render(<ChatPane notify={() => {}} client={client as never} transport={{} as never} docScope={docScope} boardClient={boardClient} contextHolder={contextHolder} newBoardName={newBoardName} searchNodes={searchNodes} resolveNodes={resolveNodes} settingsClient={settingsClient as never} keys={keys} onModelRefChange={() => {}} generateTitle={async () => true} />);
   await waitFor(() => expect(chatProps.conversationId).toBe('linked-x')); // mount-anchored
-  fireEvent.click(getByRole('button', { name: 'follow active note' })); // freeze
+  fireEvent.click(getByRole('button', { name: 'More' }));
+  fireEvent.click(getByRole('menuitemcheckbox', { name: 'Change chats with the open node' })); // freeze
   client.listForDoc.mockClear();
   await act(async () => { docScope.fire('node-y'); });
   expect(client.listForDoc).not.toHaveBeenCalled();
@@ -93,8 +94,8 @@ it('open-this-note with no linked conversation starts a fresh one (pending link)
   const { getByRole } = render(<ChatPane notify={() => {}} client={client as never} transport={{} as never} docScope={docScope} boardClient={boardClient} contextHolder={contextHolder} newBoardName={newBoardName} searchNodes={searchNodes} resolveNodes={resolveNodes} settingsClient={settingsClient as never} keys={keys} onModelRefChange={() => {}} generateTitle={async () => true} />);
   await waitFor(() => expect(chatProps.conversationId).toBeTypeOf('string'));
   const before = chatProps.conversationId;
-  fireEvent.click(getByRole('button', { name: /conversation actions/i })); // open ⋯ menu
-  fireEvent.click(getByRole('menuitem', { name: /open this note/i }));
+  fireEvent.click(getByRole('button', { name: 'More' })); // open ⋯ menu
+  fireEvent.click(getByRole('menuitem', { name: 'Open the chat of this node' }));
   await waitFor(() => expect(client.listForDoc).toHaveBeenCalledWith('node-y'));
   await waitFor(() => expect(chatProps.conversationId).not.toBe(before)); // a new conversation id
 });
@@ -108,8 +109,8 @@ it('settle→link: new doc-anchored conversation calls linkToDoc once after firs
   const before = chatProps.conversationId;
 
   // Trigger "open this note's conversation" — starts a fresh conversation with pendingDocLink set.
-  fireEvent.click(getByRole('button', { name: /conversation actions/i })); // open ⋯ menu
-  fireEvent.click(getByRole('menuitem', { name: /open this note/i }));
+  fireEvent.click(getByRole('button', { name: 'More' })); // open ⋯ menu
+  fireEvent.click(getByRole('menuitem', { name: 'Open the chat of this node' }));
   await waitFor(() => expect(client.listForDoc).toHaveBeenCalledWith('node-y'));
   await waitFor(() => expect(chatProps.conversationId).not.toBe(before));
   const newId = chatProps.conversationId as string;

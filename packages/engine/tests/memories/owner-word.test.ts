@@ -9,7 +9,7 @@ import type { ConsolidationVerdict, MemoryConsolidator } from '../../src/mcp/too
 import type { Embedder } from '../../src/search/embedder.js';
 import { dueOf, noteNight } from '../../src/memories/attention.js';
 import { openQuestionOf, ownerWordOf, statementOf } from '../../src/memories/owner-word.js';
-import { backfillEndedFacts } from '../../src/memories/ended-backfill.js';
+import { tidyMemories } from '../../src/memories/tidy.js';
 import { WEB_APP_CLIENT_ID } from '../../src/web-app/sessions.js';
 import {
   clearEarlierOwnerWords, markEarlierOwnerWords, markEarlierOwnerWordsOnce,
@@ -324,7 +324,7 @@ describe('nothing else changes a memory the owner settled', () => {
 
     const wrong = (await t.save('@h Lee runs Northwind')).data.id;
     await t.call('expire-memory', { id: wrong, reason: 'contradicted', owner_words: 'never right' });
-    expect(backfillEndedFacts(t.db, { dryRun: false }).ended).toBe(0);
+    expect(tidyMemories(t.db, { dryRun: false, groups: ['ended'] }).memories).toBe(0);
     expect(t.row(wrong).expired_at).not.toBeNull();
   });
 
@@ -459,6 +459,26 @@ describe('a source that disagrees', () => {
     expect(old.data).toMatchObject({ id, operation: 'noop' });
     expect(t.row(id).open_question_json).toBeNull();
     expect(t.db.prepare('SELECT COUNT(*) c FROM memories').get()).toEqual({ c: 1 });
+  });
+
+  it('raises no question on what they said is over, when they have since confirmed the opposite (#937)', async () => {
+    let target = 0;
+    const t = setup({ verdict: () => (target === 0 ? { operation: 'add', reason: 'new' } : { operation: 'contradict', target_id: target, reason: 'changed' }) as ConsolidationVerdict });
+    const over = (await t.save('@a Dana runs Acme', { source: 'curator' }, SWEEP)).data.id;
+    await t.call('expire-memory', { id: over, reason: 'over', keep_readable: true, owner_words: 'Dana left Acme' });
+    const now = (await t.save('@d Lee runs Acme', { source: 'curator' }, SWEEP)).data.id;
+    await t.call('update-memory', { id: now, owner_words: 'yes, Lee' });
+    const said = (id: number, at: string) => t.db.prepare("UPDATE memories SET owner_word_json = json_set(owner_word_json, '$.at', ?) WHERE id = ?").run(at, id);
+    said(over, '2026-03-01T12:00:00.000Z'); said(now, '2026-06-01T12:00:00.000Z');
+    target = now;
+    // Newer than the first, older than the second: they have answered it.
+    t.note('between', '2026-04-10');
+    expect((await t.save('@a Dana runs Acme', fromNote('between'), SWEEP)).data).toMatchObject({ id: now, operation: 'noop' });
+    expect([over, now].map((id) => openQuestionOf(t.row(id)))).toEqual([null, null]);
+    // Newer than both: they are asked.
+    t.note('after', '2026-07-10');
+    expect((await t.save('@a Dana runs Acme', fromNote('after'), SWEEP)).data.operation).toBe('add');
+    expect(openQuestionOf(t.row(over)) ?? openQuestionOf(t.row(now))).toMatchObject({ says: '@a Dana runs Acme', node_id: 'after' });
   });
 
   it('a note of the same day counts as newer only when it was made after they spoke', async () => {

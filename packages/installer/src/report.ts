@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { DEFAULT_TYPE_KEY, typeKeyOf, type AnalyzeSpec } from './analyzer.js';
 import { formatBytes, type BackupPlan } from './backup.js';
 import type { CuratorPlan, WikiMode } from './curator-plan.js';
-import { ASKED_ROLE_ORDER, type ModelsPlan, type Preset, type VisionProvider } from './models.js';
+import { ASKED_ROLE_ORDER, type CatalogModel, type ModelsPlan, type Preset, type VisionProvider } from './models.js';
 import type { CheckResult, CheckStatus } from './preflight.js';
 import { PROVIDERS, providerInfo, type KeyCheck, type ProviderId, type ProviderKey } from './providers.js';
 import { dollars, type ReviewSummary, type ServicePlan } from './review.js';
@@ -196,14 +196,18 @@ function summarizeModels(plan: ModelsPlan): ModelsSummary {
       inherits: off === null && model === null && role.nullable,
       off,
     })),
-    models: [...used.values()].map(model => ({
-      title: model.title,
-      provider: model.provider,
-      model: model.model,
-      input: model.pricing.input,
-      output: model.pricing.output,
-      add_to_catalog: !model.seeded,
-    })),
+    models: [...used.values()].map(summarizeModel),
+  };
+}
+
+export function summarizeModel(model: CatalogModel): ModelsSummary['models'][number] {
+  return {
+    title: model.title,
+    provider: model.provider,
+    model: model.model,
+    input: model.pricing.input,
+    output: model.pricing.output,
+    add_to_catalog: !model.seeded,
   };
 }
 
@@ -477,7 +481,7 @@ function summarizeMap(map: VaultMapSummary, structure: StructureSummary): Array<
     ].join('; ')}.`;
 
   return [
-    ['Kinds', kinds],
+    ['Types', kinds],
     ['Fields', [`${statusField('project')}; ${statusField('task')}.`]],
     ['New', [created]],
   ];

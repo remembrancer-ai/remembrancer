@@ -59,7 +59,12 @@ describe("link_counts through parseArgs / composeArgs", () => {
       expect(parseArgs({ sort_by }).strip.sort_by).toBe(sort_by);
       expect(compose({ sort_by, sort_order: "desc" })).toMatchObject({ sort_by, sort_order: "desc" });
     }
-    expect(parseArgs({ sort_by: "due date" }).strip.sort_by).toBe("title");
+  });
+
+  it("keeps a sort by a field, which query-nodes takes too, through an edit of the view", () => {
+    expect(compose({ sort_by: "due date", sort_order: "desc" })).toMatchObject({ sort_by: "due date", sort_order: "desc" });
+    expect(parseArgs({ sort_by: "" }).strip.sort_by).toBe("title");
+    expect(parseArgs({ sort_by: 3 }).strip.sort_by).toBe("title");
   });
 
   it("emits nothing when the strip holds no rules", () => {

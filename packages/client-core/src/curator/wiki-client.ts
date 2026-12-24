@@ -92,7 +92,7 @@ function projectWikiEntries(v: unknown): ProjectWikiEntry[] {
   });
 }
 
-const OLD_CURATOR = 'Update Curator to make a topic wiki from a note.';
+const OLD_CURATOR = 'Update Curator to make a topic wiki from a node.';
 const nonBlank = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 /** Ready create-or-update-wiki arguments from a proposal, passed on as the Curator gave them. */
 function topicArgs(v: unknown): TopicWikiArgs | undefined {

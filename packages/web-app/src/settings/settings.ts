@@ -1,5 +1,5 @@
 import type { FeatureRow, ModelJobRow, SettingDescriptor, SettingsDomain } from '@vault/settings-registry';
-import { descriptorsFor, DOMAINS, validateValue } from '@vault/settings-registry';
+import { descriptorsFor, DOMAINS, MODEL_JOBS, validateValue } from '@vault/settings-registry';
 import { engine } from '../lib/server.js';
 
 export interface JobMoved { job: string; label: string; from: string | null; to: string | null; inactive_from?: string; inactive_to?: string }
@@ -32,18 +32,27 @@ export function movedWords(answer: Answer): string {
   return [moved.length > 1 ? `${moved.length} jobs run on ${moved[0]!.to ?? 'nothing'} now.` : moved.length === 1 ? `${moved[0]!.label} runs on ${moved[0]!.to ?? 'nothing'} now.` : '', ...notes.map(plain)].filter(Boolean).join(' ');
 }
 
-/** "wikiReconciliationMode" → "Wiki reconciliation mode"; a sum kept in cents reads as dollars. */
+const DESCRIPTORS = DOMAINS.flatMap((domain) => descriptorsFor(domain));
+const LABELS = new Map(DESCRIPTORS.flatMap(({ key, label }) => (label === undefined ? [] : [[key, label] as const])));
+
+/** What a setting is called here. One without a name of its own gets its key in words: "wikiPageLimit" → "Wiki page limit". */
 export function keyLabel(key: string): string {
+  const named = LABELS.get(key);
+  if (named !== undefined) return named;
   const words = key.replace(/Cents$/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/\bai\b/g, 'AI').replace(/\btz\b/, 'time zone');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-const KEYS = new Set(DOMAINS.flatMap((domain) => descriptorsFor(domain).map((descriptor) => descriptor.key)));
+/** Whose model a job uses when it has none of its own. */
+export function inheritedModel(key: string): string {
+  const job = MODEL_JOBS.find((entry) => entry.key === key);
+  return key === 'model' || !job ? 'the main model' : `the model for ${job.label.toLowerCase()}`;
+}
+
+const KEYS = new Set(DESCRIPTORS.map((descriptor) => descriptor.key));
 
 /** The suite's words without their Markdown and issue numbers, and with settings called what this page calls them. */
 export const plain = (text: string): string => text.replace(/\s*\(#\d+\)/g, '').replace(/`([^`]+)`/g, '$1')
-  .replace(/(^|\. )null (?=removes)/g, '$1An empty line in its note ').replace(/\bnull (?=removes)/g, 'an empty line in its note ')
-  .replace(/\bnull = use model\b/g, 'Empty uses the main model').replace(/\bnull (?=uses)/g, 'Empty ').replace(/\bEmpty\/null\b/g, 'Empty')
   .replace(/\b[a-z]+(?:[A-Z][A-Za-z]*)+\b/g, (word) => (KEYS.has(word) ? `“${keyLabel(word)}”` : word));
 
 const isCents = (key: string): boolean => key.endsWith('Cents');
@@ -65,7 +74,7 @@ export function fromText(descriptor: SettingDescriptor, text: string): { value: 
   else if (type.kind === 'string-list') value = text.split('\n').map((line) => line.trim()).filter(Boolean);
   if (value === null && type.kind === 'int' && !type.nullable) return { problem: 'Give a number.' };
   // Outside the vault map the Engine takes "nothing" as "back to the default", which would put a limit where none was asked for.
-  if (value === null && descriptor.domain !== 'vault' && descriptor.default !== null) return { problem: `Give ${isCents(descriptor.key) ? 'an amount' : 'a value'}. To have no limit at all, leave its line empty in the settings note this page links to.` };
+  if (value === null && descriptor.domain !== 'vault' && descriptor.default !== null) return { problem: `Give ${isCents(descriptor.key) ? 'an amount' : 'a value'}. For no limit, leave its line empty in the settings note linked from this page.` };
   const problem = validateValue(descriptor, value);
   if (!problem) return { value };
   return { problem: type.kind === 'int' && isCents(descriptor.key) ? 'Give an amount in dollars, such as 1.50.' : `It ${problem}.` };

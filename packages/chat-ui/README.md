@@ -15,8 +15,10 @@ Import the stylesheet once, then compose the pieces the host needs:
 ```tsx
 import {
   Composer,
+  Steps,
   Thread,
-  ToolTrace,
+  isStep,
+  type ChatUIMessage,
   type ChatUIPart,
 } from '@vault/chat-ui';
 import '@vault/chat-ui/styles.css';
@@ -26,9 +28,10 @@ export function ChatSurface() {
     <>
       <Thread
         messages={messages}
-        renderPart={(part: ChatUIPart) =>
-          part.type === 'dynamic-tool'
-            ? <ToolTrace part={part as never} />
+        renderPart={(part: ChatUIPart, i: number, message: ChatUIMessage) =>
+          // One line for all of a message's steps, where the first of them is.
+          message.parts.findIndex(isStep) === i
+            ? <Steps steps={message.parts.filter(isStep)} settled={!streaming} />
             : null
         }
         onOpenPreview={openPreview}
@@ -58,8 +61,8 @@ search, preview routing, and context persistence.
 | --- | --- |
 | `Thread` | Ordered message list with automatic scroll-to-end |
 | `Message` | User/assistant layout, GFM Markdown, safe links, and host-rendered non-text parts |
-| `ToolTrace` | Running/success/failure state, arguments, warnings, duration, and expandable tool details |
-| `Reasoning` | A model's reasoning part, muted: open while the host marks it live (with a working indicator while the part streams), then one line the reader can expand; nothing for an empty part |
+| `Steps` | What the model did for an answer (its reasoning and tool calls, picked with `isStep`) on one line: what it is doing now while the host passes `now` (`doingNow` says it), then what it did (`stepsLine`). It opens to show each step |
+| `ToolTrace` | One tool call inside `Steps`: running, done, failed or interrupted, warnings, and technical details that open |
 | `Composer` | Send/stop controls, multiline input, `@` node autocomplete, context-chip callback, and optional model picker |
 | `ModelPicker` | Model choices with provider groups, key availability, and unpriced-state metadata supplied by the host |
 | `ContextChipsBar` | Active-note, board, pinned-node, add-context, and optional follow controls |
@@ -85,10 +88,10 @@ external links open in a new tab with `noreferrer`, and raw HTML is not rendered
 
 The same renderer is exported on its own as `@vault/chat-ui/markdown` (`VaultMarkdown`,
 `wikilinkParts`), so another package can render a note without the rest of chat: the board's
-One note view in `@vault/viz-ui` does (#637). A `className` wraps it for the host's own styling.
+One node view in `@vault/viz-ui` does (#637). A `className` wraps it for the host's own styling.
 `markdownBlocks(text)` (`src/markdown-blocks.ts`) gives a text's top-level blocks as the same
 parser reads them, with offsets, a list's items and a table's rows, so a host can cut a note
-between blocks (the One note view's collapsed card does). It builds its parser on first use.
+between blocks (the One node view's collapsed card does). It builds its parser on first use.
 A host can draw the renderer's preview links its own way with `VaultLinkProvider` (#564): its
 render gets each link's note, label, open action and plain element. The Obsidian plugin draws a
 link to a task, and when asked to a note of any type, as a chip from `@vault/viz-ui`; chat-ui
@@ -133,7 +136,8 @@ surfaces warning codes without converting them into failures.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/Message.tsx`, `Thread.tsx`, `ToolTrace.tsx` | Message and tool-call rendering |
+| `src/Message.tsx`, `Thread.tsx` | Message rendering |
+| `src/Steps.tsx`, `ToolTrace.tsx`, `step-words.ts` | The steps of an answer, and the words for each tool |
 | `src/composer/` | Composer, autocomplete, insertion logic, trigger parsing, and model picker |
 | `src/context/` | Context chips and add-context picker |
 | `src/conversation/` | Conversation switcher |

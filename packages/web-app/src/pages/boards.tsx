@@ -9,6 +9,7 @@ import { href, usePlace } from '../lib/router.js';
 import { engine } from '../lib/server.js';
 import { sayTrouble } from '../lib/toasts.js';
 import { useBoardPicker } from '../ui/board-picker.js';
+import { Head } from '../ui/head.js';
 import { ButtonLink } from '../ui/parts.js';
 
 /** One per page load, so a view pinned from chat lands in the board on screen. */
@@ -28,13 +29,10 @@ export default function BoardsPage() {
   if (asked !== shown) { setShown(asked); if (asked) boardSync.show(asked); }
   return (
     <div className="wa-page is-full">
-      <header className="wa-head">
-        <h1>Boards</h1><span className="wa-dim">{ofNote ? `Linked to ${note.title}` : 'Saved views that stay live'}</span><span className="wa-spring" />
-        {note && <div className="wa-tabs" role="group" aria-label="Which boards">
-          <ButtonLink to={href('boards')} look={ofNote ? 'ghost' : 'outline'}>All boards</ButtonLink>
-          <ButtonLink to={href('boards', { of: 'note' })} look={ofNote ? 'outline' : 'ghost'} icon="link">On {note.title}</ButtonLink>
-        </div>}
-      </header>
+      <Head title="Boards" note={ofNote ? `Linked to ${note.title}` : 'Saved views, always up to date'} row={note && <div className="wa-tabs" role="group" aria-label="Which boards">
+        <ButtonLink to={href('boards')} look={ofNote ? 'ghost' : 'outline'}>All boards</ButtonLink>
+        <ButtonLink to={href('boards', { of: 'note' })} look={ofNote ? 'outline' : 'ghost'} icon="link">On {note.title}</ButtonLink>
+      </div>} />
       <div className="wa-split">
         <div className="is-body wa-boards">
           <Boards key={ofNote ? 'note' : 'all'} client={client} {...(ofNote ? { docScope: currentNoteScope } : {})} chooseBoard={choose} {...(interpret ? { interpret } : {})}

@@ -12,7 +12,7 @@ import { fail, ok } from './errors.js';
 const SHOWN_SKIPPED = 20;
 
 export const recoverDatesRequestSchema = z.strictObject({
-  types: z.array(z.string().min(1)).min(1).optional().describe('Only notes of these kinds.'),
+  types: z.array(z.string().min(1)).min(1).optional().describe('Only notes of these types.'),
   path_prefix: z.string().min(1).optional().describe('Only notes whose vault path starts with this, e.g. a folder.'),
   node_ids: z.array(z.string().min(1)).min(1).max(DATE_LIMITS.maxWrites).optional()
     .describe('Only these notes: for writing the unsure dates you have checked, with include_unsure.'),

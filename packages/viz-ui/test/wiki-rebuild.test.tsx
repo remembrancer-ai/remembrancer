@@ -30,8 +30,8 @@ it('checks for free and starts nothing until confirmed, saying what it costs and
   await screen.findByRole('button', { name: 'Rebuild wiki' });
   expect(a.start).not.toHaveBeenCalled();
   const text = document.body.textContent ?? '';
-  for (const part of ['plan-model', 'page-model', 'home-model', '$0.250', '$2.00 of $3.00 left', 'Nothing has changed', 'Scheduled builds are off for this wiki',
-    'Nothing has started yet. This check was free; press “Rebuild wiki” to start.'])
+  for (const part of ['plan-model', 'page-model', 'home-model', '$0.25', '$2.00 of $3.00 left', 'Nothing has changed', 'It is rebuilt this once and stays paused.',
+    'This check was free. Nothing starts until you press “Rebuild wiki”.'])
     expect(text).toContain(part);
   expect(text).not.toContain('You can close this');
 });
@@ -46,14 +46,14 @@ it('starts once on confirm, follows the build and shows its result', async () =>
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild wiki' }));
   await screen.findByText(/Rebuilding/);
   await tick();
-  await screen.findByText('Rebuilding. This usually takes a few minutes, but can take 5–10 minutes or more.');
+  await screen.findByText('Rebuilding. It usually takes a few minutes, and sometimes 10 or more.');
   // Said first, once the start is in: closing is safe.
-  expect(screen.getByText(/^Started\. You can close this: it keeps running in Curator\.$/)).toBeTruthy();
-  expect(document.body.textContent).not.toContain('Nothing has started yet');
+  expect(screen.getByText(/^Started\. You can close this; it keeps running\.$/)).toBeTruthy();
+  expect(document.body.textContent).not.toContain('Nothing starts until');
   // What to expect, once, while it runs (#764).
   expect(screen.getByText(whileItRuns('wiki'))).toBeTruthy();
   await tick();
-  await screen.findByText(/rebuilt, for an estimated \$0.500/);
+  await screen.findByText(/rebuilt\. It cost \$0\.50\./);
   expect(screen.queryByText(whileItRuns('wiki'))).toBeNull();
   expect(screen.queryByText(/You can close this/)).toBeNull();
   expect(a.start).toHaveBeenCalledTimes(1);
@@ -73,8 +73,8 @@ it('says when another wiki\'s build would hold it up, then that it is queued beh
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild wiki' }));
   await screen.findByText(/Rebuilding/);
   await tick();
-  await screen.findByText('It starts when “Other Project” finishes.');
-  expect(screen.getByText(/^Queued in Curator\. You can close this: it still runs when its turn comes\.$/)).toBeTruthy();
+  await screen.findByText('It starts after “Other Project”.');
+  expect(screen.getByText(/^Queued\. You can close this; it starts when its turn comes\.$/)).toBeTruthy();
 });
 
 it('says nothing about the lane when it is free or busy with this wiki', async () => {
@@ -88,7 +88,7 @@ it('names the build ahead before the rebuild is confirmed (#774)', async () => {
   const a = api({ status: vi.fn(async () => status({ queue: { running: true, depth: 1, current: 'Other Project' } })) });
   show(a);
   await screen.findByRole('button', { name: 'Rebuild wiki' });
-  expect(document.body.textContent).toContain('Curator is busy with “Other Project” now. This rebuild will start after it.');
+  expect(document.body.textContent).toContain('It starts after “Other Project”.');
 });
 
 it('finds a build already running when reopened, without checking or starting', async () => {
@@ -113,12 +113,12 @@ it('puts a NO_WIKI refusal in plain words, pointing at Create project wiki', asy
   show(api({ check: vi.fn(async () => ({ in_progress: false as const, outcome: 'error',
     detail: 'NO_WIKI: "Project" has no project wiki; ask the curator to create one (create-project-wiki)', evidence_unchanged: false })) }));
   expect((await screen.findByRole('alert')).textContent)
-    .toBe('"Project" has no project wiki yet. Run Create project wiki on its project note to start one.');
+    .toBe('“Project” has no wiki yet. Create one from the project.');
 });
 
 it('says so when the check cannot reach Curator', async () => {
   show(api({ status: vi.fn(async () => { throw new Error('down'); }) }));
-  expect((await screen.findByRole('alert')).textContent).toMatch(/Cannot check this wiki/);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/This wiki couldn't be checked/);
 });
 
 it('shows a refusal from the start', async () => {
@@ -134,7 +134,7 @@ it('never repeats a start with no clear reply, and finds it running from status'
   a.status.mockResolvedValue(status({ in_progress: { since: 'now' } }));
   show(a);
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild wiki' }));
-  expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn't confirm it started/);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/No answer came back, so it may have started/);
   await tick();
   expect(a.start).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Rebuild wiki' })).toBeNull();
@@ -147,10 +147,10 @@ it('stays unresolved when a lost start shows no sign yet, and offers it again on
   const first = show(a);
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild wiki' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Check status now' }));
-  await screen.findByText(/No sign of it yet/);
+  await screen.findByText(/It hasn't shown up yet/);
   expect(screen.queryByRole('button', { name: 'Rebuild wiki' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Check status now' }));
-  await screen.findByText(/No sign of it yet/);
+  await screen.findByText(/It hasn't shown up yet/);
   first.unmount();
   show(a);
   await screen.findByRole('button', { name: 'Rebuild wiki' });
@@ -165,7 +165,7 @@ it('picks up a lost start that shows up on a later check', async () => {
   show(a);
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild wiki' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Check status now' }));
-  await screen.findByText(/No sign of it yet/);
+  await screen.findByText(/It hasn't shown up yet/);
   fireEvent.click(screen.getByRole('button', { name: 'Check status now' }));
   await screen.findByText(/Rebuilding/);
   expect(a.start).toHaveBeenCalledTimes(1);
@@ -207,9 +207,9 @@ it('treats a new run found after a lost reply as the result', async () => {
 });
 
 it.each([
-  [{ outcome: 'skipped_budget' }, /spend cap was reached/],
-  [{ outcome: 'error', error: 'home synthesis failed' }, /failed: home synthesis failed/],
-  [{ outcome: 'skipped_mode_disabled' }, /finished without rebuilding \(skipped_mode_disabled\)/],
+  [{ outcome: 'skipped_budget' }, /budget ran out/],
+  [{ outcome: 'error', error: 'home synthesis failed' }, /The rebuild failed\. The model’s answer couldn’t be used, so nothing was written/],
+  [{ outcome: 'skipped_mode_disabled' }, /It wasn't rebuilt \(skipped mode disabled\)/],
 ])('explains a finished run: %j', async (over, message) => {
   const a = api();
   a.status.mockResolvedValueOnce(status());
@@ -243,8 +243,8 @@ it('says a topic wiki can only be rebuilt whole, with its web research, and that
   show(a);
   await screen.findByRole('button', { name: 'Rebuild wiki' });
   const text = document.body.textContent ?? '';
-  for (const part of ['only be rebuilt whole: not one page or its home on its own', 'searches the web',
-    'None of its notes have changed since the last build. The web search may still turn up something new.', 'scheduled builds stay off afterwards'])
+  for (const part of ['can’t be rebuilt one at a time', 'searches the web too',
+    'None of its sources in your notes have changed since the last build. There may be something new on the web.', 'stays paused'])
     expect(text).toContain(part);
   expect(text).not.toContain('Nothing has changed since the last build');
 });
@@ -252,7 +252,7 @@ it('says a topic wiki can only be rebuilt whole, with its web research, and that
 it('leaves out the web for a topic wiki built from notes only, and the topic lines for a project wiki', async () => {
   show(api({ status: vi.fn(async () => status({ kind: 'topic', source: 'vault' })), check: vi.fn(async () => ({ ...ready, evidence_unchanged: true })) }));
   await screen.findByRole('button', { name: 'Rebuild wiki' });
-  expect(document.body.textContent).toContain('only be rebuilt whole');
+  expect(document.body.textContent).toContain('can’t be rebuilt one at a time');
   expect(document.body.textContent).not.toContain('searches the web');
   expect(document.body.textContent).toContain('Nothing has changed since the last build');
   cleanup();

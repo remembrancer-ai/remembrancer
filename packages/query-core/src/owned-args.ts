@@ -14,7 +14,7 @@ import type {
   CallerFragment, FilterChip, QueryArgs, Schema, StripState,
 } from "./types.js";
 import { buildFieldFilters, isChipJoin, parseFieldFilterOps } from "./filters.js";
-import { isServerSortBy, linkCountsArg, linkCountsLabel, parseLinkCountRules } from "./link-counts.js";
+import { linkCountsArg, linkCountsLabel, parseLinkCountRules } from "./link-counts.js";
 import { isRelativeDay, relativeDayLabel } from "./relative-days.js";
 
 export interface ParsedArgs {
@@ -73,7 +73,7 @@ export function parseArgs(args: QueryArgs): ParsedArgs {
   const strip: StripState = { title_contains: "", query: "", sort_by: "title", sort_order: "asc", limit: 50 };
   if (typeof args.title_contains === "string") strip.title_contains = args.title_contains;
   if (typeof args.query === "string") strip.query = args.query;
-  if (isServerSortBy(args.sort_by)) strip.sort_by = args.sort_by;
+  if (typeof args.sort_by === "string" && args.sort_by !== "") strip.sort_by = args.sort_by;
   if (args.sort_order === "asc" || args.sort_order === "desc") strip.sort_order = args.sort_order;
   if (typeof args.limit === "number" && Number.isFinite(args.limit)) strip.limit = args.limit;
   if (typeof args.path_prefix === "string" && args.path_prefix !== "") strip.path_prefix = args.path_prefix;

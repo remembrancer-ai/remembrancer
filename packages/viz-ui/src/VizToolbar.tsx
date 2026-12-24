@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LinkCountKind, LinkCountOp, LinkCountRule, Schema, SchemaField, StripState } from '@vault/query-core';
-import { LINK_COUNT_HINT, LINK_COUNT_KINDS, LINK_COUNT_OPS, LINK_COUNT_OP_SYMBOL, linkCountRuleCount, summarizeFragment, withLinkCountRule } from '@vault/query-core';
+import { LINK_COUNT_HINT, LINK_COUNT_KINDS, LINK_COUNT_OPS, LINK_COUNT_OP_SYMBOL, isServerSortBy, linkCountRuleCount, summarizeFragment, withLinkCountRule } from '@vault/query-core';
 import { Icon, type IconName } from './icon.js';
 import type { TableSort, VizKind, VizSpec } from './viz-spec.js';
 import { VIZ_KINDS, SORT_OPTIONS, columnLabel, sortOptionKey, specForTypeChange, specWithTypes, tableSortLabel } from './viz-spec.js';
@@ -14,6 +14,7 @@ import { CalendarFieldsPanel } from './CalendarSettings.js';
 import { GroupByPanel } from './GroupBySettings.js';
 import { vizWithDisplayFields } from './viz-query.js';
 import { useToolbarFit } from './use-toolbar-fit.js';
+import { ToolPop } from './ToolPop.js';
 
 export const KIND_LABEL: Record<VizKind, string> = { table: 'Table', kanban: 'Kanban', list: 'List', calendar: 'Calendar' };
 export const KIND_TOOLBAR_ICON: Record<VizKind, IconName> = { table: 'b-table', kanban: 'b-kanban', list: 'b-list', calendar: 'b-calendar' };
@@ -135,7 +136,7 @@ function LinkCountFilterRow({ kind, rule, onChange, onRemove, autoFocus }: {
  * Properties / New into a ⋯ menu, then the results count too (see useToolbarFit). An overflowed
  * control's popover still opens from its own wrap; CSS anchors it to the toolbar instead.
  */
-export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, query, onNew, newLabel, actions }: {
+export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, query, onNew, newLabel, actions, layoutTabs, phone }: {
   kind: VizKind;
   onKind: (kind: VizKind) => void;
   shown: number;
@@ -148,9 +149,13 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
   newLabel?: string;
   /** Host-supplied buttons rendered before New (e.g. the board composer's sparkles). */
   actions?: ReactNode;
+  /** The layouts side by side, for a page that is this one view; else one button with a menu. */
+  layoutTabs?: boolean;
+  /** A phone's toolbar: the layout, search, sort, properties and filter, each opening a sheet. The page has New. */
+  phone?: boolean;
 }) {
   const [pop, setPop] = useState<Pop | null>(null);
-  const [searchOpen, setSearchOpen] = useState(() => !!query?.vm.strip.query);
+  const [searchOpen, setSearchOpen] = useState(() => !phone && !!query?.vm.strip.query);
   const toggle = (p: Pop) => setPop((cur) => (cur === p ? null : p));
   const close = () => setPop(null);
   // Title and link-count rows the person added from "+ filter" or edited (#617). A row also shows
@@ -199,10 +204,20 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
   // A table's Sort button names the sort in effect; other kinds keep the plain "Sort" label.
   const sortText = tableSort ? tableSortLabel(tableSort.sort) : 'Sort';
 
-  const level = useToolbarFit(
+  /** What the layout in use can be set to: its grouping, a table's columns, a calendar's dates. */
+  const settings: ReactNode[] = !query ? [] : [
+    ...(query.grouping ? [<GroupByPanel spec={query.spec} onSpecChange={query.onSpecChange} field={query.grouping.field} options={query.grouping.options} allowNone={query.grouping.allowNone} />] : []),
+    // Row density and extra columns are a table's own; a phone draws its rows as a list.
+    ...(kind === 'table' && !phone ? [<VizSettingsPanel spec={query.spec} onSpecChange={query.onSpecChange} />] : []),
+    ...(kind === 'calendar' && query.calendar ? [<CalendarFieldsPanel spec={query.spec} onSpecChange={query.onSpecChange} dateField={query.calendar.dateField} options={query.calendar.options} />] : []),
+  ];
+
+  // A phone's own bar is made to fit.
+  const fit = useToolbarFit(
     toolbarRef,
-    [kind, resultsText, loading, filterCount, searchOpen, !!vm, hasProperties, !!onNew, newText, !!actions, sortText].join('|'),
+    [kind, resultsText, loading, filterCount, searchOpen, !!vm, hasProperties, !!onNew, newText, !!actions, sortText, !!layoutTabs, settings.length > 0].join('|'),
   );
+  const level = phone ? 0 : fit;
   const overflowed: { key: Pop | 'new'; icon: IconName; label: string; badge?: number }[] = [];
   if (level >= 3) overflowed.push({ key: 'results', icon: 'b-refresh', label: resultsText });
   if (level >= 2) {
@@ -220,11 +235,33 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
     if (key === 'new') { close(); onNew?.(); } else setPop(key);
   };
 
-  const levelClass = `${level >= 1 ? ' is-compact' : ''}${level >= 2 ? ' is-overflow' : ''}${level >= 3 ? ' is-tight' : ''}`;
+  const levelClass = `${phone ? ' is-phone' : ''}${level >= 1 ? ' is-compact' : ''}${level >= 2 ? ' is-overflow' : ''}${level >= 3 ? ' is-tight' : ''}`;
 
   return (
     <div className={`viz-toolbar${levelClass}`} role="toolbar" aria-label="View options" ref={toolbarRef}>
-      <div className="viz-tb-wrap" ref={layoutRef}>
+      {layoutTabs && (
+        <>
+          <div className="viz-tb-tabs" role="group" aria-label="Layout">
+            {VIZ_KINDS.map((k) => (
+              <button key={k} type="button" className={`viz-tb-btn${kind === k ? ' on' : ''}`} aria-pressed={kind === k} title={KIND_LABEL[k]} onClick={() => onKind(k)}>
+                <Icon name={KIND_TOOLBAR_ICON[k]} /><span className="viz-tb-label">{KIND_LABEL[k]}</span>
+              </button>
+            ))}
+          </div>
+          {settings.length > 0 && (
+            <div className="viz-tb-wrap" ref={layoutRef}>
+              <button type="button" className={`viz-tb-btn viz-tb-icon${pop === 'layout' ? ' on' : ''}`} aria-label={`${KIND_LABEL[kind]} options`} title={`${KIND_LABEL[kind]} options`}
+                aria-haspopup="dialog" aria-expanded={pop === 'layout'} onClick={() => toggle('layout')}><Icon name="b-chevron-down" /></button>
+              {pop === 'layout' && (
+                <div className="viz-pop viz-pop-left viz-layout-menu" role="dialog" aria-label={`${KIND_LABEL[kind]} options`}>
+                  {settings.map((section, i) => <Fragment key={i}>{i > 0 && <div className="viz-pop-sep" />}<div className="viz-pop-section">{section}</div></Fragment>)}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      {!layoutTabs && <div className="viz-tb-wrap" ref={layoutRef}>
         <button
           type="button"
           className={`viz-tb-btn viz-tb-layout${pop === 'layout' ? ' on' : ''}`}
@@ -238,8 +275,8 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
           <Icon name="b-chevron-down" className="viz-tb-caret" />
         </button>
         {pop === 'layout' && (
-          <div className="viz-pop viz-pop-left viz-layout-menu" role="menu" aria-label="Layout">
-            <div className="viz-pop-title">Layout</div>
+          <ToolPop phone={phone} name="Layout" role="menu" className="viz-pop-left viz-layout-menu" onClose={close}>
+            {!phone && <div className="viz-pop-title">Layout</div>}
             {VIZ_KINDS.map((k) => (
               <button
                 key={k}
@@ -255,39 +292,12 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                 {kind === k && <Icon name="b-check" className="viz-mi-check" />}
               </button>
             ))}
-            {query?.grouping && (
-              <>
-                <div className="viz-pop-sep" />
-                <div className="viz-pop-section">
-                  <GroupByPanel
-                    spec={query.spec}
-                    onSpecChange={query.onSpecChange}
-                    field={query.grouping.field}
-                    options={query.grouping.options}
-                    allowNone={query.grouping.allowNone}
-                  />
-                </div>
-              </>
-            )}
-            {kind === 'table' && query && (
-              <>
-                <div className="viz-pop-sep" />
-                <div className="viz-pop-section"><VizSettingsPanel spec={query.spec} onSpecChange={query.onSpecChange} /></div>
-              </>
-            )}
-            {kind === 'calendar' && query?.calendar && (
-              <>
-                <div className="viz-pop-sep" />
-                <div className="viz-pop-section">
-                  <CalendarFieldsPanel spec={query.spec} onSpecChange={query.onSpecChange} dateField={query.calendar.dateField} options={query.calendar.options} />
-                </div>
-              </>
-            )}
-          </div>
+            {settings.map((section, i) => <Fragment key={i}><div className="viz-pop-sep" /><div className="viz-pop-section">{section}</div></Fragment>)}
+          </ToolPop>
         )}
-      </div>
+      </div>}
 
-      <div className="viz-tb-wrap viz-tb-results-wrap" ref={resultsRef}>
+      {!phone && <div className="viz-tb-wrap viz-tb-results-wrap" ref={resultsRef}>
         <button
           type="button"
           className={`viz-tb-btn viz-tb-results${pop === 'results' ? ' on' : ''}`}
@@ -322,7 +332,7 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
             <div className="viz-pop-note">Live vault results · refreshes every 30s</div>
           </div>
         )}
-      </div>
+      </div>}
 
       <div className="viz-tb-spacer" />
 
@@ -342,8 +352,8 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
               <span className="viz-tb-label">{sortText}</span>
             </button>
             {pop === 'sort' && (
-              <div className="viz-pop viz-pop-right viz-sort-menu" role="dialog" aria-label="Sort">
-                <div className="viz-pop-title">Sort by</div>
+              <ToolPop phone={phone} name="Sort by" label="Sort" className="viz-pop-right viz-sort-menu" onClose={close}>
+                {!phone && <div className="viz-pop-title">Sort by</div>}
                 {tableSort?.sort?.client && !tableSort.fields && (
                   <button
                     type="button"
@@ -359,10 +369,11 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                 )}
                 {SORT_OPTIONS.map((o) => {
                   // A table's column sort replaces the server order, so no server option is checked
-                  // under one. Tables match exactly; other kinds keep the first-option fallback.
+                  // under one. Tables match exactly; other kinds keep the first-option fallback, unless
+                  // a field sorts them, which no option names.
                   const on = tableSort
                     ? !tableSort.sort?.client && vm.strip.sort_by === o.sort_by && vm.strip.sort_order === o.sort_order
-                    : sortOptionKey(vm.strip.sort_by, vm.strip.sort_order) === o.key;
+                    : isServerSortBy(vm.strip.sort_by) && sortOptionKey(vm.strip.sort_by, vm.strip.sort_order) === o.key;
                   return (
                     <button
                       key={o.key}
@@ -399,14 +410,14 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                     })}
                   </>
                 )}
-                {tableSort && (tableSort.sort === null || !tableSort.fields) && (
+                {tableSort && (tableSort.sort === null || (!tableSort.fields && !phone)) && (
                   <div className="viz-pop-note">
                     {tableSort.sort === null
-                      ? 'A search ranks results by relevance. The order picked here applies once the search is cleared.'
+                      ? 'Search results are sorted by relevance. This order applies when you clear the search.'
                       : 'Or click a column header to sort by that column.'}
                   </div>
                 )}
-              </div>
+              </ToolPop>
             )}
           </div>
 
@@ -424,8 +435,10 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
               {filterCount > 0 && <span className="viz-tb-badge" aria-label={`${filterCount} active`}>{filterCount}</span>}
             </button>
             {pop === 'filter' && (
-              <div className="viz-pop viz-pop-right viz-filter-pop" role="dialog" aria-label="Filters">
-                <div className="viz-pop-title">All the following are true</div>
+              <ToolPop phone={phone} name="Filter" label="Filters" className="viz-pop-right viz-filter-pop" onClose={close}
+                clear={<button type="button" className="viz-tb-btn" disabled={filterCount === (vm.types.length > 0 ? 1 : 0)} onClick={() => { setKeptRows(new Set()); vm.clearFilters(); }}>Clear all</button>}
+                done={<button type="button" className="viz-sheet-done" onClick={close}>Show {total} {total === 1 ? 'result' : 'results'}</button>}>
+                {!phone && <div className="viz-pop-title">All the following are true</div>}
                 <div className="viz-filter-row">
                   <span className="viz-filter-prop">type</span>
                   <span className="viz-filter-op">{vm.types.length > 1 ? 'is any of' : 'is'}</span>
@@ -459,7 +472,7 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                 {shownRows.has('folder') && (
                   <div className="viz-filter-row">
                     <span className="viz-filter-prop">folder</span>
-                    <span className="viz-filter-op" title="Notes whose path starts with this, subfolders included">starts with</span>
+                    <span className="viz-filter-op" title="Nodes whose path starts with this, including subfolders">starts with</span>
                     <input
                       aria-label="folder"
                       type="text"
@@ -512,11 +525,12 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                   extraAddOptions={BUILTIN_FILTERS.filter((r) => builtinOffered(r) && !shownRows.has(r)).map((r) => ({
                     key: r,
                     label: BUILTIN_MENU_LABEL[r],
-                    hint: r === 'title' ? undefined : r === 'folder' ? 'Notes in a folder, subfolders included' : LINK_COUNT_HINT[r],
+                    hint: r === 'title' ? undefined : r === 'folder' ? 'Nodes in a folder and its subfolders' : LINK_COUNT_HINT[r],
                   }))}
                   onAddExtra={(key) => { if (isBuiltinFilter(key)) addRow(key); }}
+                  {...(phone ? { offered: query.spec.display_fields, addLabel: 'Add another field' } : {})}
                 />
-              </div>
+              </ToolPop>
             )}
           </div>
 
@@ -527,12 +541,14 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
               onChange={(next) => query.onSpecChange(vizWithDisplayFields(query.spec, next))}
               open={pop === 'properties'}
               onOpenChange={(o) => setPop((cur) => (o ? 'properties' : cur === 'properties' ? null : cur))}
+              phone={phone}
             />
           )}
 
           {searchOpen ? (
             <span className="viz-tb-search">
-              <Icon name="b-search" />
+              {/* An open search takes a phone's whole toolbar, so there is a way back that keeps the words. */}
+              {phone ? <button type="button" className="viz-tb-icon" aria-label="Close search" onClick={() => setSearchOpen(false)}><Icon name="b-chevron-left" /></button> : <Icon name="b-search" />}
               <input
                 aria-label="hybrid-search"
                 type="text"
@@ -542,6 +558,7 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
                 onChange={(e) => vm.setStrip({ ...vm.strip, query: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') { vm.setStrip({ ...vm.strip, query: '' }); setSearchOpen(false); }
+                  else if (phone && e.key === 'Enter') setSearchOpen(false);
                 }}
               />
               <button
@@ -554,7 +571,7 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
               </button>
             </span>
           ) : (
-            <button type="button" className="viz-tb-btn viz-tb-icon" aria-label="Search" onClick={() => setSearchOpen(true)}>
+            <button type="button" className={`viz-tb-btn viz-tb-icon${vm.strip.query ? ' on' : ''}`} aria-label={vm.strip.query ? `Search: ${vm.strip.query}` : 'Search'} onClick={() => setSearchOpen(true)}>
               <Icon name="b-search" />
             </button>
           )}

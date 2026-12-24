@@ -39,24 +39,25 @@ function show(a: TopicWikiApi, onOpenWiki?: (title: string) => void) {
     onClose={() => {}} {...(onOpenWiki ? { onOpenWiki } : {})} />);
 }
 const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(3000); });
-const SUGGEST = 'Suggest a topic (paid)';
-const CREATE = 'Create topic wiki (paid)';
+const SUGGEST = 'Suggest a topic';
+const CREATE = 'Create wiki';
 async function suggested(a: TopicWikiApi) {
   show(a);
   fireEvent.click(await screen.findByRole('button', { name: SUGGEST }));
   await screen.findByLabelText('Topic');
 }
 
-it('checks for free, then offers the one paid suggestion, saying the model and budget', async () => {
+it('checks for free, then offers the one paid suggestion, saying what is left today', async () => {
   const a = api();
   show(a);
+  expect(screen.getByRole('region', { name: 'Create topic wiki' }).className).toBe('vp-dialog');
   await screen.findByRole('button', { name: SUGGEST });
   expect(a.note).toHaveBeenCalledWith('Clips/Why the Owls fired their coach.md');
   expect(a.check).toHaveBeenCalledWith('n1');
   expect(a.propose).not.toHaveBeenCalled();
   expect(a.start).not.toHaveBeenCalled();
   const text = document.body.textContent ?? '';
-  for (const part of ['This check was free', 'one small paid call (plan-model)', 'creates nothing', '$2.00 left of $3.00'])
+  for (const part of ['Nothing starts until you press “Suggest a topic”.', 'one small paid call. Uses today’s Curator budget ($2.00 left).'])
     expect(text).toContain(part);
 });
 
@@ -66,7 +67,7 @@ it('shows the suggestion to edit: topic, brief, confidence and alternatives, and
   expect(a.propose).toHaveBeenCalledTimes(1);
   expect((screen.getByLabelText('Topic') as HTMLInputElement).value).toBe('The 2026 Metro Owls');
   expect((screen.getByLabelText('Brief') as HTMLTextAreaElement).value).toBe('The Owls\' 2026 season.');
-  expect(document.body.textContent).toContain('fairly sure');
+  expect(document.body.textContent).toContain('Check the topic before you go on.');
   fireEvent.click(screen.getByRole('button', { name: 'Metro Owls coaching' }));
   expect((screen.getByLabelText('Topic') as HTMLInputElement).value).toBe('Metro Owls coaching');
   expect((screen.getByLabelText('Brief') as HTMLTextAreaElement).value).toBe('Who coaches the Owls.');
@@ -86,8 +87,8 @@ it('says the dialog can close only once the build was sent: not while it reads t
   expect(a.start).not.toHaveBeenCalled();
   expect(document.body.textContent).not.toContain('You can close this');
   await act(async () => { release(status()); });
-  await screen.findByText('This usually takes a few minutes, but can take 5–10 minutes or more.');
-  expect(screen.getByText(/^Queued in Curator\. You can close this: it still runs when its turn comes\.$/)).toBeTruthy();
+  await screen.findByText('It usually takes a few minutes, and sometimes 10 or more.');
+  expect(screen.getByText(/^Queued\. You can close this; it starts when its turn comes\.$/)).toBeTruthy();
   expect(a.start).toHaveBeenCalledTimes(1);
   expect(document.body.textContent).toContain(whileItRuns('first topic wiki'));
 });
@@ -105,17 +106,15 @@ it('creates with the edited topic and brief, follows the build by its title, and
   fireEvent.change(await screen.findByLabelText('Topic'), { target: { value: '  Owls 2026 ' } });
   fireEvent.change(screen.getByLabelText('Brief'), { target: { value: 'The season, edited.' } });
   fireEvent.click(screen.getByRole('button', { name: CREATE }));
-  await screen.findByText('This usually takes a few minutes, but can take 5–10 minutes or more.');
+  await screen.findByText('It usually takes a few minutes, and sometimes 10 or more.');
   expect(document.body.textContent).toContain(whileItRuns('first topic wiki'));
   expect(a.start).toHaveBeenCalledWith({ topic: 'Owls 2026', brief: 'The season, edited.', source: 'vault+web', source_node_ids: ['n1'], paused: true });
   await tick();
-  await screen.findByText('It starts when “Another wiki” finishes.');
+  await screen.findByText('It starts after “Another wiki”.');
   await tick();
-  await screen.findByText(/^Building "Owls 2026"/);
+  await screen.findByText(/^It usually takes a few minutes/);
   await tick();
-  await screen.findByText('The wiki "Owls 2026" was built, for an estimated $0.500. It\'s paused now, so it changes only when you add a note to it '
-    + 'or rebuild it on request. Resumed, the nightly sweep also refreshes it, but only while scheduled wiki sweeps are on '
-    + '(Curator status shows wiki_reconciliation_mode).');
+  await screen.findByText('The wiki “Owls 2026” was built. It cost $0.50. It is paused, so it changes only when you rebuild it or add a source.');
   expect(a.status.mock.calls.slice(1).every(([title]) => title === 'Owls 2026')).toBe(true);
   expect(a.start).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Open the wiki' }));
@@ -124,7 +123,7 @@ it('creates with the edited topic and brief, follows the build by its title, and
 
 it.each([
   ['NOT_APPLIED: Engine was unreachable', 'create' as const, 'The wiki wasn\'t created: Engine was unreachable.'],
-  ['NOT_APPLIED: "Metro Owls" has 20 sources', 'add' as const, 'The note wasn\'t added: "Metro Owls" has 20 sources.'],
+  ['NOT_APPLIED: "Metro Owls" has 20 sources', 'add' as const, 'It wasn\'t added: "Metro Owls" has 20 sources.'],
 ])('names the work a queued start waits behind, and says when it never happened: %s (#874)', async (error, action, words) => {
   const match = { title: 'Metro Owls', kind: 'topic' as const, matched_by: 'model' as const, paused: true, note_is_source: false };
   const a = api({ propose: vi.fn(async () => proposal({ existing_wiki: match,
@@ -134,10 +133,10 @@ it.each([
   a.status.mockResolvedValueOnce(building('memory-sweep'));
   a.status.mockResolvedValue(status({ latest_run: run(1, { outcome: 'error', cost_usd: null, error }) }));
   await suggested(a);
-  fireEvent.click(screen.getByRole('button', { name: action === 'add' ? 'Add this note to "Metro Owls" (paid)' : 'Create a new wiki anyway (paid)' }));
-  await screen.findByText('It starts when the memory sweep finishes.');
+  fireEvent.click(screen.getByRole('button', { name: action === 'add' ? 'Add to “Metro Owls”' : 'Create a new wiki' }));
+  await screen.findByText('It starts after collecting facts from your notes.');
   await tick();
-  await screen.findByText('It starts when the memory sweep finishes.');
+  await screen.findByText('It starts after collecting facts from your notes.');
   await tick();
   expect((await screen.findByText(words)).textContent).toBe(words); // nothing about a wiki left registered, or a source added
 });
@@ -147,12 +146,12 @@ it('needs a name other than the note\'s title, then builds the create arguments 
   await suggested(a);
   const create = screen.getByRole('button', { name: CREATE }) as HTMLButtonElement;
   expect(create.disabled).toBe(true);
-  expect(document.body.textContent).toContain('needs a name other than this note\'s title');
+  expect(document.body.textContent).toContain('can’t have the same name as “Why the Owls fired their coach”');
   fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 'Metro Owls' } });
   fireEvent.change(screen.getByLabelText('Brief'), { target: { value: ' ' } });
   expect(create.disabled).toBe(false);
   fireEvent.click(create);
-  await screen.findByText(/^Queued in Curator/);
+  await screen.findByText(/^Queued\./);
   expect(a.start).toHaveBeenCalledWith({ topic: 'Metro Owls', source: 'vault+web', source_node_ids: ['n1'], paused: true });
 });
 
@@ -164,13 +163,13 @@ it('offers adding the note to a matched topic wiki beside creating a new one any
   a.status.mockResolvedValueOnce(status({ latest_run: run(7) }));
   a.status.mockResolvedValue(status({ latest_run: run(8, { cost_usd: 0.2 }) }));
   await suggested(a);
-  expect(document.body.textContent).toContain('looks like the subject of the topic wiki "Metro Owls" (paused)');
-  expect(screen.getByRole('button', { name: 'Create a new wiki anyway (paid)' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Add this note to "Metro Owls" (paid)' }));
-  await screen.findByText(/^Queued in Curator/);
+  expect(document.body.textContent).toContain('The topic wiki “Metro Owls” (paused) seems to cover this already.');
+  expect(screen.getByRole('button', { name: 'Create a new wiki' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Add to “Metro Owls”' }));
+  await screen.findByText(/^Queued\./);
   expect(a.start).toHaveBeenCalledWith({ topic: 'Metro Owls', add_source_node_ids: ['n1'] });
   await tick();
-  await screen.findByText('This note was added to "Metro Owls", and the wiki was rebuilt, for an estimated $0.200.');
+  await screen.findByText('This was added to “Metro Owls”, and the wiki was rebuilt. It cost $0.20.');
   expect(a.status).toHaveBeenLastCalledWith('Metro Owls');
 });
 
@@ -178,15 +177,15 @@ it('won\'t create a wiki under a matched wiki\'s name, and says when a project w
   await suggested(api({ propose: vi.fn(async () => proposal({ topic: 'Metro Owls', next: {},
     existing_wiki: { title: 'Metro Owls', kind: 'project', matched_by: 'title', paused: false } })) }));
   expect((screen.getByRole('button', { name: CREATE }) as HTMLButtonElement).disabled).toBe(true);
-  expect(document.body.textContent).toContain('"Metro Owls" is the same name as the wiki "Metro Owls"');
-  expect(document.body.textContent).toContain('project wiki "Metro Owls"');
-  expect(screen.queryByRole('button', { name: /Add this note/ })).toBeNull();
+  expect(document.body.textContent).toContain('There is already a wiki called “Metro Owls”.');
+  expect(document.body.textContent).toContain('project wiki “Metro Owls”');
+  expect(screen.queryByRole('button', { name: /Add to/ })).toBeNull();
 });
 
 it.each([
-  ['TOO_LITTLE_TEXT', 'has too little text for Curator to suggest a topic'],
-  ['NODE_IS_A_WIKI_PAGE', 'is a page of a wiki, not a note to start one from'],
-  ['NODE_HAS_A_WIKI', 'is the topic note of a wiki that already exists'],
+  ['TOO_LITTLE_TEXT', 'has too little text to suggest a topic from'],
+  ['NODE_IS_A_WIKI_PAGE', 'is a wiki page. Start from a node the new wiki should be about.'],
+  ['NODE_HAS_A_WIKI', 'already has a wiki'],
   ['FORBIDDEN', 'needs the curate:read and curate:trigger scopes'],
 ])('says the free check\'s %s refusal in plain words, offering no paid step', async (code, words) => {
   const a = api({ check: vi.fn(async () => refused(code)) });
@@ -197,9 +196,9 @@ it.each([
 });
 
 it.each([
-  ['DAILY_BUDGET_EXHAUSTED', 'daily budget won\'t allow this call'],
+  ['DAILY_BUDGET_EXHAUSTED', 'budget doesn\'t cover this'],
   ['INFERENCE_FAILED', 'couldn\'t suggest a topic this time'],
-  ['PROVIDER_SPEND_LIMIT', 'spend limit'],
+  ['PROVIDER_SPEND_LIMIT', 'spending limit is reached'],
 ])('says the suggestion\'s %s refusal in plain words', async (code, words) => {
   const a = api({ propose: vi.fn(async () => refused(code)) });
   show(a);
@@ -213,12 +212,12 @@ it('goes back to the form when the name is taken, and blocks on other refusals',
   const a = api({ start: vi.fn(async (): Promise<TopicWikiStart> => refused('WIKI_EXISTS')) });
   await suggested(a);
   fireEvent.click(screen.getByRole('button', { name: CREATE }));
-  expect((await screen.findByRole('alert')).textContent).toBe('A wiki called "The 2026 Metro Owls" already exists. Choose another name. Nothing was created.');
+  expect((await screen.findByRole('alert')).textContent).toBe('There is already a wiki called “The 2026 Metro Owls”. Choose another name.');
   expect((screen.getByLabelText('Topic') as HTMLInputElement).disabled).toBe(false);
   a.start.mockResolvedValueOnce(refused('TOO_MANY_SOURCE_NODES'));
   fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 'Owls' } });
   fireEvent.click(screen.getByRole('button', { name: CREATE }));
-  expect((await screen.findByRole('alert')).textContent).toContain('already has the most sources a wiki can take');
+  expect((await screen.findByRole('alert')).textContent).toContain('already has 20 sources, the most a wiki can have');
   expect(screen.queryByLabelText('Topic')).toBeNull();
   expect(document.body.textContent).not.toMatch(/WIKI_EXISTS|TOO_MANY/);
 });
@@ -230,12 +229,10 @@ it('says when the first build failed, that the wiki stays paused, and what it sp
   a.status.mockResolvedValue(status({ latest_run: run(1, { outcome: 'error', error: 'web research failed', cost_usd: 0.1 }) }));
   await suggested(a);
   fireEvent.click(screen.getByRole('button', { name: CREATE }));
-  await screen.findByText(/^Queued in Curator/);
+  await screen.findByText(/^Queued\./);
   await tick();
-  await screen.findByText(/^The first build failed: web research failed\. It spent an estimated \$0\.100 first\. The wiki is registered and paused/);
-  // A resume builds it only while scheduled wiki sweeps are on, so the rebuild on request comes first (#544).
-  expect(document.body.textContent).toContain('To build it, ask Vault Chat to rebuild it; it stays paused. Resuming it lets the nightly sweep '
-    + 'build it only while scheduled wiki sweeps are on (Curator status shows wiki_reconciliation_mode).');
+  await screen.findByText(/^The wiki was created, but its first build failed\. It stopped before it was done\. It cost \$0\.10\. To try again, open “The 2026 Metro Owls” and use the wiki panel\.$/);
+  expect(screen.getByText('web research failed').closest('details')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Open the wiki' })).toBeNull();
 });
 
@@ -247,11 +244,11 @@ it('never repeats a start whose reply was lost, and settles it by reading status
   a.status.mockResolvedValue(building('The 2026 Metro Owls'));
   await suggested(a);
   fireEvent.click(screen.getByRole('button', { name: CREATE }));
-  await screen.findByText(/Couldn't confirm it started/);
+  await screen.findByText(/No answer came back, so it may have started/);
   fireEvent.click(screen.getByRole('button', { name: 'Check status now' }));
-  await screen.findByText(/No sign of it yet/);
+  await screen.findByText(/It hasn't shown up yet/);
   fireEvent.click(screen.getByRole('button', { name: 'Check status now' }));
-  await screen.findByText(/^Building "The 2026 Metro Owls"/);
+  await screen.findByText(/^It usually takes a few minutes/);
   expect(a.start).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: CREATE })).toBeNull();
 });
@@ -263,14 +260,14 @@ it('says nothing changed when the note was already a source by the time it was a
     start: vi.fn(async (): Promise<TopicWikiStart> => ({ status: 'answered', created: false, outcome: 'skipped', detail: 'no changes' })),
   });
   await suggested(a);
-  fireEvent.click(screen.getByRole('button', { name: 'Add this note to "Metro Owls" (paid)' }));
-  await screen.findByText('Nothing changed: this note is already a source of "Metro Owls".');
+  fireEvent.click(screen.getByRole('button', { name: 'Add to “Metro Owls”' }));
+  await screen.findByText('Nothing changed: this is already a source of “Metro Owls”.');
 });
 
 it('says when Engine can\'t find the note, before any Curator call', async () => {
   const a = api({ note: vi.fn(async () => { throw Error('NOT_FOUND'); }) });
   show(a);
-  expect((await screen.findByRole('alert')).textContent).toContain('Engine can\'t find this note');
+  expect((await screen.findByRole('alert')).textContent).toContain('Engine can\'t find this');
   expect(a.check).not.toHaveBeenCalled();
 });
 
@@ -280,7 +277,7 @@ it('compares a new name with the matched wiki\'s loosely, as the Curator does, s
   await suggested(a);
   const create = screen.getByRole('button', { name: CREATE }) as HTMLButtonElement;
   expect(create.disabled).toBe(true);
-  expect(document.body.textContent).toContain('"Metro Owls" is the same name as the wiki "The Metro Owls"');
+  expect(document.body.textContent).toContain('There is already a wiki called “The Metro Owls”.');
   for (const near of ['metro owls wiki', 'The Métro-Owls!', ' THE METRO OWLS '])  {
     fireEvent.change(screen.getByLabelText('Topic'), { target: { value: near } });
     expect(create.disabled).toBe(true);
@@ -288,6 +285,6 @@ it('compares a new name with the matched wiki\'s loosely, as the Curator does, s
   fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 'Metro Owls coaching' } });
   expect(create.disabled).toBe(false);
   fireEvent.click(create);
-  await screen.findByText(/^Queued in Curator/);
+  await screen.findByText(/^Queued\./);
   expect(a.start).toHaveBeenCalledWith(expect.objectContaining({ topic: 'Metro Owls coaching' }));
 });

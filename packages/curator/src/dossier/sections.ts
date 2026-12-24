@@ -93,8 +93,8 @@ export function parseDossierSections(text: string): ParsedLists {
       return;
     }
     const section = SECTION.exec(line);
-    if (!section) { issues.push(`${where} is neither "kind:" nor "- Name: what goes in it", so it is skipped.`); return; }
-    if (!current) { issues.push(`${where} comes before any "kind:" line, so it is skipped.`); return; }
+    if (!section) { issues.push(`${where} is neither a type's line, such as "person:", nor "- Name: what goes in it", so it is skipped.`); return; }
+    if (!current) { issues.push(`${where} comes before any type's line, such as "person:", so it is skipped.`); return; }
     if (skipping) return;
     const list: { heading: string; sections: DossierSectionSpec[] } = current;
     const body = section[1]!.trim();

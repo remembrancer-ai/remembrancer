@@ -23,7 +23,7 @@ export function useHomeRefresh(props: HomeRefreshProps) {
       const result = await props.api.status(id);
       if (turn === epoch.current) setStatus(result);
     } catch {
-      if (turn === epoch.current) setError('Cannot read refresh status. Restore the original connection, then retry status.');
+      if (turn === epoch.current) setError('The status couldn\'t be read. Go back to the connection you started with, then check again.');
     } finally { if (turn === epoch.current) { inFlight.current = false; setBusy(false); } }
   };
   useEffect(() => {
@@ -35,10 +35,10 @@ export function useHomeRefresh(props: HomeRefreshProps) {
       void props.api.preview(props.outputRevisionId).then(p => {
         if (turn !== epoch.current) return;
         if (p.guard && p.guard.vault_namespace !== props.expectedNamespace) {
-          setError('Engine and Curator refer to different vaults. Check connection settings.'); return;
+          setError('The Engine and the Curator are connected to different vaults. Check the connection settings.'); return;
         }
         setPreview(p);
-      }).catch(() => { if (turn === epoch.current) setError('Cannot preview. Check Curator connection, token scopes, and version.'); })
+      }).catch(() => { if (turn === epoch.current) setError('This page couldn\'t be checked. Check the Curator connection.'); })
         .finally(() => { if (turn === epoch.current) { inFlight.current = false; setBusy(false); } });
     }
     return () => { epoch.current++; inFlight.current = false; };
@@ -78,8 +78,8 @@ export function useHomeRefresh(props: HomeRefreshProps) {
           request.current = null;
           if (cause instanceof HomeRefreshNotSentError) {
             setPreview(null);
-            setError('The request was not submitted. Check your connection, then close this dialog and preview again.');
-          } else setError('The request was not submitted because its saved status could not be stored. Try confirming again.');
+            setError('Nothing was started. Check your connection, close this, and try again.');
+          } else setError('Nothing was started, because its status couldn\'t be saved here. Try again.');
         }
         return;
       }
@@ -92,19 +92,19 @@ export function useHomeRefresh(props: HomeRefreshProps) {
         if (turn === epoch.current) {
           request.current = null; setPreview(null);
           setError(cleared
-            ? 'This request was rejected. Close this dialog and preview again before confirming.'
-            : 'This request was rejected, but its saved status could not be cleared. Close this dialog and preview again.');
+            ? 'The Curator turned this down, so nothing was started. Close this and try again.'
+            : 'The Curator turned this down, so nothing was started, but its status couldn\'t be cleared here. Close this and try again.');
         }
         return;
       }
       if (turn !== epoch.current) return;
       if (cause instanceof HomeRefreshError && ['GUARD_CONFLICT', 'INVALID_ARGUMENT', 'REQUEST_CONFLICT'].includes(cause.code)) {
         request.current = null; setPreview(null);
-        setError('This request was rejected. Close this dialog and preview again before confirming.');
+        setError('The Curator turned this down, so nothing was started. Close this and try again.');
         try { await props.onPersist(null, submitted.request_id); } catch {
-          if (turn === epoch.current) setError('This request was rejected, but its saved status could not be cleared. Close this dialog and preview again.');
+          if (turn === epoch.current) setError('The Curator turned this down, so nothing was started, but its status couldn\'t be cleared here. Close this and try again.');
         }
-      } else setError('Submission was not confirmed. Retry the same request; do not start another paid request.');
+      } else setError('No answer came back, so it may have started. “Try again” sends the same request again, so it is never paid for twice.');
     } finally { if (turn === epoch.current) { inFlight.current = false; setBusy(false); } }
   };
   return { preview, status, error, busy, submitted: request.current !== null, confirm,

@@ -62,10 +62,10 @@ function cell(text: string): string {
   return text.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
 }
 
-/** The "Which model each job uses" section of a domain's model jobs note (#568). */
+/** The "Models by job" section of a domain's model jobs note (#568). */
 function modelJobsSection(rows: readonly ModelJobRow[]): string[] {
   const lines = [
-    '## Which model each job uses', '',
+    '## Models by job', '',
     'What each job ran on when this note was last written, and why. A model disabled or a setting changed in another note since shows here when this note is next written (a change to one of its settings, or an Engine start); `get-settings` gives the table as it is now (`model_jobs`), and `update-settings` lists the jobs a change would move.', '',
     '| Job | Runs on | Because |', '|---|---|---|',
   ];
@@ -98,8 +98,8 @@ export function noteBodyFor(
     if (folders) lines.push(`${settingsDomainTitle(domain)} settings: ${siblingLinks(folders.settingsDir, note)}`, '');
   }
   if (domain === 'vault') {
-    lines.push('The names the suite expects in your notes: kinds of notes (types), fields, what each status value means, and folders.');
-    lines.push('Leave a kind or field empty (none) to turn off what depends on it.', '');
+    lines.push('The names the suite expects in your notes: note types, fields, what each status value means, and folders.');
+    lines.push('Leave a type or field empty (none) to turn off what depends on it.', '');
     if (folders) {
       lines.push('Set at install, not here:');
       lines.push(`- Settings: \`${folders.settingsDir}\` (VAULT_SETTINGS_DIR)`);
@@ -126,9 +126,13 @@ export function noteBodyFor(
     .sort((a, b) => note.keys.indexOf(a.key) - note.keys.indexOf(b.key))) {
     lines.push(`### ${d.key}`, '');
     lines.push(d.description, '');
-    const typeLabel = d.type.kind === 'enum' ? `enum: ${d.type.values.join(' | ')}` : d.type.kind;
+    if (d.details) lines.push(d.details, '');
+    const typeLabel = d.type.kind === 'enum' ? `enum: ${d.type.values.join(' | ')}`
+      : d.type.kind === 'model-ref' ? 'model-ref, the title of a note in the Models folder: `[[Its title]]`'
+        : d.key.endsWith('Cents') ? `${d.type.kind}, in US cents` : d.type.kind;
     lines.push(`- Type: ${typeLabel}`);
     lines.push(`- Default: \`${JSON.stringify(d.default)}\`${d.type.kind === 'text' ? ' (blank = built-in)' : ''}`);
+    if (d.inheritsFrom) lines.push(`- Empty: uses \`${d.inheritsFrom}\``);
     lines.push(`- Applies: ${d.reload === 'restart' ? 'after engine restart' : d.reload === 're-arm' ? 'live (subsystem re-arms)' : 'live (next use)'}`);
     if (d.envSeed) lines.push(`- Seeded from env: \`${d.envSeed.var}\` (env is ignored after first seeding)`);
     if (d.type.kind === 'text') {

@@ -308,7 +308,7 @@ describe('install with a running Engine', () => {
     expect(output.stdout).toContain(`claude mcp add --transport http --scope user remembrancer-engine http://localhost:${enginePort}/mcp`);
     // One loose note is too few to lead with sorting: the project wiki comes first, then one line.
     expect(output.stdout).toContain('\nStart a wiki for one of your projects.');
-    expect(output.stdout).toContain('1 of your 2 notes has no kind. To sort it, ask Claude Code: "What is still unorganized in my vault?"');
+    expect(output.stdout).toContain('1 of your 2 notes has no type. To sort it, ask Claude Code: "What is still unorganized in my vault?"');
 
     // A local AI client signs in to each service at its localhost address with the owner
     // password the printed command shows, as Claude Code does after `claude mcp login`.
@@ -329,7 +329,7 @@ describe('install with a running Engine', () => {
     expect(await signInWithOAuth(plugin.curatorUrl as string, curatorPassword)).toBeGreaterThan(0);
   }, 180_000);
 
-  it('installs into an empty folder with every kind none', async () => {
+  it('installs into an empty folder with every type none', async () => {
     const { code, output, url, installerToken } = await installWithEngine({}, {
       providers: { anthropic: 'env:TEST_ANTHROPIC' },
       curator: { install: false },
@@ -344,7 +344,7 @@ describe('install with a running Engine', () => {
     expect(schemas).toEqual([]);
   }, 180_000);
 
-  it('installs with every kind none: nothing is created for them, and none stays none', async () => {
+  it('installs with every type none: nothing is created for them, and none stays none', async () => {
     const { code, output, vault, dataDir, url, installerToken } = await installWithEngine({
       'Clips/Article.md': fm({ type: 'clipping', status: 'read' }),
       'Inbox.md': '# Inbox\n',
@@ -358,7 +358,7 @@ describe('install with a running Engine', () => {
     expect(output.stdout).toContain('The installation is complete and verified.');
     // No Curator, so the first thing to try is a search; the one note with no kind gets a line.
     expect(output.stdout).toContain('Search your notes.');
-    expect(output.stdout).toContain('1 of your 2 notes has no kind. To sort it, ask Claude Code: "What is still unorganized in my vault?"');
+    expect(output.stdout).toContain('1 of your 2 notes has no type. To sort it, ask Claude Code: "What is still unorganized in my vault?"');
     const call = engineClient(url, new Secret(await installerToken()));
     const schemas = (await call<Array<{ name: string; has_schema: boolean }>>('list-schemas')).filter(schema => schema.has_schema);
     // Only the notes' own type: no starter project, no note type, and no status field claimed for a kind.
@@ -384,7 +384,7 @@ describe('install with a running Engine', () => {
     expect(state?.plan.review.settings.filter(setting => setting.setting.startsWith('wiki.'))).toEqual([]);
   }, 180_000);
 
-  it('installs renamed kinds, new types under chosen names, and their own status fields', async () => {
+  it('installs renamed types, new types under chosen names, and their own status fields', async () => {
     const { code, output, url, installerToken } = await installWithEngine({
       'Initiatives/Alpha.md': fm({ type: 'initiative', stage: 'live' }),
       'Initiatives/Beta.md': fm({ type: 'initiative', stage: 'shelved' }),
@@ -557,8 +557,8 @@ describe('install with a running Engine', () => {
       .toMatchObject({ extraction: 'approved', engine_restarted: true });
   }, 180_000);
 
-  it('installs through quick setup, writing no kind into notes that do not state one', async () => {
-    const soup = '# Soup\n\nA note in a folder, with no line saying its kind.\n';
+  it('installs through quick setup, writing no type into notes that do not state one', async () => {
+    const soup = '# Soup\n\nA note in a folder, with no line saying its type.\n';
     const asked: string[] = [];
     const confirmed: string[] = [];
     const outros: string[] = [];

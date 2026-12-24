@@ -547,7 +547,7 @@ function captureVocabulary(config: Pick<Config, 'settingsDir' | 'vault'>): Captu
 }
 
 /** What a pass reports when the journal kind is none. */
-export const CAPTURE_OFF_NO_NOTE_KIND = 'conversation capture is off: journalType is none in Settings/Vault.md, so there is no kind for the notes it writes';
+export const CAPTURE_OFF_NO_NOTE_KIND = 'conversation capture is off: journalType is none in Settings/Vault.md, so there is no type for the notes it writes';
 
 function linkedDestinationProtectionReason(
   node: ConversationCaptureLinkedNodeSnapshot,

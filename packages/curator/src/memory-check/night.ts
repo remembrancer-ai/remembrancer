@@ -30,23 +30,27 @@ export const MEMORY_PURPOSES = ['memory-sweep', 'conversation-sweep', 'memory-ch
 
 const warn = (what: string, error: unknown): void => console.warn(`[curator] memory check: ${what}`, error instanceof Error ? error.message : error);
 
-/** How long the journal says nothing more of a check that is off. */
+/** How long the journal says nothing more of a check that is off for the same reason. */
 const REMIND_MS = 30 * 24 * 60 * 60_000;
 
 /**
  * With the check off nothing settles memories at night, and the older checks are gone: the journal says
- * so, with what waits, after an update and once a month from then on.
+ * so, with what waits, after an update and once a month from then on. A new reason is said at once (#927):
+ * someone who turns the check on with a model it can't run on would think it runs.
  */
 async function tellItIsOff({ db, engine, config, recorder }: CoreDeps & { db: Database.Database }): Promise<void> {
   try {
+    if (!recorder) return;
+    const why = config.memoryCheckOffWhy === undefined
+      ? 'The memory check is off, so memories are not checked against your notes'
+      : `The memory check is on but does not run: ${config.memoryCheckOffWhy}. Until then memories are not checked against your notes`;
     const last = lastRecorded(db, CHECK_OFF);
-    if (!recorder || (last !== null && Date.now() - Date.parse(last) < REMIND_MS)) return;
+    if (last !== undefined && last.detail.startsWith(why) && Date.now() - Date.parse(last.ts) < REMIND_MS) return;
     const { due, unchecked } = await engine.checkQueue(1);
     if (due + unchecked === 0) return;
     const waiting = [...(due > 0 ? [`${due} in line`] : []), ...(unchecked > 0 ? [`${unchecked} never checked`] : [])].join(' and ');
-    recorder.record({ fn: 'memory-check', action: CHECK_OFF, target: 'memoryCheckEnabled', detail: config.memoryCheckOffWhy === undefined
-      ? `The memory check is off, so memories are not checked against your notes (${waiting}). To see what it would change, ask a chat to preview it (check-memories). To have it done every night, turn on memoryCheckEnabled.`
-      : `The memory check is on but does not run: ${config.memoryCheckOffWhy}. Until then memories are not checked against your notes (${waiting}).` });
+    recorder.record({ fn: 'memory-check', action: CHECK_OFF, target: 'memoryCheckEnabled', detail: `${why} (${waiting}).${config.memoryCheckOffWhy === undefined
+      ? ' To see what it would change, ask a chat to preview it (check-memories). To have it done every night, turn on memoryCheckEnabled.' : ''}` });
   } catch (error) {
     warn('what waits was not read', error);
   }

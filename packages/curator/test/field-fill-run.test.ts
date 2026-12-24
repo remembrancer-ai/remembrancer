@@ -274,7 +274,7 @@ describe('previewFieldFill', () => {
     expect(preview.sample).toHaveLength(2);
     expect(preview.sample_cost_usd).toBeCloseTo(3 * CALL_USD, 10);
     expect(preview.estimated_cost_usd).toBe(0.01);
-    expect(preview.sample_note).toMatch(/^The model call failed for 1 of the 3 sample notes\./);
+    expect(preview.sample_note).toMatch(/^The model call failed for 1 of the 3 sampled nodes\./);
 
     // Every call fails that way: money was spent, and the preview says so instead of reporting an idle sample.
     const allBilled: LlmClient = { structuredCall: async () => { throw new StructuredCallFailure('structured call failed (reason=truncated)', USAGE, 'truncated'); } };
@@ -429,8 +429,8 @@ describe('a value that fails its field\'s type', () => {
     expect(request.replace_invalid).toBeUndefined();
     // Two notes are in scope; the third is seen, counted and not touched.
     expect(preview).toMatchObject({ notes: 2, fields: { date: { empty: 2, invalid: 1 } }, replace_invalid: false, sample_asked: 2 });
-    expect(preview.invalid_values_note).toBe('1 value(s) fail their field\'s type (a date field holding "TBD", say) and are left as they are. '
-      + 'Pass replace_invalid: true to have them replaced where the note gives a value.');
+    expect(preview.invalid_values_note).toBe('1 value doesn\'t fit the field type (such as "TBD" in a date field) and will stay. '
+      + 'Pass replace_invalid: true to replace such values where the node\'s text gives one.');
     expect(preview.sample.map(note => note.id)).toEqual(['m1', 'm2']);
     expect(preview.sample.every(note => note.replaces === undefined)).toBe(true);
 
@@ -448,7 +448,7 @@ describe('a value that fails its field\'s type', () => {
     const { request, preview } = await previewFieldFill(deps, { ...DATE, replaceInvalid: true });
     expect(request.replace_invalid).toBe(true);
     expect(preview).toMatchObject({ notes: 3, fields: { date: { empty: 2, invalid: 1 } }, replace_invalid: true, sample_asked: 3 });
-    expect(preview.invalid_values_note).toMatch(/^1 value\(s\) fail their field's type and would be replaced where the note gives a value\./);
+    expect(preview.invalid_values_note).toMatch(/^1 value doesn't fit the field type and will be replaced where the node's text gives one\./);
     // Said before anything is replaced: undo puts it back.
     expect(preview.invalid_values_note).toContain(REPLACED_UNDO);
     expect(preview.sample[2]).toEqual({
@@ -487,8 +487,8 @@ describe('the day\'s ceiling for on-demand runs', () => {
     // The caller states the limit, and the caller is usually a model: the owner's ceiling bounds it.
     await expect(startFieldFill(deps, { ...REQUEST, limitUsd: 5.01, trigger: 'on-demand' })).rejects.toMatchObject({
       code: 'RUN_CEILING',
-      message: "Today's ceiling for on-demand runs is $5.00 and $0.00 of it is spent, so this run may be given at most $5.00. "
-        + 'The ceiling is the curator setting runDailyBudgetCents, which the owner sets.',
+      message: 'The daily limit for all runs is $5.00, and $0.00 of it is spent today, so this run can have at most $5.00. '
+        + 'The owner sets that limit in the curator setting runDailyBudgetCents.',
     });
     expect(requests).toHaveLength(0);
     expect(db.prepare('SELECT COUNT(*) AS n FROM on_demand_runs').get()).toEqual({ n: 0 });
@@ -503,7 +503,7 @@ describe('the day\'s ceiling for on-demand runs', () => {
     expect(run.status).toBe('completed');
     expect(runCeiling(deps)).toEqual({ daily_usd: 5, spent_today_usd: 0.008, remaining_usd: 4.99 });
     await expect(startFieldFill(deps, { fields: ['company'], limitUsd: 5, trigger: 'on-demand' })).rejects.toMatchObject({
-      code: 'RUN_CEILING', message: expect.stringContaining('$0.01 of it is spent, so this run may be given at most $4.99'),
+      code: 'RUN_CEILING', message: expect.stringContaining('$0.01 of it is spent today, so this run can have at most $4.99'),
     });
   });
 
@@ -525,7 +525,7 @@ describe('the day\'s ceiling for on-demand runs', () => {
     });
     // $1 fitted the day when this request was first looked at; fifty cents are left when it is claimed.
     await expect(startFieldFill(deps, { ...REQUEST, limitUsd: 1, trigger: 'on-demand' })).rejects.toMatchObject({
-      code: 'RUN_CEILING', message: expect.stringContaining('$4.50 of it is spent, so this run may be given at most $0.50'),
+      code: 'RUN_CEILING', message: expect.stringContaining('$4.50 of it is spent today, so this run can have at most $0.50'),
     });
     expect(db.prepare('SELECT id FROM on_demand_runs').all()).toEqual([{ id: 'their-run' }]);
     expect(requests).toHaveLength(0);
@@ -555,7 +555,7 @@ describe('the day\'s ceiling for on-demand runs', () => {
   it('turns on-demand runs off at 0, and is not there when the owner removed it', async () => {
     const off = setup(fourMeetings(), { config: { runDailyBudgetCents: 0 } as Partial<Config> });
     await expect(startFieldFill(off.deps, { ...REQUEST, limitUsd: 0.05, trigger: 'on-demand' })).rejects.toMatchObject({
-      code: 'RUN_CEILING', message: expect.stringContaining('On-demand runs are turned off (runDailyBudgetCents is 0)'),
+      code: 'RUN_CEILING', message: expect.stringContaining('Runs are turned off: their daily limit is $0.'),
     });
     const none = setup(fourMeetings(), { config: { runDailyBudgetCents: null } as Partial<Config> });
     expect(runCeiling(none.deps)).toBeNull();
@@ -570,7 +570,7 @@ describe('the day\'s ceiling for on-demand runs', () => {
     };
     const roomy = await call(setup(fourMeetings(), { config: FIVE }).deps, REQUEST);
     expect(roomy.run_ceiling).toEqual({ daily_usd: 5, spent_today_usd: 0, remaining_usd: 5 });
-    expect(roomy.run_ceiling_note).toBe("$5.00 is left of today's ceiling for on-demand runs ($5.00, the curator setting runDailyBudgetCents). A run's limit must fit it.");
+    expect(roomy.run_ceiling_note).toBe("$5.00 is left of today's limit for all runs ($5.00, the curator setting runDailyBudgetCents). This run's limit can't be higher.");
     expect(roomy.next.arguments.limit_usd).toBe(0.05);
 
     // Three cents left: the estimate (one cent) fits, and the suggested limit is what is left, not five cents.
@@ -584,14 +584,14 @@ describe('the day\'s ceiling for on-demand runs', () => {
     const many = Array.from({ length: 30 }, (_, index) => meeting(index + 1, 'Date: 2024-08-01'));
     const short = await call(setup(many, { config: { runDailyBudgetCents: 2 } as Partial<Config> }).deps, { fields: ['date'] });
     expect(short.estimated_cost_usd).toBe(0.06);
-    expect(short.run_ceiling_note).toMatch(/^The estimate is more than what is left of today's ceiling for on-demand runs \(\$0\.02 of \$0\.02, the curator setting runDailyBudgetCents\)\. A run can do part of the set today/);
+    expect(short.run_ceiling_note).toMatch(/^The estimate is more than is left of today's limit for all runs \(\$0\.02 of \$0\.02, the curator setting runDailyBudgetCents\)\. Run part of it today/);
     expect(short.next.arguments.limit_usd).toBe(0.02);
     expect(short.next.purpose).toContain('short of the whole set');
 
     // Nothing left: no call is offered.
     const spent = await call(setup(fourMeetings(), { config: { runDailyBudgetCents: 0 } as Partial<Config> }).deps, REQUEST);
     expect(spent.next).toBeUndefined();
-    expect(spent.run_ceiling_note).toContain('on-demand runs are turned off');
+    expect(spent.run_ceiling_note).toContain('Runs are turned off');
 
     // No ceiling: the preview says nothing about one.
     const free = await call(setup(fourMeetings()).deps, REQUEST);
@@ -637,7 +637,7 @@ describe('what stops a run before it spends', () => {
     const { preview } = await previewFieldFill(deps, { ...REQUEST, sample: 2 });
     // Both calls were sent and neither answered: no result, and a cost nobody can state.
     expect(preview).toMatchObject({ notes: 4, sample: [], sample_asked: 2, sample_cost_usd: null, estimated_cost_usd: null });
-    expect(preview.sample_note).toMatch(/^The model call failed for 2 of the 2 sample notes\./);
+    expect(preview.sample_note).toMatch(/^The model call failed for 2 of the 2 sampled nodes\./);
   });
 
   it('gives up after calls fail for several notes in a row, and says how to go on', async () => {
@@ -1000,7 +1000,7 @@ describe('the CLI', () => {
     const counted = await cli(setup(notes()).deps, { fillFields: ['date'], dryRun: true });
     expect(counted.lines.slice(1, 3)).toEqual([
       '  date: empty on 1; 1 hold a value that fails its type',
-      '  1 value(s) fail their field\'s type (a date field holding "TBD", say) and are left as they are. Add --replace-invalid to have them replaced where the note gives a value.',
+      '  1 value doesn\'t fit the field type (such as "TBD" in a date field) and will stay. Add --replace-invalid to replace such values where the node\'s text gives one.',
     ]);
     const previewed = await cli(setup(notes()).deps, { fillFields: ['date'], dryRun: true, preview: true, replaceInvalid: true });
     expect(previewed.lines).toContain('  sample "Sync 2": {"date":"2024-03-08"}; replaces {"date":"TBD"}');

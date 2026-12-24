@@ -14,7 +14,7 @@ import { interpretSchema } from '../src/viz-interpret.js';
 // The rules block with the map at its defaults. #890 rewrote how a field is filtered (2026-12-20).
 const DEFAULT_RULES = `- kind: table (compare fields in columns), kanban (cards grouped by a field), list (simple checkbox view), calendar (month grid plotted by a date field). Default to table; use kanban when the request implies grouping, calendar when it centers on dates.
 - title: short human label for the card header, e.g. 'tasks · status != done'.
-- query: query-nodes arguments. types (array) scopes to node types, spelled as in the vocabulary; several show the notes of any of them. Leave it out only when the request names no kind of note. fields holds per-field filters ({"status":{"eq":"open"}}); query is free-text hybrid search — topical text ONLY, never a substitute for a field filter (names, dates and times such as "this week" or "upcoming" are field filters); a request for a topic that names no kind of note is the topic in query, with no types; also available: path_prefix (a folder, e.g. "Projects/"), title_contains, sort_by (title|file_mtime|indexed_at, or a field of the type), sort_order, limit.
+- query: query-nodes arguments. types (array) scopes to node types, spelled as in the vocabulary; several show the notes of any of them. Leave it out only when the request names no type of note. fields holds per-field filters ({"status":{"eq":"open"}}); query is free-text hybrid search — topical text ONLY, never a substitute for a field filter (names, dates and times such as "this week" or "upcoming" are field filters); a request for a topic that names no type of note is the topic in query, with no types; also available: path_prefix (a folder, e.g. "Projects/"), title_contains, sort_by (title|file_mtime|indexed_at, or a field of the type), sort_order, limit.
 - How a field is filtered depends on its kind, given after its name in the vocabulary. Any other operator finds nothing:
   - enum: eq, ne, one_of.
   - string: contains, eq, ne, one_of.
@@ -47,7 +47,7 @@ const SCHEMA_BEFORE_THE_MAP = {
         fields: { type: 'object' },
         path_prefix: { type: 'string' },
         path_dir: { type: 'string' },
-        sort_by: { type: 'string', enum: ['title', 'file_mtime', 'indexed_at', 'created_at', 'inlink_count', 'outlink_count', 'unresolved_link_count'] },
+        sort_by: { type: 'string', description: 'Any field, such as "due" (notes without it come last), or title, file_mtime, indexed_at, created_at, inlink_count, outlink_count, unresolved_link_count.' },
         sort_order: { type: 'string', enum: ['asc', 'desc'] },
         limit: { type: 'number' },
         offset: { type: 'number' },
@@ -75,6 +75,7 @@ const SCHEMA_BEFORE_THE_MAP = {
     date_field: { type: 'string', description: 'Calendar date field to plot by (e.g. "due"). Required when kind is "calendar".' },
     end_date_field: { type: 'string', description: 'Calendar only, optional: the date field where each item ends. An item with both dates shows on every day from its date_field date to this one.' },
     pin: { type: 'boolean', description: 'Pin the card to the canvas immediately. Only when the user explicitly asked to pin.' },
+    replace: { type: 'boolean', description: 'Take the place of the card you showed just before in this answer. Use it to correct or narrow that card, not to show a second set of notes.' },
   },
 } as const;
 
@@ -116,8 +117,8 @@ describe('with the vault map at its defaults', () => {
   it('the present-viz schema is the schema from before the map', () => {
     expect(PRESENT_VIZ_SCHEMA).toEqual(SCHEMA_BEFORE_THE_MAP);
     expect(presentVizSchema(OLDER_ENGINE)).toEqual(SCHEMA_BEFORE_THE_MAP);
-    // The interpreter's is that one without `pin`, and with a sort by any field (#890).
-    const { pin: _pin, ...props } = SCHEMA_BEFORE_THE_MAP.properties;
+    // The interpreter's is that one without `pin` and `replace`, and with a sort by any field (#890).
+    const { pin: _pin, replace: _replace, ...props } = SCHEMA_BEFORE_THE_MAP.properties;
     const sort_by = { type: 'string', description: 'title, file_mtime, indexed_at, or a field of the type.' };
     expect(interpretSchema(OLDER_ENGINE)).toEqual({ ...SCHEMA_BEFORE_THE_MAP, properties: { ...props, query: { ...props.query, properties: { ...props.query.properties, sort_by } } } });
   });

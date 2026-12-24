@@ -6,7 +6,7 @@ import { markChangedBy } from './service.js';
 
 /**
  * The Curator's model pass over memories (#554, slice 2): the second half of the owner's "free
- * match, then model" (2026-11-20). The free match (`subject-backfill.ts`) gives a memory the notes
+ * match, then model" (2026-11-20). The free match (`subject-match.ts`) gives a memory the notes
  * its text names in full; the model pass asks a model about the live memories it leaves with none
  * (a first name, a missed one-word company, someone with no note yet), and about the ones whose
  * only subjects are its own, for the names it missed there ("Dana Whitfield is the Acme account

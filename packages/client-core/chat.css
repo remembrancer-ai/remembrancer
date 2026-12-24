@@ -12,4 +12,8 @@
 .vc-tool { font-size: var(--font-ui-smaller); color: var(--text-muted); border-left: 2px solid var(--background-modifier-border); padding-left: var(--size-4-2); }
 .vc-tool-io { white-space: pre-wrap; overflow-x: auto; max-height: 12em; background: var(--background-secondary); padding: var(--size-4-1); border-radius: var(--radius-s); }
 .vc-error { color: var(--text-error); padding: var(--size-4-3); }
-.vc-thinking { display: flex; align-items: center; gap: var(--size-4-2); padding: var(--size-4-2) var(--size-4-3); color: var(--text-muted); font-size: var(--font-ui-small); }
+.vc-unanswered { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2); color: var(--text-muted); font-size: var(--font-ui-small); }
+.vc-unanswered button { height: auto; padding: 4px 10px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: none; box-shadow: none; color: var(--text-normal); font: inherit; cursor: pointer; }
+.vc-unanswered button:hover { background: var(--background-modifier-hover); }
+.vc-messages > .thread { padding: 4px 0 0; }
+.vc-thinking { display: flex; align-items: center; gap: 6px; padding: 0 0 8px; color: var(--text-faint); font-size: 12.5px; }

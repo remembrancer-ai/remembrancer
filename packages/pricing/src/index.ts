@@ -59,6 +59,12 @@ const PRICING: Record<string, ModelPricing> = {
   'accounts/fireworks/models/deepseek-v4-flash': { input: 0.14, output: 0.28, cacheWrite: 0.14, cacheRead: 0.028 },
   'accounts/fireworks/models/deepseek-v4-flash-0731': { input: 0.14, output: 0.28, cacheWrite: 0.14, cacheRead: 0.028 },
   'xiaomi/mimo-v2.5': { input: 0.14, output: 0.28, cacheWrite: 0.14, cacheRead: 0.0028 },
+  // The V2.5 pair left OpenRouter's catalog by 2026-11-29; its rows stay for notes and usage
+  // that still name it. V2.6 took its place at the same rates (listed 2026-12-23).
+  'xiaomi/mimo-v2.6-flash': { input: 0.14, output: 0.28, cacheWrite: 0.14, cacheRead: 0.0028 },
+  'xiaomi/mimo-v2.6-pro': { input: 0.435, output: 0.87, cacheWrite: 0.435, cacheRead: 0.0036 },
+  // The same model as Fireworks's minimax-m3, at the same rates (listed 2026-12-23).
+  'minimax/minimax-m3': { input: 0.3, output: 1.2, cacheWrite: 0.3, cacheRead: 0.06 },
   // Google Gemini API, July 2026 list prices (cacheRead = cached-input rate).
   'gemini-2.5-flash': { input: 0.3, output: 2.5, cacheWrite: 0.3, cacheRead: 0.03 },
   // OpenAI API standard tier, verified at developers.openai.com/api/docs/pricing

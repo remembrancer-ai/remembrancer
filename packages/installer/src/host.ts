@@ -48,6 +48,8 @@ export interface Host {
   canReach(url: string, timeoutMs: number): Promise<boolean>;
   /** The HTTP status of a GET, or null when nothing answered. The body is discarded. */
   httpStatus(url: string, headers: Record<string, string>, timeoutMs: number): Promise<number | null>;
+  /** The JSON a public address answers a GET with, or null when it gives none. */
+  readJson(url: string, timeoutMs: number): Promise<unknown>;
   pathExists(path: string): Promise<boolean>;
   inspectDirectory(path: string): Promise<DirectoryAccess>;
   /** The path with every symlink resolved. */
@@ -96,6 +98,7 @@ export function createSystemHost(): Host {
     isPortFree,
     canReach,
     httpStatus,
+    readJson,
     pathExists,
     inspectDirectory,
     realPath: path => realpath(path),
@@ -226,6 +229,15 @@ async function httpStatus(url: string, headers: Record<string, string>, timeoutM
     const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
     await response.body?.cancel();
     return response.status;
+  } catch {
+    return null;
+  }
+}
+
+async function readJson(url: string, timeoutMs: number): Promise<unknown> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    return response.ok ? await response.json() : null;
   } catch {
     return null;
   }

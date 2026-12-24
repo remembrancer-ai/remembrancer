@@ -78,7 +78,9 @@ describe('labels and cleanup', () => {
 
   it('serverSortOf uses the query-nodes defaults', () => {
     expect(serverSortOf({})).toEqual({ sort_by: 'title', sort_order: 'asc' });
-    expect(serverSortOf({ sort_by: 'bogus', sort_order: 'desc' })).toEqual({ sort_by: 'title', sort_order: 'desc' });
+    expect(serverSortOf({ sort_by: 7, sort_order: 'desc' })).toEqual({ sort_by: 'title', sort_order: 'desc' });
+    // A field, which Engine sorts the whole result by.
+    expect(serverSortOf({ sort_by: 'due', sort_order: 'desc' })).toEqual({ sort_by: 'due', sort_order: 'desc' });
   });
 
   it('withoutColumnSort drops only the column sort and keeps the same object when there is none', () => {
@@ -103,6 +105,12 @@ describe('labels and cleanup', () => {
     const next = specForTypeChange({ ...base, column_sort: { field: 'status', order: 'asc' } }, 'project');
     expect(next.column_sort).toBeUndefined();
     expect(next.display_fields).toEqual([]);
+  });
+
+  it("a type switch drops the query's sort by a field too, and keeps one by a column", () => {
+    expect(specForTypeChange({ ...base, query: { types: ['task'], sort_by: 'due', sort_order: 'desc' } }, 'project').query).toEqual({ types: ['project'] });
+    expect(specForTypeChange({ ...base, query: { types: ['task'], sort_by: 'file_mtime', sort_order: 'desc' } }, 'project').query)
+      .toEqual({ types: ['project'], sort_by: 'file_mtime', sort_order: 'desc' });
   });
 
   it('a saved board card keeps its column sort, and one without it still parses', () => {

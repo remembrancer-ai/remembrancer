@@ -1,20 +1,26 @@
 import { useEffect, useState } from 'react';
 import { useTool } from '../lib/data.js';
-import { count, factDay } from '../lib/format.js';
+import { count, counted, dayText, factDay } from '../lib/format.js';
+import { usePhone } from '../lib/phone.js';
 import { go, href, usePlace } from '../lib/router.js';
 import { engine } from '../lib/server.js';
+import { say, sayTrouble } from '../lib/toasts.js';
 import type { NodeRow } from '../lib/types.js';
+import { noteHref, openNote } from '../lib/vault.js';
 import { MemoryDetails } from '../memory/details.js';
 import { NewMemory } from '../memory/dialogs.js';
-import { CATEGORIES, sourceText, standing, useSubjectKinds, type Memory } from '../memory/memory.js';
-import { Upkeep } from '../memory/upkeep.js';
+import { CATEGORIES, marks, sourceText, useSubjectKinds, type Memory } from '../memory/memory.js';
+import { TidyUp } from '../memory/tidy-up.js';
 import { Icon } from '../ui/icon.js';
+import { Link } from '../ui/link.js';
 import { NotePicker } from '../ui/note-picker.js';
-import { Button, ButtonLink, Menu, Pill, Shown, Tabs } from '../ui/parts.js';
+import { Head } from '../ui/head.js';
+import { Button, FilterChip, Item, Pill, Popover, Shown, Tabs } from '../ui/parts.js';
 
-type Tab = 'all' | 'upkeep';
-const TABS = [{ id: 'all', label: 'Memories', icon: 'layers' }, { id: 'upkeep', label: 'Upkeep', icon: 'rotate' }] as const;
+type Tab = 'all' | 'tidy-up';
+const TABS = [{ id: 'all', label: 'Memories', icon: 'layers' }, { id: 'tidy-up', label: 'Tidy up', icon: 'sparkles' }] as const;
 const PAGE = 50;
+const FROM = ['owner', 'chat', 'curator', 'claude'];
 
 /** The address keeps what is shown, so a list can be linked to and comes back as it was left. */
 export function listArgs(query: URLSearchParams): Record<string, unknown> {
@@ -33,6 +39,30 @@ export function listArgs(query: URLSearchParams): Record<string, unknown> {
   };
 }
 
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The filters that are on, as the address has them and `listArgs` reads them: a past day leaves the last three out. */
+export function filtersOn(query: URLSearchParams, about?: string): Array<{ key: string; text: string }> {
+  const on = (key: string): string | null => query.get(key);
+  const day = on('on');
+  return [
+    ...(on('about') ? [{ key: 'about', text: `About ${about ?? 'a node'}` }] : []),
+    ...(on('kind') ? [{ key: 'kind', text: capital(on('kind')!) }] : []),
+    ...(on('from') ? [{ key: 'from', text: `From ${on('from') === 'owner' ? 'you' : on('from') === 'chat' ? 'chats' : sourceText(on('from')!)}` }] : []),
+    ...(day ? [{ key: 'on', text: `True on ${dayText(day)}` }] : []),
+    ...(on('q')?.trim() && on('by') === 'text' ? [{ key: 'by', text: 'Exact words' }] : []),
+    ...(!day && on('ask') ? [{ key: 'ask', text: 'Needs your answer' }] : []),
+    ...(!day && on('always') ? [{ key: 'always', text: 'Always shown' }] : []),
+    ...(!day && on('all') ? [{ key: 'all', text: 'With replaced and retired' }] : []),
+  ];
+}
+
+const TICKS = [
+  { key: 'ask', name: 'Needs your answer', note: 'Memories with a question for you' },
+  { key: 'always', name: 'Always shown', note: 'Memories every chat sees' },
+  { key: 'all', name: 'Include replaced and retired', note: '' },
+];
+
 function List() {
   const { query } = usePlace();
   const [typed, setTyped] = useState(query.get('q') ?? '');
@@ -49,61 +79,85 @@ function List() {
   });
   const about = query.get('about');
   const subject = useTool<{ nodes: NodeRow[] }>(engine, 'query-nodes', about ? { node_ids: [about], limit: 1 } : null);
+  const aboutTitle = subject.data?.nodes[0]?.title ?? undefined;
   const read = useTool<{ memories: Memory[]; total: number }>(engine, 'list-memories', { ...listArgs(query), limit });
   const id = Number(query.get('id')) || null;
   const show = (memory: number | null): void => go(href('memory', { ...Object.fromEntries(query), id: memory === null ? undefined : String(memory) }), { replace: id !== null });
-  const from = query.get('from');
-  const kind = query.get('kind');
   const day = query.get('on') ?? '';
+  const on = filtersOn(query, aboutTitle);
+  const phone = usePhone();
   return (
     <div className="wa-split">
       <div className="is-body">
         <div className="wa-bar">
-          <input className="wa-input wa-spring" type="search" aria-label="Search memories" placeholder="Search what is remembered" value={typed} onChange={(event) => setTyped(event.target.value)} />
-          {typed && <Tabs label="Search by" value={query.get('by') === 'text' ? 'text' : 'meaning'} onChange={(by) => change({ by })} tabs={[{ id: 'meaning', label: 'By meaning' }, { id: 'text', label: 'By text' }]} />}
-          <Button icon="user" look={about ? 'outline' : 'ghost'} onClick={() => (about ? change({ about: undefined }) : setPicking(true))}>{about ? <>About {subject.data?.nodes[0]?.title ?? 'a note'}<Icon name="close" size={13} /></> : 'About…'}</Button>
-          <Menu label="Kind" button={kind ?? 'Any kind'} items={[{ label: 'Any kind', checked: !kind, run: () => change({ kind: undefined }) }, ...CATEGORIES.map((name) => ({ label: name, checked: kind === name, run: () => change({ kind: name }) }))]} />
-          <Menu label="Source" button={from ? sourceText(from) : 'Any source'} items={[{ label: 'Any source', checked: !from, run: () => change({ from: undefined }) }, ...['owner', 'chat', 'curator', 'claude'].map((name) => ({ label: sourceText(name), checked: from === name, run: () => change({ from: name }) }))]} />
-          <label className="wa-inline" title="What was known, and held true, on a day"><span className="wa-dim">As of</span><input className="wa-input" type="date" aria-label="What held on this day" value={day} onChange={(event) => change({ on: event.target.value || undefined })} /></label>
-          {!day && <Button pressed={query.get('ask') === '1'} title="What only you can settle" onClick={() => change({ ask: query.get('ask') ? undefined : '1' })}>To settle</Button>}
-          {!day && <Button pressed={query.get('always') === '1'} title="What every chat sees, whatever is asked" onClick={() => change({ always: query.get('always') ? undefined : '1' })}>Always shown</Button>}
-          {!day && <Button pressed={query.get('all') === '1'} onClick={() => change({ all: query.get('all') ? undefined : '1' })}>Replaced ones too</Button>}
+          <label className="wa-bar-search"><Icon name="search" /><input className="wa-input" type="search" aria-label="Search memories" placeholder="Search memories" value={typed} onChange={(event) => setTyped(event.target.value)} /></label>
+          <Popover button="Filter" label="Filter memories" icon="filter" badge={on.length}>{(close) => (
+            <>
+              <div className="wa-filters">
+                <span>About</span><Button look="outline" caret onClick={() => { close(); setPicking(true); }}>{about ? aboutTitle ?? 'A node' : 'Any person or project'}</Button>
+                <label htmlFor="memory-kind">Category</label><select id="memory-kind" className="wa-select" value={query.get('kind') ?? ''} onChange={(event) => change({ kind: event.target.value || undefined })}><option value="">Any category</option>{CATEGORIES.map((name) => <option key={name} value={name}>{capital(name)}</option>)}</select>
+                <label htmlFor="memory-from">Source</label><select id="memory-from" className="wa-select" value={query.get('from') ?? ''} onChange={(event) => change({ from: event.target.value || undefined })}><option value="">Any source</option>{FROM.map((name) => <option key={name} value={name}>{sourceText(name)}</option>)}</select>
+                <label htmlFor="memory-on">True on</label><input id="memory-on" className="wa-input" type="date" value={day} onChange={(event) => change({ on: event.target.value || undefined })} />
+                <span>Search by</span><Tabs label="Search by" value={query.get('by') === 'text' ? 'text' : 'meaning'} onChange={(by) => change({ by: by === 'text' ? by : undefined })} tabs={[{ id: 'meaning', label: 'Meaning' }, { id: 'text', label: 'Exact words' }]} />
+              </div>
+              <div className="wa-filter-ticks">{TICKS.map(({ key, name, note }) => (
+                <label key={key} className="wa-check"><input type="checkbox" disabled={day !== ''} checked={day === '' && query.get(key) === '1'} onChange={(event) => change({ [key]: event.target.checked ? '1' : undefined })} /><span>{name}{note && <span className="wa-note">{note}</span>}</span></label>
+              ))}</div>
+              <div className="wa-filter-foot"><Button disabled={on.length === 0} onClick={() => change({ about: undefined, kind: undefined, from: undefined, on: undefined, by: undefined, ask: undefined, always: undefined, all: undefined })}>Clear all</Button><Button look={phone ? 'primary' : 'outline'} onClick={close}>{phone && read.data ? `Show ${counted(read.data.total, 'memory', 'memories')}` : 'Done'}</Button></div>
+            </>
+          )}</Popover>
+          {!phone && on.map(({ key, text }) => <FilterChip key={key} onRemove={() => change({ [key]: undefined })}>{text}</FilterChip>)}
+          {!phone && <span className="wa-spring" />}{!phone && read.data && <span className="wa-dim">{counted(read.data.total, 'memory', 'memories')}</span>}
         </div>
-        <Shown read={read} empty={(data) => data.memories.length === 0 && (asked || about || kind || from || day || query.get('ask') || query.get('always') ? 'No memory fits that.' : 'Nothing is remembered yet. Chat keeps what you ask it to, and the Curator collects facts from your notes at night.')}>{(data) => (
+        <Shown read={read} empty={(data) => data.memories.length === 0 && (asked || on.length > 0 ? 'No memories match.' : 'No memories yet. Chats save what you ask them to, and the Curator collects facts from your notes at night.')}>{(data) => (
           <>
-            <div className="wa-scroll-x"><table className="wa-table is-rows"><thead><tr><th>Memory</th><th>About</th><th>True from</th><th>Source</th><th>State</th></tr></thead><tbody>
-              {data.memories.map((memory) => {
-                const state = standing(memory);
-                return (
-                  <tr key={memory.id} className={memory.id === id ? 'is-on' : ''} onClick={() => show(memory.id)}>
-                    <td><button type="button" className="wa-plain" onClick={(event) => { event.stopPropagation(); show(memory.id); }}>{memory.content}</button></td>
-                    <td className="wa-dim">{(memory.subjects ?? []).map((entry) => entry.title ?? entry.name).join(', ') || '—'}</td>
-                    <td className="wa-dim is-short">{factDay(memory.valid_at ?? memory.created_at)}</td><td className="wa-dim is-short">{sourceText(memory.source)}</td><td><Pill tone={state.tone}>{state.text}</Pill></td>
-                  </tr>
-                );
-              })}
-            </tbody></table></div>
-            <div className="wa-actions is-start wa-hits-foot"><span className="wa-dim">{count(data.memories.length)} of {count(data.total)}</span>{data.memories.length < data.total && limit < 200 && <Button look="outline" disabled={read.busy} onClick={() => setLimit(Math.min(200, limit * 2))}>{read.busy ? 'Reading…' : 'Show more'}</Button>}
-              {data.total > 200 && limit >= 200 && <span className="wa-dim">Search or narrow it down to see the rest.</span>}</div>
+            {phone ? data.memories.map((memory) => {
+              const said = marks(memory);
+              return <Item key={memory.id} title={memory.content} onClick={() => show(memory.id)}>{said.filter((mark) => mark.tone).map((mark) => <Pill key={mark.text} tone={mark.tone}>{mark.text}</Pill>)}
+                <span>{[(memory.subjects ?? []).map((entry) => entry.title ?? entry.name).join(', '), factDay(memory.valid_at ?? memory.created_at), ...said.filter((mark) => !mark.tone).map((mark) => mark.text.toLowerCase())].filter(Boolean).join(' · ')}</span></Item>;
+            }) : <div className="wa-scroll-x"><table className="wa-table is-rows"><thead><tr><th>Memory</th><th>About</th><th>True from</th><th>Source</th></tr></thead><tbody>
+              {data.memories.map((memory) => (
+                <tr key={memory.id} className={memory.id === id ? 'is-on' : ''} onClick={() => show(memory.id)}>
+                  <td><div className="wa-memory"><button type="button" className="wa-plain" onClick={(event) => { event.stopPropagation(); show(memory.id); }}>{memory.content}</button>{marks(memory).map((mark) => <Pill key={mark.text} tone={mark.tone}>{mark.text}</Pill>)}</div></td>
+                  <td className="wa-dim">{(memory.subjects ?? []).length === 0 ? '—' : (memory.subjects ?? []).map((entry, i) => <span key={`${entry.node_id}:${entry.name}`}>{i > 0 && ', '}{entry.node_id ? <Link className="wa-link" to={noteHref({ nodeId: entry.node_id })} onClick={(event) => event.stopPropagation()}>{entry.title ?? entry.name}</Link> : entry.name}</span>)}</td>
+                  <td className="wa-dim is-short">{factDay(memory.valid_at ?? memory.created_at)}</td><td className="wa-dim is-short">{sourceText(memory.source)}</td>
+                </tr>
+              ))}
+            </tbody></table></div>}
+            {data.memories.length < data.total && <div className="wa-actions is-start wa-hits-foot">{limit < 200 ? <><Button look="outline" disabled={read.busy} onClick={() => setLimit(Math.min(200, limit * 2))}>{read.busy ? 'Reading…' : 'Show more'}</Button><span className="wa-dim">{count(data.memories.length)} of {count(data.total)}</span></> : <span className="wa-dim">The first {count(data.memories.length)} are shown. Search or filter to see others.</span>}</div>}
           </>
         )}</Shown>
       </div>
-      {id !== null && <aside className="is-side" aria-label="Memory"><MemoryDetails key={id} id={id} onShow={show} onClose={() => show(null)} /></aside>}
-      {picking && <NotePicker title="Whose memories?" placeholder="A person, company or project" kinds={kinds} onPick={(note) => { setPicking(false); change({ about: note.id }); }} onClose={() => setPicking(false)} />}
+      {id !== null && <aside className="is-side is-over" aria-label="Memory"><MemoryDetails key={id} id={id} onShow={show} onClose={() => show(null)} /></aside>}
+      {picking && <NotePicker title="Memories about…" placeholder="A person, company or project" kinds={kinds} onPick={(note) => { setPicking(false); change({ about: note.id }); }} onClose={() => setPicking(false)} />}
     </div>
   );
 }
 
+/** Settings/Memories.md: every memory in one node, brought up to date and opened. */
+async function openAllInOne(): Promise<void> {
+  const { data } = await engine.run<{ file_path: string; node_id: string | null }>('refresh-memory-note', {});
+  say(`${data.file_path} is up to date. Edits you make there change the memories.`);
+  openNote(data.node_id ? { nodeId: data.node_id } : { title: 'Memories' });
+}
+
 export default function MemoryPage() {
   const { parts } = usePlace();
-  const tab: Tab = parts[1] === 'upkeep' ? parts[1] : 'all';
+  // Its address before the page had this name.
+  const tab: Tab = parts[1] === 'tidy-up' || parts[1] === 'upkeep' ? 'tidy-up' : 'all';
   const [adding, setAdding] = useState(false);
+  const phone = usePhone();
   return (
     <div className="wa-page is-full">
-      <header className="wa-head"><h1>Memory</h1><span className="wa-dim">Facts with dates. An old one is replaced, not erased</span><span className="wa-spring" />
-        <Tabs label="Memory" value={tab} tabs={TABS} onChange={(next) => go(next === 'all' ? href('memory') : href('memory', next))} />
-        <ButtonLink icon="sliders" label="Memory settings" to={href('settings', 'memory')} /><Button icon="plus" look="primary" onClick={() => setAdding(true)}>New</Button></header>
-      {tab === 'all' ? <List /> : <div className="wa-scroll-y"><Upkeep /></div>}
+      {phone && tab === 'tidy-up' ? <Head title="Tidy up" back={{ to: href('memory'), label: 'Memory' }} /> : (
+        <Head title="Memory" note="Facts remembered from your notes and chats" row={phone ? undefined : <Tabs label="Memory" value={tab} tabs={TABS} onChange={(next) => go(next === 'all' ? href('memory') : href('memory', next))} />}
+          more={[
+            ...(phone ? [{ label: 'Tidy up', icon: 'sparkles' as const, run: () => go(href('memory', 'tidy-up')) }] : []),
+            { label: 'Memory settings', icon: 'sliders', run: () => go(href('settings', 'memory')) },
+            { label: 'All memories in one node', icon: 'file', run: () => { openAllInOne().catch(sayTrouble); } },
+          ]} actions={[{ label: phone ? 'New memory' : 'New', icon: 'plus', look: 'primary', run: () => setAdding(true), keep: true }]} />
+      )}
+      {tab === 'all' ? <List /> : <div className="wa-scroll-y"><TidyUp /></div>}
       {adding && <NewMemory onClose={() => setAdding(false)} onMade={(id) => go(href('memory', { id: String(id) }))} />}
     </div>
   );

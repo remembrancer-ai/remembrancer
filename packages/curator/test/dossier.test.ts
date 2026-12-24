@@ -1527,7 +1527,7 @@ describe('dossier sections per kind (#716)', () => {
     expect(Object.fromEntries([...parsed.lists].map(([key, list]) => [key, list.sections.map(s => s.name)]))).toEqual({ person: ['Who'] });
     expect(parsed.issues).toHaveLength(8);
     expect(parsed.issues.join(' ')).toMatch(/"Rules on what to say" \(line 9\) is written by code/);
-    expect(parsed.issues.join(' ')).toMatch(/line 1 comes before any "kind:" line/);
+    expect(parsed.issues.join(' ')).toMatch(/line 1 comes before any type's line/);
     expect(parsed.issues.join(' ')).toMatch(/"Last contact" \(line 4\) is written by code/);
     expect(parsed.issues.join(' ')).toMatch(/line 5 needs a name and what goes in it/);
     expect(parsed.issues.join(' ')).toMatch(/"who" is in "person" twice/);

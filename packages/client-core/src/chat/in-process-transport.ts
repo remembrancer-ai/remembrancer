@@ -1,4 +1,4 @@
-import { runChatStream, chatErrorText, composeSystem, emitVizParts, emitSynthesizedVizParts, stampMemoryEvidence, userTextsOf, guardWebFetch, createFetchAllowance, callBilling, combineBilling, ConversationMemories, type CallBilling, type FetchAllowance, type QuestionAsked, type QuestionMemories, type ToolTiering, type VizDataPart } from '@vault/chat-core';
+import { runChatStream, chatErrorText, composeSystem, emitVizParts, emitSynthesizedVizParts, stampMemoryEvidence, userTextsOf, guardWebFetch, createFetchAllowance, callBilling, ConversationMemories, type CallBilling, type FetchAllowance, type QuestionAsked, type QuestionMemories, type ToolTiering, type VizDataPart } from '@vault/chat-core';
 import type { ChatTransport, LanguageModel, LanguageModelUsage, ToolSet, UIMessage, UIMessageChunk } from 'ai';
 import type { ModelCatalogEntry } from '@vault/settings-registry';
 
@@ -16,10 +16,11 @@ export interface TransportDeps {
   memoriesFor?: (asked: QuestionAsked) => Promise<QuestionMemories>;
   /** Last say over the turn's tools, as for asking the owner before a change. */
   guardTools?: (tools: ToolSet, abortSignal: AbortSignal | undefined) => ToolSet;
-  /** Fires once per finished turn with the provider-reported usage — the
-   *  spend-ledger hook. Errors in the callback are the callback's problem;
+  /** Fires as each of a turn's model calls finishes, with the usage the provider
+   *  reported: the spend-ledger hook. Stopping the turn or closing the page then loses
+   *  only the call under way. Errors in the callback are the callback's problem;
    *  keep it fire-and-forget. */
-  onUsage?: (info: { totalUsage: LanguageModelUsage; longestPromptTokens: number; latencyMs: number; conversationId?: string | undefined; entry: ModelCatalogEntry; billing: CallBilling }) => void;
+  onUsage?: (info: { usage: LanguageModelUsage; latencyMs: number; conversationId?: string | undefined; entry: ModelCatalogEntry; billing: CallBilling }) => void;
 }
 
 /** How many conversations' state one transport keeps. */
@@ -57,7 +58,6 @@ export class InProcessChatTransport implements ChatTransport<UIMessage> {
   async sendMessages(
     options: Parameters<ChatTransport<UIMessage>['sendMessages']>[0],
   ): Promise<ReadableStream<UIMessageChunk>> {
-    const t0 = Date.now();
     const { model, maxSteps, entry } = await this.deps.turn();
     const { fetches: allowance, memories } = this.conversation(options.chatId ?? 'unknown');
     const [contextBlock, messages] = await Promise.all([
@@ -87,6 +87,7 @@ export class InProcessChatTransport implements ChatTransport<UIMessage> {
     }
     const fetched = guardWebFetch(stamped, allowance);
     const guarded = this.deps.guardTools?.(fetched, options.abortSignal) ?? fetched;
+    let since = Date.now();
     return runChatStream({
       model,
       system,
@@ -96,15 +97,12 @@ export class InProcessChatTransport implements ChatTransport<UIMessage> {
       maxSteps,
       abortSignal: options.abortSignal,
       onStepFinish: (step, writer) => {
+        const latencyMs = Date.now() - since;
+        since = Date.now();
+        this.deps.onUsage?.({ usage: step.usage, latencyMs, conversationId: options.chatId, entry, billing: callBilling(step) });
         const w = writer as unknown as { write(p: VizDataPart): void };
         emitVizParts(w, step.toolResults, () => {}); // agent auto-pin no-ops (parity with web chat.ts); manual pin → current board is in ChatPane.handlePin
         emitSynthesizedVizParts(w, step.toolResults);
-      },
-      onStreamFinish: ({ steps, totalUsage }) => {
-        // Each step is its own provider call: its charge and id ride on the step.
-        const billing = combineBilling(steps.map(callBilling));
-        const longestPromptTokens = Math.max(0, ...steps.map((step) => step.usage?.inputTokens ?? 0));
-        this.deps.onUsage?.({ totalUsage, longestPromptTokens, latencyMs: Date.now() - t0, conversationId: options.chatId, entry, billing });
       },
       onError: chatErrorText,
     });

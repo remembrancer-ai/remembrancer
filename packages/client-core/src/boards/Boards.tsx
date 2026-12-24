@@ -126,7 +126,7 @@ export const OTHER_VIEW_PRESETS: readonly ViewPreset[] = [
 
 /** Views that need a target or an argument first: the + menu opens the composer on that tool. */
 const COMPOSER_VIEW_PRESETS: ReadonlyArray<{ tool: ComposerTool; label: string; icon: IconName }> = [
-  { tool: 'get-node', label: 'One note', icon: 'b-file' },
+  { tool: 'get-node', label: 'One node', icon: 'b-file' },
 ];
 
 const VIEW_KIND_ICON: Record<string, IconName> = {
@@ -1053,7 +1053,7 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
                 aria-label="board switcher"
                 aria-haspopup="menu"
                 aria-expanded={boardMenuOpen}
-                title={board ? `${board.name}${offNoteSelected ? ' (not linked to this note)' : ''}` : 'Choose a board'}
+                title={board ? `${board.name}${offNoteSelected ? ' (not linked to this node)' : ''}` : 'Choose a board'}
                 onClick={() => setBoardMenuOpen((v) => !v)}
               >
                 <Icon name="b-boards" />
@@ -1062,7 +1062,7 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
               </button>
               {boardMenuOpen && (
                 <div className="vb-menu vb-board-menu" role="menu" aria-label="Boards">
-                  <div className="vb-menu-title">{docScope ? (docNodeId ? 'Boards on this note' : 'No active note') : 'Boards'}</div>
+                  <div className="vb-menu-title">{docScope ? (docNodeId ? 'Boards linked to this node' : 'No active note') : 'Boards'}</div>
                   {boardList.map((s) => (
                     <button key={s.id} type="button" role="menuitemradio" aria-checked={s.id === selectedId} data-board-id={s.id} className="vb-board-item" onClick={() => selectBoard(s.id)}>
                       <span className="vb-menu-label">{s.name}</span>
@@ -1079,7 +1079,7 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
                   <div className="vb-menu-sep" />
                   <button type="button" role="menuitem" className="vb-menu-new" onClick={() => startCreate()}><Icon name="b-plus" />New board…</button>
                   {docNodeId && chooseBoard && (
-                    <button type="button" role="menuitem" className="vb-menu-link-existing" onClick={() => void linkExistingBoard()}><Icon name="b-link" />Link a board to this note…</button>
+                    <button type="button" role="menuitem" className="vb-menu-link-existing" onClick={() => void linkExistingBoard()}><Icon name="b-link" />Link a board to this node…</button>
                   )}
                   {chooseBoard && <button type="button" role="menuitem" className="vb-menu-all" onClick={() => void openAllBoards()}><Icon name="b-boards" />Show all boards…</button>}
                 </div>
@@ -1094,7 +1094,7 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
                 className={`vb-icon-btn vb-follow${follow ? ' on' : ''}`}
                 aria-label="follow active note's board"
                 aria-pressed={follow}
-                title={follow ? "Following the active note's boards — click to freeze" : 'Frozen — click to follow the active note'}
+                title={follow ? "Following the active note's boards. Click to stay on this one." : 'Staying on this board. Click to follow the active note.'}
                 onClick={() => void toggleFollow()}
               ><Icon name="b-eye" /></button>
             )}
@@ -1114,7 +1114,7 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
                 {board && <button type="button" role="menuitem" className="vb-menu-rename" onClick={() => { setMenuOpen(false); startRename(); }}><Icon name="b-pencil" />Rename board</button>}
                 {board && docNodeId && (
                   <button type="button" role="menuitem" className="vb-menu-link" onClick={() => { setMenuOpen(false); void toggleLink(); }}>
-                    <Icon name={linkedToActive ? 'b-unlink' : 'b-link'} />{linkedToActive ? 'Unlink from this note' : 'Link to this note'}
+                    <Icon name={linkedToActive ? 'b-unlink' : 'b-link'} />{linkedToActive ? 'Unlink from this node' : 'Link to this node'}
                   </button>
                 )}
                 {selectedId && <button type="button" role="menuitem" className="vb-refresh" onClick={() => { setMenuOpen(false); void refreshBoard(); }}><Icon name="b-refresh" />Refresh</button>}
@@ -1209,7 +1209,7 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
 
       {error && <div className="vb-error" role="alert">{error}</div>}
       {!follow && (
-        <div className="vb-frozen-banner">Frozen — not following the active note · click the eye to resume</div>
+        <div className="vb-frozen-banner">Staying on this board. Click the eye to follow the active note again.</div>
       )}
       {undo && <UndoBanner slot={undo} busy={undoBusy} onUndo={() => void undoAction()} onDismiss={dismissUndo} />}
       {interpret && composer && (composer.mode === 'create' || composerScope) && (
@@ -1236,7 +1236,7 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
         {board ? (
           view ? renderView() : (
             <div className="vb-empty">
-              <div className="vb-empty-msg">&ldquo;{board.name}&rdquo; has no views yet — pick one:</div>
+              <div className="vb-empty-msg">&ldquo;{board.name}&rdquo; has no views yet. Choose one:</div>
               <ViewChooser
                 onPick={(spec) => void addView(spec)}
                 onCompose={interpret ? (tool) => openDescribe(tool) : undefined}
@@ -1246,7 +1246,7 @@ export function Boards({ client, onOpenPreview, docScope, chooseBoard, interpret
           )
         ) : (
           <div className="vb-empty">
-            <div className="vb-empty-msg">{docScope && docNodeId ? 'No board linked to this note yet — start one with a view:' : 'No board selected'}</div>
+            <div className="vb-empty-msg">{docScope && docNodeId ? 'No board is linked to this node yet. Choose a view to start one:' : 'No board selected'}</div>
             <ViewChooser
               onPick={(spec) => void addView(spec)}
               onCompose={interpret ? (tool) => openDescribe(tool) : undefined}

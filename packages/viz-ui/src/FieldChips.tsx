@@ -31,6 +31,10 @@ export interface FieldChipsProps {
   /** Listed in "+ filter" ahead of the type's fields (#617). */
   extraAddOptions?: FilterAddOption[];
   onAddExtra?: (key: string) => void;
+  /** Fields to offer by name, with no menu to open first: a phone's sheet has the room. */
+  offered?: readonly string[];
+  /** The add button's words. */
+  addLabel?: string;
 }
 
 // ---- per-widget editors ----
@@ -39,7 +43,7 @@ const OP_LABEL: Record<FilterOp, string> = {
   any_of: "is any of", is: "is", is_not: "is not", range: "is between", contains: "contains", has: "has", set: "is set", empty: "is empty",
 };
 /** "is not" leaves out notes with no value, as Engine reads it: say so, since it isn't obvious. */
-const OP_HINT: Partial<Record<FilterOp, string>> = { is_not: "Notes with nothing in this field are left out too" };
+const OP_HINT: Partial<Record<FilterOp, string>> = { is_not: "Nodes where this field is empty are left out too" };
 
 /** How the row compares: a menu of every comparison the field can hold (#890). */
 function OpSelect({ field, chip, onSet }: { field: SchemaField; chip: FilterChip; onSet: (state: Record<string, unknown>) => void }) {
@@ -159,7 +163,7 @@ function DayBound({ label, value, onChange }: { label: "from" | "to" | "day"; va
 
   return (
     <span className="fchip-bound">
-      <select aria-label={`${label}: kind of day`} value={kind} onChange={(e) => pick(e.target.value as BoundKind)}>
+      <select aria-label={`${label}: which day`} value={kind} onChange={(e) => pick(e.target.value as BoundKind)}>
         <option value="date">date</option>
         <option value="today">today</option>
         <option value="ahead">days from today</option>
@@ -364,7 +368,7 @@ function LinkEditor({
         pick…
       </button>
       <button
-        title="Links to notes whose name contains some text"
+        title="Links to nodes whose name contains this text"
         onClick={() => onSet({ exists: null, target: null, contains: "" })}
       >
         name…
@@ -435,6 +439,8 @@ export function FieldChips({
   onRemoveFragment,
   extraAddOptions = [],
   onAddExtra,
+  offered = [],
+  addLabel = "+ filter",
 }: FieldChipsProps) {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuWrapRef = useRef<HTMLSpanElement>(null);
@@ -475,6 +481,10 @@ export function FieldChips({
         );
       })}
 
+      {offered.flatMap((name) => addableFields.filter((f) => f.name === name)).map((f) => (
+        <button key={`offer:${f.name}`} type="button" className="fchip-offer" onClick={() => handlePickField(f.name)}><span className="fname">{f.name}</span><span className="fchip-offer-any">Any {filterWidgetForField(f) === "date" ? "date" : f.name}</span></button>
+      ))}
+
       {/* + filter affordance */}
       {extraAddOptions.length + addableFields.length > 0 && (
         <span className="fchip-add-wrap" ref={addMenuWrapRef}>
@@ -482,7 +492,7 @@ export function FieldChips({
             className="fchip-add-btn"
             onClick={() => setAddMenuOpen((v) => !v)}
           >
-            + filter
+            {addLabel}
           </button>
           {addMenuOpen && (
             <div className="fchip-add-menu" role="menu">
@@ -499,7 +509,7 @@ export function FieldChips({
               {extraAddOptions.length > 0 && addableFields.length > 0 && (
                 <div className="fchip-add-sep" role="separator" />
               )}
-              {addableFields.map((f) => (
+              {addableFields.filter((f) => !offered.includes(f.name)).map((f) => (
                 <button
                   key={f.name}
                   role="menuitem"

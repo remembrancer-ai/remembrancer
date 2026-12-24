@@ -34,7 +34,7 @@ class PriceModal extends Modal {
     contentEl.createEl('h3', { text: `Price for ${this.modelName}` });
     contentEl.createEl('p', {
       text: 'This model has no list price. Enter its price in US dollars per million tokens, or '
-        + "add it without one. Curator's daily budget won't use a model with no price.",
+        + "add it without one. Curator can't use a model without a price while it has a daily limit.",
     });
     const field = (label: string, placeholder: string): HTMLInputElement => {
       const row = contentEl.createDiv({ cls: 've-price-row' });

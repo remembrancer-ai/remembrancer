@@ -46,7 +46,7 @@ package map; this file keeps the critical client boundaries in context.
   completed day, #841, in `src/tasks/task-writer.ts` and nowhere else) is applied here by
   importing the function Engine applies it with, from `@vault/contract`. Never write a second copy of an Engine rule
   in the plugin: add the rule to the contract package and have Engine use it too.
-- `data.json` also holds the plugin's last read of Engine's vault map, type key, task kind's
+- `data.json` also holds the plugin's last read of Engine's vault map, type key, task type's
   schema and types with their fields (`src/engine/last-known.ts`), so the vault's own names are in use before
   Engine answers and while it can't be reached. It is a copy: replaced whenever a read
   lands, dropped when the Engine address changes, never edited or treated as settings.

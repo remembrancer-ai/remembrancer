@@ -159,10 +159,10 @@ describe('the planned map', () => {
     expect(map.status.task).toMatchObject({ field: 'state', from: 'starter', active: ['open', 'in-progress'], done: ['done'] });
     expect(map.folders).toEqual({ wiki_dir: 'Wikis', topic_dir: 'Topics' });
     expect(map.off).toEqual([
-      'No meeting kind: project wikis draw on no meeting notes.',
-      'No person kind: project wikis list no people.',
-      'No company kind: project wikis list no companies.',
-      'No daily-note kind: search ranks no note as a daily note.',
+      'No meeting type: project wikis draw on no meeting notes.',
+      'No person type: project wikis list no people.',
+      'No company type: project wikis list no companies.',
+      'No daily-note type: search ranks no note as a daily note.',
       'Projects have no status field: Curator counts every project as active, and wikis show no project status.',
       'No date field: nothing reads a meeting\'s or note\'s date from a field.',
       'No people field: project wikis list no people linked from notes.',
@@ -178,13 +178,13 @@ describe('the planned map', () => {
     const text = renderVaultMap(map);
     expect(text).toContain('  projects: project\n    status field: none');
     expect(text).toContain('  tasks: action (a new type)\n    status field: state (a new field); active: open, in-progress; done: done;');
-    expect(text).toContain('  Curator\'s journal: note (a new kind; Curator creates it when it first writes)');
+    expect(text).toContain('  Curator\'s journal: note (a new type; Curator creates it when it first writes)');
     expect(text).toContain('  daily notes: none');
-    expect(text).toContain('Off, because of a none:\n  No meeting kind');
+    expect(text).toContain('Off, because of a none:\n  No meeting type');
     expect(text).toContain('  fields: due date: due; date: none; people: none; company: none; priority: none; scheduled date: none');
   });
 
-  it('designates the notes\' daily-note kind, found by name (#572)', () => {
+  it('designates the notes\' daily-note type, found by name (#572)', () => {
     expect(detectDailyNoteType(['project', 'Daily Notes', 'daily-note'])).toBe('daily-note');
     for (const name of ['Daily Notes', 'daily', 'Daily_Note', 'dailies', 'daily journal']) {
       expect(detectDailyNoteType(['project', name]), name).toBe(name);
@@ -196,14 +196,14 @@ describe('the planned map', () => {
     const withDaily = { ...structure, analysis: { proposal: { schemas: [{ name: 'project' }, { name: 'Daily Notes' }] } } } as unknown as StructurePlan;
     const map = buildVaultMap(VAULT, withDaily, CURATOR);
     expect(map.kinds.dailyNote).toEqual({ type: 'Daily Notes', from: 'vault' });
-    expect(map.off).not.toContain('No daily-note kind: search ranks no note as a daily note.');
+    expect(map.off).not.toContain('No daily-note type: search ranks no note as a daily note.');
     expect(renderVaultMap(map)).toContain('  daily notes: Daily Notes');
     expect(vaultMapSettings(map)).toContainEqual({ setting: 'vault.dailyNoteType', value: 'Daily Notes' });
     // A starter type is never a daily-note kind, and none is written as null.
     expect(vaultMapSettings(buildVaultMap(VAULT, structure, CURATOR))).toContainEqual({ setting: 'vault.dailyNoteType', value: null });
   });
 
-  it('designates no journal kind and sets no topic folder without Curator', () => {
+  it('designates no journal type and sets no topic folder without Curator', () => {
     const map = buildVaultMap(VAULT, structure, null);
 
     expect(map.kinds.journal).toEqual({ type: null, from: null });

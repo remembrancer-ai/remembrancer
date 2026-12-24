@@ -27,7 +27,7 @@ Run interactively, the installer is a guided walk-through:
   [Quick setup](#quick-setup)), or **Choose everything**.
 - Each step opens with a **step map** (`●━━━●━━━◉───○`) showing where you are, a heading,
   and one or two plain sentences on what the step is for. Setup has eight steps: check this
-  computer, choose your notes folder, sort your notes into kinds, connect AI services, set
+  computer, choose your notes folder, sort your notes into types, connect AI services, set
   up Curator, choose AI models, back up your notes, and review the plan. Once you approve,
   installing has its own map: save the configuration, back up, start Engine, organize your
   notes, apply settings, start Curator, check everything works, and finish.
@@ -56,12 +56,12 @@ opened on this computer, most recent first, read from Obsidian's `obsidian.json`
 `$XDG_CONFIG_HOME/obsidian` or `~/.config/obsidian`, or the same file in a Flatpak or Snap
 install); "Somewhere else" asks for a folder. A typed folder that does not exist yet can be
 created: the installer asks first, then whether to start it empty or with sample notes, all
-made up: a tidy sample (about 120 notes of a small studio, each with its kind, to see search
+made up: a tidy sample (about 120 notes of a small studio, each with its type, to see search
 and wikis work) or a messy one (about 150 notes exported from three apps, none sorted, to try
 the sorting on); see `examples/README.md`. The tidy sample's dates are moved by whole weeks
 as it is copied, so it is up to date on the day you install. That new folder is the one thing
 `plan` can create. A folder with no
-Markdown files plans with every kind none. With `--answers`, the folder must already exist,
+Markdown files plans with every type none. With `--answers`, the folder must already exist,
 unless `vault.sample` asks for a new one. It then asks where Engine's settings notes, wiki pages, and
 Curator's topic notes should go, offering `Settings/`, `Wikis/`, and `Topics/` (or another
 name, saying why, when the vault already has a folder of that name or left it out). It
@@ -80,7 +80,7 @@ prints:
   model cache go in the data directory instead (`DB_PATH`, `EMBEDDER_MODELS_DIR`).
 - **Structure:** the types and fields that adoption would create, from one of four
   sources: a frontmatter field, folders, both (the field wins; folders fill the gaps), or
-  none; and the vocabulary map: which type holds each kind of note, each status field and
+  none; and the vocabulary map: which type holds each type of note, each status field and
   what its values mean, and what each "none" turns off. See
   [Structure planning](#structure-planning).
 - **Provider keys, Models, and Curator:** each key and how it was checked, the model for
@@ -88,7 +88,7 @@ prints:
   [Providers and models](#providers-and-models).
 - **Review:** interactively, the plan in short first, in about a dozen lines: how many
   notes get a type and under which key (and whether a key is added to them), that Engine
-  rewrites the top of each note it changes, the kinds and status fields designated and
+  rewrites the top of each note it changes, the types and status fields designated and
   what each none turns off (and, next to the task status field, when List views show no
   checkbox because it has no done or open value), the types and fields created beyond
   the notes' own (only those you picked), where the backup goes, which services run in
@@ -115,12 +115,12 @@ else takes the default a headless run takes, and each step says in one line what
 - **Folder:** top-level template folders are left out; Engine's settings, wiki pages, and
   topic notes go in `Settings/`, `Wikis/`, and `Topics/`.
 - **Notes:** the map detected from the notes ([Structure planning](#structure-planning))
-  is shown with no question. Kinds, status lines, and the other field names are what the
-  notes have, and none where they have nothing; no kind is created. One default differs
-  from a headless run: when no line in the notes says what kind they are, they stay
-  without kinds instead of being sorted by their top-level folders, which would write a
-  kind into every note there. Tags are taken as in a headless run: a note whose `#tag`
-  names a usual kind gets that kind.
+  is shown with no question. Types, status lines, and the other field names are what the
+  notes have, and none where they have nothing; no type is created. One default differs
+  from a headless run: when no line in the notes says what type they are, they stay
+  without types instead of being sorted by their top-level folders, which would write a
+  type into every note there. Tags are taken as in a headless run: a note whose `#tag`
+  names a usual type gets that type.
 - **Keys:** "Which AI service do you have a key for?" offers Anthropic, Fireworks,
   OpenRouter, and OpenAI, then "More than one…" (tick each service, Gemini, Deepgram, and
   Exa among them) and "None for now". Each key is asked as in the full step: from this
@@ -130,11 +130,11 @@ else takes the default a headless run takes, and each step says in one line what
   create kept current; the balanced preset, with the first image reader the keys allow;
   and a copy of the Markdown notes.
 
-Only what no default settles interrupts: kind names that differ only by case, a type line
+Only what no default settles interrupts: type names that differ only by case, a type line
 the Analyzer refuses, a usual folder the vault already has (or leaves out), a failed check
 of this computer (`install` stops), and a key the provider refuses (asked again).
 
-The review is the full one. Declining to install offers **Adjust the kinds of notes**: the
+The review is the full one. Declining to install offers **Adjust the note types**: the
 notes step's questions and map, then the review and the approval again. To choose every
 other answer, run the installer again and pick Choose everything; keys are never saved, so
 nothing carries over. Headless runs (`--answers`) never see the choice and are unchanged.
@@ -161,41 +161,41 @@ The structure stage runs [the analyzer](../engine/README.md#analyzer) on the
 chosen type source and then settles the points below. Interactively it first settles
 every one of them as a headless run with no structure answers would (`detectStructure`)
 and opens with **one screen** that states the result in plain words, from your own notes:
-the line (or folders) that says what kind a note is; the kinds found, with their note
-counts (the longest lists end with "and N more"); which kinds Remembrancer treats as projects,
+the line (or folders) that says what type a note is; the types found, with their note
+counts (the longest lists end with "and N more"); which types Remembrancer treats as projects,
 tasks, meetings, people, and companies, each with what Remembrancer does with it or, for none,
 what is off; the status line of projects and of tasks and what its values mean; the other
-lines Remembrancer reads; Curator's journal kind; and the folders chosen in the step before.
+lines Remembrancer reads; Curator's journal type; and the folders chosen in the step before.
 **Looks good** takes all of it. **Adjust** asks the questions below, each starting from
 what was detected, then shows the screen again. Only two things interrupt before the
-screen, since no default can answer them: kind names that differ only by case, and how
+screen, since no default can answer them: type names that differ only by case, and how
 notes are typed when the Analyzer refuses the detected type field or folders (then the
 type source and the refused question are asked, and the rest still takes its default).
 A headless run has no screen and answers the questions from the answers file.
 
-- **Takes #tags as kinds** (#650). After the type line and folders are chosen, the tags on
-  notes the type line leaves without a kind are offered (at most 20, most notes first, each
-  on at least two notes): "Which tags say what kind of note it is?" A tag naming a usual
-  kind (meeting, project, task, person, book…) or a kind the notes already have starts
+- **Takes #tags as types** (#650). After the type line and folders are chosen, the tags on
+  notes the type line leaves without a type are offered (at most 20, most notes first, each
+  on at least two notes): "Which tags say what type of note it is?" A tag naming a usual
+  type (meeting, project, task, person, book…) or a type the notes already have starts
   ticked, and a run that takes the defaults (headless, quick setup) takes those; `#todo`
-  or `#important` start unticked. A ticked tag's kind is the tag in the singular, or the
-  kind it names whatever its case. A note gets the kind of every ticked tag it carries,
+  or `#important` start unticked. A ticked tag's type is the tag in the singular, or the
+  type it names whatever its case. A note gets the type of every ticked tag it carries,
   ahead of its folder, and the tag stays in the note. Typed by tags alone, the plan's
   source is `tags`.
 - **Resolves type names that differ only by case** (`Meeting` and `meeting`) by asking
   which name they share, and lets you rename, merge, or drop any proposed type. Dropping
   every proposed type leaves the notes without types.
-- **Designates the kinds.** Engine's project tooling, wikis, and Curator look for
-  projects, tasks, meetings, people, and companies. Each kind is detected by its type's
+- **Designates the types.** Engine's project tooling, wikis, and Curator look for
+  projects, tasks, meetings, people, and companies. Each type is detected by its type's
   name and follows your renames; with no such type it is **none**, and what depends on it
   is off (the review says what). Each can be changed to another type, to none, or to a
-  new (starter) type under any name you give. Nothing is created for a kind unless you
+  new (starter) type under any name you give. Nothing is created for a type unless you
   ask: a default install creates no `project` type. A new type whose name differs from
   an existing type only by case uses that type instead.
 - **Designates the status fields**, separately for projects and for tasks. Each starts
   from a text field named like a status (`status`, `state`, `stage`, `phase`), preferring
-  one the kind's type has; the type then claims it. With none found it is none: the
-  kind's status lists stay empty (Curator counts every project as active; wikis cannot
+  one the type's type has; the type then claims it. With none found it is none: the
+  type's status lists stay empty (Curator counts every project as active; wikis cannot
   tell open tasks from finished ones). A new status field (an enum of `open`,
   `in-progress`, `blocked`, `backlog`, `done`, `dropped`) is added only when chosen; a new
   type you asked for starts with one. For each status field it asks which values mean
@@ -208,27 +208,27 @@ A headless run has no screen and answers the questions from the answers file.
   `participants`; `company`, `organization`, `org`; `priority`, `prio`; `scheduled`,
   `scheduled date`, `do date`; ignoring case, spaces, `_` and `-`), or none. A new type's
   own fields count as present. A field the notes lack is none, so Engine does not report
-  its default name as missing from the vault. With a task kind, it also designates the
+  its default name as missing from the vault. With a task type, it also designates the
   task tools' three lines (#844): a task's project (`taskProjectField`: `project`,
   `projects`, `parent project`, `parent`), what it waits on (`taskBlockedByField`:
   `blocked by`, `depends on`, `dependencies`) and the day it was done (`taskCompletedField`:
   `completed`, `completed date`, `completed on`, `date completed`, `completion date`,
   `done date`). A new task type comes with a `project`, a `blocked by` (links to tasks) and a
   `completed` (a date) line, so a vault that starts empty gets working task tools. With no
-  task kind they are none and not asked about.
-- **Designates the journal kind**: the kind of the notes Curator's monthly journal writes.
+  task type they are none and not asked about.
+- **Designates the journal type**: the type of the notes Curator's monthly journal writes.
   A type named `note` (in any case) is offered first, else a new `note`. Interactively it
   is on the notes step's screen (asked under Adjust, before Curator is chosen); headless,
-  the Curator step asks it, only when Curator is installed. A new kind is not created by
+  the Curator step asks it, only when Curator is installed. A new type is not created by
   the install: Curator creates it when it first writes its journal. Without Curator, the
-  journal kind is none.
+  journal type is none.
 - **Resolves fields that need review.** A field whose values have more than one shape
   (the screen says "used in more than one way") stays unmanaged by default: its values
   are preserved as they are, and Remembrancer does not check or sort them. It can instead be stored
   as text, or in its most common shape (such as a list of links), each offered only when
   the analyzer finds that every value converts under Engine's rules. The choice is
   part of the plan, so the field is created and claimed like any other.
-- **Makes the type field Engine's type key.** The frontmatter field that says what kind
+- **Makes the type field Engine's type key.** The frontmatter field that says what type
   of note each one is becomes the key Engine reads and writes types in (`VAULT_TYPE_KEY`
   in `engine.env`), so notes keep `type: meeting` or `kind: meeting` and get no second
   `types` key. With folders or starter types only, the key is Engine's default, `types`.
@@ -236,12 +236,12 @@ A headless run has no screen and answers the questions from the answers file.
 
 A new type has only optional fields with no defaults: projects `due`, `people involved`,
 `company`; tasks `due`, `project`; meetings `project`, `people involved`, `date`; people
-`company`; plus its kind's status field. It reuses a field of the same name your notes
+`company`; plus its type's status field. It reuses a field of the same name your notes
 already have, and skips a field whose shape in your notes needs review.
 
 The settings stage writes the map to Engine's `vault` settings domain (`Settings/Vault.md`,
 see [the vault map](../settings-registry/README.md#the-vault-map-vault-domain)): the
-five kinds and the journal kind, both status fields with their active, done, blocked,
+five types and the journal type, both status fields with their active, done, blocked,
 backlog, and dropped lists, the tick values for tasks (taken from the task statuses; with no
 done or no usable open value none is written, and the review says a List view shows no task
 checkbox), the
@@ -352,7 +352,7 @@ headless run follows the same flow:
 | Field | Question | When omitted |
 | --- | --- | --- |
 | `vault.path` | Which folder becomes the vault. It must exist, unless `vault.sample` asks for a new one | Required |
-| `vault.sample` | Create `vault.path`, which must not exist yet: `empty`; `tidy` with the tidy sample (about 120 made-up notes of a small studio, each with its kind); or `messy` with the messy one (about 150 made-up notes exported from three apps, none sorted). See `examples/README.md` | Not created |
+| `vault.sample` | Create `vault.path`, which must not exist yet: `empty`; `tidy` with the tidy sample (about 120 made-up notes of a small studio, each with its type); or `messy` with the messy one (about 150 made-up notes exported from three apps, none sorted). See `examples/README.md` | Not created |
 | `vault.exclude` | Folders to leave out | The interactive preselection: top-level template folders |
 | `vault.settings_dir` | Folder for Engine's settings notes (`VAULT_SETTINGS_DIR`). It must not be inside a left-out folder or be another existing folder; `Settings` shares an existing `Settings/` | `Settings`, or `Vault Settings` when `Settings/` already exists or is left out |
 | `vault.wiki_dir` | Folder for wiki pages and Curator's journal (the map's `wikiDir`). `Wikis` shares an existing folder. It must not be inside a left-out folder, be another existing folder, or overlap the settings folder | `Wikis`, or `Vault Wikis` when `Wikis/` already exists, is left out, or overlaps the settings folder |
@@ -360,15 +360,15 @@ headless run follows the same flow:
 | `structure.source` | `field`, `folders`, `both`, or `none` | `field` when a conventional key (`types`, `type`, `kind`, `entity`) exists, else `folders` when there are folders, else `none` |
 | `structure.type_field` | The exact frontmatter key; it becomes Engine's type key (`VAULT_TYPE_KEY`). A key Engine writes in its own notes (such as `source` or `model`), or a field the plan may add itself (`status`, `due`, `date`, `project`, `company`, `people involved`), is refused, as is a field some note holds a mapping or nested list in, which Engine could not keep as types | The top-ranked candidate |
 | `structure.folder_rules` | `{ directory, type }` rules; `type: null` leaves a folder untyped | Every top-level folder, named in the singular |
-| `structure.tag_rules` | `{ tag, type }` rules (`tag` without the `#`; `type: null` leaves it out). A note the type line leaves without a kind gets the kind of every ruled tag it carries, inline or in its `tags` property, ahead of its folder; a nested tag counts under its parents. The tag stays in the note | The tags offered that name a usual kind (meeting, project, task, person, company, contact, book, recipe, journal, article, idea, event, call, interview, course, movie, trip, goal) or a kind the notes already have, named in the singular or as that kind |
+| `structure.tag_rules` | `{ tag, type }` rules (`tag` without the `#`; `type: null` leaves it out). A note the type line leaves without a type gets the type of every ruled tag it carries, inline or in its `tags` property, ahead of its folder; a nested tag counts under its parents. The tag stays in the note | The tags offered that name a usual type (meeting, project, task, person, company, contact, book, recipe, journal, article, idea, event, call, interview, course, movie, trip, goal) or a type the notes already have, named in the singular or as that type |
 | `structure.type_renames` | Proposed type name → new name, or `null` to drop it. With `source: both`, notes of a dropped field type inside a typed folder take that folder's type. Required to merge names that differ only by case | No renames |
-| `structure.roles` | Kind (`project`, `task`, `meeting`, `person`, `company`) → a proposed type, `{ "starter": "<name>" }` for a new type under that name, or `null` for none. The kind's own name (`"project": "project"`) with no such proposed type also asks for a new type, as before. Two kinds cannot share one new type | Detected by name, else none |
+| `structure.roles` | Type (`project`, `task`, `meeting`, `person`, `company`) → a proposed type, `{ "starter": "<name>" }` for a new type under that name, or `null` for none. The type's own name (`"project": "project"`) with no such proposed type also asks for a new type, as before. Two types cannot share one new type | Detected by name, else none |
 | `structure.status_fields` | `project` and `task` → a text field the notes have, `{ "starter": "<name>" }` for a new status field, or `null` for none. A new field cannot take the name of a field your notes use for other values, of a new type's other fields, or of the type key | A text field named like a status; a new type starts with a new `status` field; else none |
 | `structure.active_statuses` | Project status values that mean active. When the project status field is an enum (including a new one), each must be one of its values | Values such as `open`, `active`, or `in-progress` |
 | `structure.status_groups` | Other project status values: `{ done, blocked, backlog, ignored }` lists. None may be active; with an enum field each must be one of its values | Detected by name (`done`, `complete`; `blocked`, `waiting`; `backlog`, `someday`; `dropped`, `cancelled`) |
 | `structure.task_active_statuses` | Task status values that mean open; the same rules as for projects | As for projects |
 | `structure.task_status_groups` | Other task status values, as for projects | As for projects |
-| `structure.fields` | `due`, `date`, `people`, `company`, `priority`, `scheduled`, and with a task kind `taskProject`, `taskBlockedBy`, `taskCompleted` → a field the notes have (or a new type adds), or `null` for none. Naming a task line with no task kind is refused | Found by name, else none |
+| `structure.fields` | `due`, `date`, `people`, `company`, `priority`, `scheduled`, and with a task type `taskProject`, `taskBlockedBy`, `taskCompleted` → a field the notes have (or a new type adds), or `null` for none. Naming a task line with no task type is refused | Found by name, else none |
 | `structure.review_fields` | A field that needs review → `unmanaged`, `text`, or `dominant` (its most common shape). `text` and `dominant` must be shapes every value converts to | Every such field stays unmanaged |
 | `structure.remove_type_field` | Accepted for older answers files and ignored: the type field is the type key, so there is nothing to remove | `false` |
 | `providers.<provider>` | A key, as `env:NAME`, for `anthropic`, `fireworks`, `openrouter`, `openai`, `gemini`, `deepgram`, or `exa`. Literal keys are rejected. The entries given stand for the interactive tick-list (`providers`), which has no field of its own | No key |
@@ -381,7 +381,7 @@ headless run follows the same flow:
 | `curator.sweep_at` | Daily sweep time, `HH:MM` | `05:00` |
 | `curator.tz` | IANA time zone for the sweep and the cap | This machine's time zone |
 | `curator.wiki_mode` | What the sweep does with wikis you create: `live`, `dry-run`, or `off` | `live` |
-| `curator.journal_type` | The kind of Curator's journal notes: a type the notes have, or a new name Curator creates when it first writes. It must not differ from an existing type only by case. Used only when Curator is installed | A type named `note` in any case, else `note` |
+| `curator.journal_type` | The type of Curator's journal notes: a type the notes have, or a new name Curator creates when it first writes. It must not differ from an existing type only by case. Used only when Curator is installed | A type named `note` in any case, else `note` |
 | `extraction.approve` | Turn on paid attachment extraction after adoption | `false` |
 | `obsidian.install_plugin` | In an Obsidian vault, add the Remembrancer plugin, connected, when the install finishes. A plugin folder already there is never replaced headless | `false` |
 | `backup.mode` | `markdown` (the notes), `full` (every file), or `skip` | `markdown` |
@@ -389,7 +389,7 @@ headless run follows the same flow:
 Unknown fields are rejected. Keys are referenced as `env:NAME`, never written into the
 file, and never appear in the plan, its JSON, or the terminal. The answers file is still
 version 1: the designation fields were added beside the older ones, and every older file
-still loads. What it plans by default changed, though: a kind the notes do not have is
+still loads. What it plans by default changed, though: a type the notes do not have is
 none rather than a starter `project`, no `note` type or `status` field is created, the
 folder answers are used even when no folder of the usual name exists, and the other field
 names (`structure.fields`) are found by name or none instead of keeping Engine's
@@ -609,21 +609,21 @@ it, the run prints the full review and stops. After approval it applies the stag
      `remembrancer-curator`), and the installer prints the command that shows each password
      (`sed -n 's/^OAUTH_OWNER_PASSWORD=//p' <data>/engine.env`). An OAuth client must
      use `localhost`, not `127.0.0.1`: the address has to match the issuer.
-   - It says what to try first. When a quarter or more of the notes got no kind, and at
+   - It says what to try first. When a quarter or more of the notes got no type, and at
      least ten, that is sorting them: it gives the count and the request to put to Claude
      Code ("What is still unorganized in my vault?"), which Engine's `cleanup-report`
      answers together with the steps for working through it, and the command that starts
      the same session from Engine's `organize-vault` prompt
      (`/mcp__remembrancer-engine__organize-vault`). It adds that grouping similar notes needs
      the search index when verification did not find it ready, and that `status` shows
-     when it is and then what the notes with no kind have in common. With fewer notes left
+     when it is and then what the notes with no type have in common. With fewer notes left
      over, sorting is one line after the suggestion below; with none, or when the plan
      did not read the notes, it is not mentioned (`src/sorting.ts`).
    - The suggestion follows the vocabulary map: a project wiki
-     when a project kind holds notes and Curator is installed, otherwise a topic wiki,
+     when a project type holds notes and Curator is installed, otherwise a topic wiki,
      and with no Curator a search. It says the designations live in
      `<settings folder>/Vault.md` and can be changed there or by an assistant, and, in an
-     Obsidian vault with no task kind, that the plugin hides its task views.
+     Obsidian vault with no task type, that the plugin hides its task views.
    - It ends with the services' addresses, the guide, and the `status` command. The
      installer does not create a wiki itself, since that spends within Curator's cap.
 
@@ -651,17 +651,17 @@ directory and prints them, changing nothing. It exits 0 when no check failed. It
 one-day Engine token and a read-only Curator token for the checks; on a finished install
 it revokes them afterwards, so no installer token stays valid.
 
-When ten or more notes have no kind, it then lists what they have in common, from
+When ten or more notes have no type, it then lists what they have in common, from
 Engine's `survey-nodes`, with no model call: groups of similar notes, each with its note
 count, the features that set it apart from the other notes ("Label:" lines, a title
 shape, a folder, headings, frontmatter fields) and an example title, then the request
-that starts sorting them (`src/survey-summary.ts`). The survey splits one kind across
+that starts sorting them (`src/survey-summary.ts`). The survey splits one type across
 several groups, by the app it came from, so groups with the same "Label:" lines are one
 row, and so are groups with the same title shape in the same folder. A row names a
 feature when at least 80% of its notes have it and fewer than half of the other notes
 do: a folder or a date field every note has tells the groups apart from nothing. At most
 six rows are listed. The survey reads the search index, so until it has embedded the
-notes, `status` says only how many have no kind.
+notes, `status` says only how many have no type.
 
 ## Undo organizing
 
