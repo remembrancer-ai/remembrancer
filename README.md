@@ -63,45 +63,62 @@ Four rules keep that architecture intact:
 
 ## Quick start
 
-Before you start, you need:
+Remembrancer 0.1 is a beta. In a terminal:
 
-- Linux with systemd, or a Mac with Apple Silicon
-  ([On macOS](packages/installer/README.md#on-macos); Intel Macs are not supported).
-- Node.js 24, the version pinned in [`.nvmrc`](.nvmrc), with npm (on a Mac, the arm64 build).
+```bash
+curl -fsSL https://github.com/remembrancer-ai/remembrancer/releases/latest/download/get-remembrancer.sh | sh
+```
+
+You need:
+
+- Linux on a 64-bit Intel or AMD computer, with systemd and glibc 2.31 or newer (Debian 11,
+  Ubuntu 20.04), or a Mac with Apple Silicon ([On macOS](packages/installer/README.md#on-macos);
+  Intel Macs are not supported).
 - On Linux, sudo, to install the two services (or `--no-sudo` to run the root commands
   yourself). On a Mac the services are launchd agents for your user and need no sudo.
 - An API key for at least one AI provider (Anthropic, Fireworks, OpenRouter, or OpenAI),
   for Curator and chat.
 - About 10 minutes, and 2 GB of free disk.
 
-Then, from a checkout of this repository:
+The command downloads the newest [release](https://github.com/remembrancer-ai/remembrancer/releases),
+which brings its own Node.js, checks its SHA-256, unpacks it to `~/.remembrancer/app` and starts
+the installer.
+
+The installer first checks what would stop an install, such as a port in use, and warns when disk
+space is low. It asks about your Markdown folder, how your notes say what they are, provider
+keys, models, and Curator's budget. It shows one review of everything it would do, and changes
+nothing until you approve it. Then it backs up the folder, starts Engine and Curator as systemd
+services (showing each `sudo` command; on a Mac, as launchd agents that start when you
+log in), gives your notes their types, applies the settings, verifies the result, and writes a
+guide to reaching the services from the internet. It exposes nothing itself.
+
+To look around before using your own notes, type a new folder when it asks and start it with
+the tidy sample: about 120 made-up notes of a small studio, dated up to the day you install.
+
+Afterwards:
+
+- `~/.remembrancer/app/remembrancer status` checks the installation.
+- `~/.remembrancer/app/remembrancer update` replaces it with the newest version.
+- `~/.remembrancer/app/remembrancer undo` reverts what organizing changed in your notes, and
+  `~/.remembrancer/app/remembrancer uninstall` removes the services.
+
+Options for the installer go after `sh -s --`: `… | sh -s -- plan` shows what installing would do,
+changing nothing in your notes or on the system, and
+`… | sh -s -- --answers answers.json --yes` installs headlessly.
+
+### From a checkout
+
+To run your own build instead, you need Node.js 24, the version pinned in [`.nvmrc`](.nvmrc),
+with npm (on a Mac, the arm64 build). Then, from a checkout of this repository:
 
 ```bash
 ./install.sh
 ```
 
-It first checks what would stop an install: systemd (launchd on a Mac), the Node.js version (with the command
-to switch when mise, nvm, or fnm is installed), and the ports; it warns when disk space is
-low. It installs
-dependencies and builds in a few minutes, keeping their output in a log that it shows only
-when a step fails, and runs the terminal installer. The installer asks
-about your Markdown folder, how your notes say what they are, provider keys, models, and
-Curator's budget. It shows one review of everything it would do, and changes nothing
-until you approve it. Then it backs up the folder, starts Engine and Curator as systemd
-services (showing each `sudo` command; on a Mac, as launchd agents that start when you
-log in), gives your notes their types, applies the
-settings, verifies the result, and writes a guide to reaching the services from the
-internet. It exposes nothing itself.
-
-To look around before using your own notes, type a new folder when it asks and start it with
-the tidy sample: about 120 made-up notes of a small studio, dated up to the day you install.
-
-- `./install.sh plan` shows what installing would do, changing nothing in your notes or
-  on the system.
-- `./install.sh --answers answers.json --yes` installs headlessly.
-- `./install.sh status` checks an installation later.
-- `./install.sh undo` reverts what organizing changed in your notes, and
-  `./install.sh uninstall` removes the services.
+It checks the Node.js version (with the command to switch when mise, nvm, or fnm is
+installed), installs dependencies and builds in a few minutes, keeping their output in a log
+that it shows only when a step fails, and runs the same installer. It takes the same commands
+and options, apart from `update`: `./install.sh status`, for example.
 
 Every `./install.sh` command first installs dependencies when they are stale and rebuilds
 this checkout. Installed services run from the checkout's build output, so after a
@@ -228,7 +245,7 @@ libraries, a standalone benchmark, and a terminal installer.
 | Package | Responsibility |
 | --- | --- |
 | [`@vault/bench`](packages/bench/README.md) | Sandboxed replay benchmark for comparing candidate chat models against recorded Obsidian turns |
-| [`vault-installer`](packages/installer/README.md) | Terminal installer for Engine and Curator: `plan`, `install`, `status`, `undo`, and `uninstall` (run through `./install.sh`) |
+| [`vault-installer`](packages/installer/README.md) | Terminal installer for Engine and Curator: `plan`, `install`, `status`, `update`, `undo`, and `uninstall` (in a release download, or through `./install.sh`) |
 
 All packages are currently workspace-private except `vault-engine`; package names
 describe ownership boundaries inside this repository, not independent installation

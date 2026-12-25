@@ -805,9 +805,10 @@ fresh Mac runner, and with **draft** ticked puts them in a draft release. To pub
 ## On macOS
 
 Apple Silicon Macs only: Engine's local search model (onnxruntime-node) has no Intel Mac
-build. Install Node.js 24 for arm64, then run `./install.sh` from a checkout, as on Linux.
-An x64 Node.js, which runs under Rosetta on an Apple Silicon Mac, is refused by
-`install.sh` and by preflight. What differs from Linux:
+build. Install with [the one-line command](#the-one-line-command), as on Linux, or run
+`./install.sh` from a checkout with Node.js 24 for arm64. An x64 Node.js, which runs under
+Rosetta on an Apple Silicon Mac, is refused by `install.sh` and by preflight. What differs
+from Linux:
 
 - **launchd agents, no sudo.** Engine and Curator run as launchd agents for you,
   `~/Library/LaunchAgents/remembrancer-engine.plist` and `remembrancer-curator.plist`. They start when
