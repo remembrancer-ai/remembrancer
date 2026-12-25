@@ -233,6 +233,10 @@ function validateCreate(
   if (wikiTitleKey(action.title) === wikiTitleKey(rootTitle)) {
     issues.push(issue('ROOT_TITLE_COLLISION', `Create title collides with wiki root "${rootTitle}".`, { action_index: index, plan_key: action.plan_key }));
   }
+  // The home page's title: the Engine can't save two pages in one file (#976).
+  if (wikiTitleKey(action.title) === wikiTitleKey(`${rootTitle} Wiki`)) {
+    issues.push(issue('ROOT_TITLE_COLLISION', `Create title "${action.title}" is the wiki's home page, which is written separately. Leave this page out, or give it a title of its own.`, { action_index: index, plan_key: action.plan_key }));
+  }
   if (RESERVED_TITLES.has(title.toLowerCase())) issues.push(issue('RESERVED_TITLE', `Create title "${title}" is reserved.`, { action_index: index, plan_key: action.plan_key }));
   if (!THEMED_PAGE_KINDS.has(action.kind)) issues.push(issue('INVALID_KIND', `Create kind "${action.kind}" is invalid.`, { action_index: index, plan_key: action.plan_key }));
 }

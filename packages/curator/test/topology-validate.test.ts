@@ -244,6 +244,16 @@ describe('topology plan validation', () => {
     });
   });
 
+  it('rejects a new page titled as the wiki\'s home page (#976)', () => {
+    const topologyPlan = plan([], [{
+      op: 'create', plan_key: 'overview', title: 'Project atlas Wiki', kind: 'freeform', scope: SCOPE, synthesis_brief: 'Overview.',
+    }]);
+
+    const result = validateTopologyPlan(topologyPlan, wiki([]), 'Project Atlas');
+
+    expect(issueCodes(result)).toEqual(['ROOT_TITLE_COLLISION']);
+  });
+
   it('does not classify a whitespace-invalid title as an Engine root collision', () => {
     // Given: Engine would reject the raw title for whitespace before treating it as the root title.
     const topologyPlan = plan([], [{

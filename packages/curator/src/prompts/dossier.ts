@@ -54,8 +54,9 @@ export function dossierSchema(sections: readonly DossierSectionSpec[], web: Doss
   const line = {
     section: z.enum(names as [string, ...string[]]),
     text: z.string().describe('One fact, one sentence, on one line: no list marker, no date, no source.'),
-    memory_ids: z.array(z.number().int()).optional().describe('The memories the line rests on: the number after "m".'),
-    note_ids: z.array(z.string()).optional().describe('The notes the line rests on: their "n" refs, such as "n3".'),
+    // Required, though either may be empty: a model that may leave them out does (#976).
+    memory_ids: z.array(z.number().int()).describe('The memories the line rests on: the number after "m". Empty when it rests on none.'),
+    note_ids: z.array(z.string()).describe('The notes the line rests on: their "n" refs, such as "n3". Empty when it rests on none.'),
   };
   const day = z.string().optional().describe('The day of this fact as a note you cite writes it out in full, YYYY-MM-DD. Leave it out when no cited note does.');
   if (web === null) return z.toJSONSchema(z.strictObject({ lines: z.array(z.strictObject({ ...line, day })) })) satisfies JsonSchema;
@@ -144,13 +145,19 @@ export function isCalendarDay(text: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
 }
 
+const unique = <T>(items: readonly T[]): T[] => [...new Set(items)];
+const unbracketed = (id: string): string => id.trim().replace(/^\[\s*/, '').replace(/\s*\]$/, '').trim();
+
+/** Refs written into a sentence as the evidence writes them, "[m85] [n1]" or "[m85, n1]", with the
+ *  space before them. A [[link]] or a [link](…) is not one. */
+const REFS_IN_TEXT = /\s*(?<!\[)\[\s*([mnw]\d+(?:\s*[,;]\s*[mnw]\d+)*)\s*\](?![\](])/g;
+
 /**
  * The model's lines, read leniently: on the OpenAI-compatible path the schema only advises, so a
  * line in an unknown section, with no text, or with ids of the wrong shape is kept as far as it
- * can be read and checked by code. Returns null when the output holds no lines array at all.
+ * can be read and checked by code. Sources written into the sentence count, and leave it (#976).
+ * Returns null when the output holds no lines array at all.
  */
-const unbracketed = (id: string): string => id.trim().replace(/^\[\s*/, '').replace(/\s*\]$/, '').trim();
-
 export function parseDossierLines(output: unknown): DossierLineOutput[] | null {
   if (output === null || typeof output !== 'object' || !Array.isArray((output as { lines?: unknown }).lines)) return null;
   return ((output as { lines: unknown[] }).lines).flatMap((raw): DossierLineOutput[] => {
@@ -158,20 +165,22 @@ export function parseDossierLines(output: unknown): DossierLineOutput[] | null {
     const line = raw as Record<string, unknown>;
     const ids = (value: unknown): unknown[] => Array.isArray(value) ? value : value === undefined || value === null ? [] : [value];
     const day = typeof line.day === 'string' ? line.day.trim() : '';
-    const noteRefs = ids(line.note_ids).flatMap(id => typeof id === 'string' && unbracketed(id) !== '' ? [unbracketed(id).toLowerCase()] : []);
+    const text = typeof line.text === 'string' ? line.text : '';
+    const inText = [...text.matchAll(REFS_IN_TEXT)].flatMap(match => match[1]!.split(/[,;]/).map(ref => ref.trim()));
+    const noteRefs = [...ids(line.note_ids), ...inText.filter(ref => !ref.startsWith('m'))].flatMap(id => typeof id === 'string' && unbracketed(id) !== '' ? [unbracketed(id).toLowerCase()] : []);
     // A web ref is a "w" and a number (#745); one given among the notes is read as a web ref.
     const webRefs = [...ids(line.web_ids).flatMap(id => typeof id === 'string' && unbracketed(id) !== '' ? [unbracketed(id).toLowerCase()] : []),
       ...noteRefs.filter(ref => /^w\d+$/.test(ref))];
     return [{
       section: typeof line.section === 'string' ? line.section.trim() : '',
-      text: typeof line.text === 'string' ? line.text : '',
+      text: text.replace(REFS_IN_TEXT, ''),
       // A ref may come back as the evidence writes it, in brackets: "[m12]", "[n3]".
-      memory_ids: ids(line.memory_ids).flatMap(id => {
+      memory_ids: unique([...ids(line.memory_ids), ...inText.filter(ref => ref.startsWith('m'))].flatMap(id => {
         const n = typeof id === 'number' ? id : typeof id === 'string' ? Number(unbracketed(id).replace(/^m/i, '')) : NaN;
         return Number.isSafeInteger(n) && n > 0 ? [n] : [];
-      }),
-      note_ids: noteRefs.filter(ref => !/^w\d+$/.test(ref)),
-      ...(webRefs.length > 0 ? { web_ids: [...new Set(webRefs)] } : {}),
+      })),
+      note_ids: unique(noteRefs.filter(ref => !/^w\d+$/.test(ref))),
+      ...(webRefs.length > 0 ? { web_ids: unique(webRefs) } : {}),
       ...(isCalendarDay(day) ? { day } : {}),
     }];
   });

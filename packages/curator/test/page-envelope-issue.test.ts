@@ -20,6 +20,7 @@ describe('pageEnvelopeIssue', () => {
     ['missing_end_marker', '<<<VAULT_PAGE_V1>>>\nlog_note: \n<<<VAULT_BODY>>>\nBody'],
     ['trailing_text', valid + '\nLet me know if you need changes.'],
     ['marker_in_body', envelope('Body\n<<<VAULT_BODY>>>\nMore')],
+    ['marker_in_body', envelope('Body\n<<<END_VULT_PAGE>>>')],
     ['empty_body', envelope('   ')],
     ['log_note_too_long', envelope('Body', 'x'.repeat(501))],
     ['other', '<<<VAULT_PAGE_V1>>>\nlog_note: \nextra line\n<<<VAULT_BODY>>>\nBody\n<<<END_VAULT_PAGE>>>'],
@@ -32,6 +33,7 @@ describe('pageEnvelopeIssue', () => {
   it('reports no issue exactly when the envelope parses', () => {
     expect(pageEnvelopeIssue(valid)).toBeNull();
     expect(pageEnvelopeIssue(`\n${envelope('Body')}\n`)).toBeNull();
+    expect(pageEnvelopeIssue(valid.replace('END_VAULT_PAGE', 'END_VULT_PAGE'))).toBeNull();
     for (const [, content] of cases) expect(() => parsePageMarkdownOutput(content)).toThrow();
   });
 });

@@ -744,8 +744,10 @@ memory, conversation, organization, reconciliation, and journal models.
 Accepted wiki page synthesis on OpenAI-compatible APIs (including OpenRouter) omits
 API `response_format`: schema mode has produced flattened or heading-only Markdown.
 The page prompt requests a versioned `VAULT_PAGE_V1` envelope containing a one-line
-optional log note and raw Markdown. Curator parses exact framing into the existing
-page object, then validates its schema and Markdown before any wiki writes. This avoids
+optional log note and raw Markdown. Curator parses the framing into the existing
+page object, then validates its schema and Markdown before any wiki writes. A mistyped
+marker still counts (`<<<END_VULT_PAGE>>>`, a missing bracket): low cost models write
+them around whole pages (#976). This avoids
 requiring the model to escape a long narrative as a JSON string. Invalid framing,
 refusals, truncation, and filtered output fail closed with redacted errors and known
 usage retained. Page calls make one attempt, with SDK retries disabled. In a wiki run,

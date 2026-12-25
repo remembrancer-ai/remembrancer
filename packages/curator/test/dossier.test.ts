@@ -308,6 +308,27 @@ describe('dossier prompt and schema (#554)', () => {
       .toEqual([{ section: 'Who', text: 'x', memory_ids: [12, 7], note_ids: ['n3'] }]);
   });
 
+  it('requires a line to say what it rests on (#976)', () => {
+    const web = { section: WEB_SECTION, who: 'Dana Whitfield at Northwind' };
+    for (const schema of [dossierSchema(builtInDossierSections('person')), dossierSchema(builtInDossierSections('person'), web)]) {
+      const { lines } = (schema as { properties: { lines: { items: { required: string[] } } } }).properties;
+      expect(lines.items.required).toEqual(['section', 'text', 'memory_ids', 'note_ids']);
+    }
+  });
+
+  it('takes sources written into the sentence as the line\'s sources, and out of the sentence (#976)', () => {
+    const read = (text: string, ids: object = {}) => parseDossierLines({ lines: [{ section: 'Who', text, ...ids }] })![0]!;
+    // As MiMo-V2.6-Flash wrote them.
+    expect(read('Dana sponsors the ordering work while deciding its budget and dates. [m85] [n1] [n17]'))
+      .toEqual({ section: 'Who', text: 'Dana sponsors the ordering work while deciding its budget and dates.', memory_ids: [85], note_ids: ['n1', 'n17'] });
+    expect(read('Runs Elm Street [m200, n17].', { memory_ids: [200], note_ids: [] }))
+      .toEqual({ section: 'Who', text: 'Runs Elm Street.', memory_ids: [200], note_ids: ['n17'] });
+    expect(read('Listed as chief executive [w2].')).toMatchObject({ text: 'Listed as chief executive.', web_ids: ['w2'] });
+    for (const plain of ['Wrote [[n1]] and [[Mill Road|m2]].', 'Asked for [a quote].', 'Drives an [m3 coupe].', 'Reads  two  spaces.']) {
+      expect(read(plain)).toEqual({ section: 'Who', text: plain, memory_ids: [], note_ids: [] });
+    }
+  });
+
   it('keeps a day only when it is a real calendar day written YYYY-MM-DD, and asks for one only from a note', () => {
     const days = (day: unknown) => parseDossierLines({ lines: [{ section: 'History', text: 'x', note_ids: ['n1'], day }] })![0]!;
     expect(days(' 2026-11-04 ')).toMatchObject({ day: '2026-11-04' });

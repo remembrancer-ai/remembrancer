@@ -59,6 +59,15 @@ describe('page Markdown output transport', () => {
   });
 
   it.each([
+    ['<<<END_VAULT_PAGE>>>', '<<<END_VULT_PAGE>>>'], ['<<<VAULT_BODY>>>', '<<<VAULT_BODY>>'], ['<<<END_VAULT_PAGE>>>', '<<<END_VAULT_PAGE>>'],
+  ])('reads a whole page whose marker %s is mistyped %s, as MiMo-V2.6-Flash does (#976)', async (marker, typed) => {
+    for (const newline of ['\n', '\r\n']) {
+      const { llm } = fixture(frame().replace(marker, typed).replaceAll('\n', newline));
+      expect((await llm.structuredCall(req)).output).toEqual({ body: body.replaceAll('\n', newline), log_note: 'Updated "current state".' });
+    }
+  });
+
+  it.each([
     ['JSON instead', '{"body":"A page."}'],
     ['missing end', frame('A page.').replace('\n<<<END_VAULT_PAGE>>>', '')],
     ['extra prose', 'Here is your page.\n' + frame('A page.')],
@@ -70,6 +79,9 @@ describe('page Markdown output transport', () => {
     ['nested frame', frame(frame('A page.'))],
     ['reserved line in body', frame('A page.\n  <<<VAULT_BODY>>>\nAnother page.')],
     ['multiple frames', frame('A page.') + '\n' + frame('Another page.')],
+    ['a page written twice', frame('A page.') + '\n' + frame('A page.').replace('END_VAULT_PAGE>>>', 'END_VAULT_PAGE>>')],
+    ['a misspelled end marker before the end', frame('A page.\n<<<END_VULT_PAGE>>>')],
+    ['prose after a misspelled end marker', frame('A page.').replace('END_VAULT_PAGE', 'END_VULT_PAGE') + '\nAnd more.'],
   ])('rejects %s once without exposing content', async (_label, content) => {
     const { llm, create } = fixture(content);
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
