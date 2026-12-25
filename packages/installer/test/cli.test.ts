@@ -147,6 +147,17 @@ describe('runCli plan', () => {
     expect(JSON.parse(output.stdout).vault).toBeNull();
   });
 
+  it('says the release\'s version in a release download, and the package\'s in a checkout', async () => {
+    const download = await makeTree({ 'bundle.json': JSON.stringify({ version: '1.2.3', target: 'linux-x64' }) });
+    const [fromDownload, fromCheckout] = [capture(), capture()];
+
+    expect(await runCli(['--version'], fromDownload.io, { ...deps(), repoRoot: download })).toBe(EXIT_OK);
+    expect(await runCli(['--version'], fromCheckout.io, deps())).toBe(EXIT_OK);
+
+    expect(fromDownload.stdout).toBe('1.2.3\n');
+    expect(fromCheckout.stdout).toBe('0.1.0\n');
+  });
+
   it('exits 2 for a bad answers file or no terminal without one', async () => {
     const directory = await makeTree({ 'answers.json': JSON.stringify({ version: 1, vault: { path: '/x', extra: 1 } }) });
     const badAnswers = capture();
@@ -241,7 +252,7 @@ describe('runCli', () => {
 
     expect(await runCli([], help.io, deps())).toBe(EXIT_OK);
     expect(await runCli(['--version'], version.io, deps())).toBe(EXIT_OK);
-    expect(help.stdout).toContain('Usage: vault-installer <plan|install|status|undo|uninstall>');
+    expect(help.stdout).toContain('Usage: vault-installer <plan|install|status|update|undo|uninstall>');
     expect(version.stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
   });
 });
@@ -272,7 +283,11 @@ describe('parseArgs', () => {
     expect(parseArgs(['status', '--data-dir', '~/d'])).toEqual({ command: 'status', dataDir: '~/d' });
   });
 
-  it('parses undo and uninstall, which take a data directory, --yes, and (uninstall) --no-sudo', () => {
+  it('parses update, undo and uninstall, which take a data directory, --yes, and (not undo) --no-sudo', () => {
+    expect(parseArgs(['update'])).toEqual({ command: 'update', yes: false, sudo: true });
+    expect(parseArgs(['update', '--yes', '--no-sudo', '--data-dir', '~/d'])).toEqual({ command: 'update', dataDir: '~/d', yes: true, sudo: false });
+    // The one-line command passes on the options an install was made with.
+    expect(parseArgs(['update', '--answers', 'a.json', '--skip-network-check', '--yes', '--engine-port', '4334'])).toEqual({ command: 'update', yes: true, sudo: true });
     expect(parseArgs(['undo'])).toEqual({ command: 'undo', yes: false });
     expect(parseArgs(['undo', '--yes', '--data-dir', '~/d'])).toEqual({ command: 'undo', dataDir: '~/d', yes: true });
     expect(parseArgs(['uninstall'])).toEqual({ command: 'uninstall', yes: false, sudo: true });
@@ -285,6 +300,8 @@ describe('parseArgs', () => {
     [['undo', '--no-sudo']],
     [['undo', '--answers', 'a.json']],
     [['uninstall', '--data-dir']],
+    [['uninstall', '--answers', 'a.json']],
+    [['update', '--json']],
     [['uninstall', '--yes', '--yes']],
     [['uninstall', '--skip-network-check']],
     [['plan', '--yes']],

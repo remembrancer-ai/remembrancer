@@ -24,8 +24,7 @@ describe('service units', () => {
       'Type=simple',
       'User=sam',
       'WorkingDirectory=/srv/sam/vault-suite-data',
-      'EnvironmentFile=/srv/sam/vault-suite-data/engine.env',
-      'ExecStart=/srv/sam/.local/share/mise/installs/node/24.11.0/bin/node /srv/sam/vault-suite/packages/engine/dist/index.js --transport http --port 3334',
+      'ExecStart=/usr/bin/env /srv/sam/.local/share/mise/installs/node/24.11.0/bin/node --env-file=/srv/sam/vault-suite-data/engine.env /srv/sam/vault-suite/packages/engine/dist/index.js --transport http --port 3334',
       'Restart=on-failure',
       'RestartSec=10',
       'NoNewPrivileges=true',
@@ -43,17 +42,22 @@ describe('service units', () => {
     const unit = renderCuratorUnit({ ...SPEC, unit: 'remembrancer-curator.service', port: 3335 });
 
     expect(unit).toContain('After=network-online.target remembrancer-engine.service\nWants=network-online.target remembrancer-engine.service\n');
-    expect(unit).toContain('EnvironmentFile=/srv/sam/vault-suite-data/curator.env\n');
-    expect(unit).toContain('ExecStart=/srv/sam/.local/share/mise/installs/node/24.11.0/bin/node /srv/sam/vault-suite/packages/curator/dist/server.js\n');
+    expect(unit).toContain('ExecStart=/usr/bin/env /srv/sam/.local/share/mise/installs/node/24.11.0/bin/node --env-file=/srv/sam/vault-suite-data/curator.env /srv/sam/vault-suite/packages/curator/dist/server.js\n');
     expect(unit).toContain('Restart=always\n');
+  });
+
+  it('has systemd itself run or read nothing in a home folder, which SELinux refuses', () => {
+    for (const unit of [renderEngineUnit(SPEC), renderCuratorUnit(SPEC)]) {
+      expect(unit).not.toContain('EnvironmentFile=');
+      expect(unit.match(/^Exec\w+=\S+/gm)).toEqual(['ExecStart=/usr/bin/env']);
+    }
   });
 
   it('escapes specifiers and quotes arguments with spaces', () => {
     const unit = renderEngineUnit({ ...SPEC, repoRoot: '/srv/sam/My Code/100% "suite"', dataDir: '/srv/sam/data 50%', nodePath: '/opt/n$de/node' });
 
     expect(unit).toContain('WorkingDirectory=/srv/sam/data 50%%\n');
-    expect(unit).toContain('EnvironmentFile=/srv/sam/data 50%%/engine.env\n');
-    expect(unit).toContain('ExecStart=/opt/n$$de/node "/srv/sam/My Code/100%% \\"suite\\"/packages/engine/dist/index.js" --transport http');
+    expect(unit).toContain('ExecStart=/usr/bin/env /opt/n$$de/node "--env-file=/srv/sam/data 50%%/engine.env" "/srv/sam/My Code/100%% \\"suite\\"/packages/engine/dist/index.js" --transport http');
   });
 
   it.each([
@@ -61,6 +65,7 @@ describe('service units', () => {
     [{ dataDir: '/data\nExecStartPre=/bin/sh' }],
     [{ dataDir: ' /data' }],
     [{ repoRoot: '/repo\n' }],
+    [{ nodePath: '/opt/node=24/bin/node' }],
   ])('refuses %j', overrides => {
     expect(() => renderEngineUnit({ ...SPEC, ...overrides })).toThrow(UnitError);
   });

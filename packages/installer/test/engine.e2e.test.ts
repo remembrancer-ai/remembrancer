@@ -36,6 +36,12 @@ async function freePort(): Promise<number> {
   });
 }
 
+/** A service's built token command as its source, run with tsx; any other command as it is. */
+function fromSource(args: string[]): string[] {
+  const built = /^(.*\/packages\/(?:engine|curator))\/dist\/(auth\/issue-service-token)\.js$/.exec(args[0] ?? '');
+  return built ? ['--import', 'tsx', `${built[1]}/src/${built[2]}.ts`, ...args.slice(1)] : args;
+}
+
 /**
  * The whole install through adoption against a real Engine, run from source as a child
  * process: its first start, Engine's token script, and MCP over HTTP. The search model is
@@ -74,9 +80,10 @@ async function installWithEngine(files: Record<string, string>, answers: Record<
       env: name => ({ TEST_ANTHROPIC: 'sk-ant-e2e-placeholder', TEST_GEMINI: 'gemini-e2e-placeholder', PATH: process.env.PATH } as Record<string, string | undefined>)[name],
       // The services run as child processes; preflight sees a Linux host with systemd and
       // sudo on any machine, and everything else is real.
+      // The token commands run from source too, so the tests need no Engine or Curator build.
       run: async (command, args, options) => (command === 'systemctl' || command === 'sudo'
         ? { code: 0, stdout: '', stderr: '' }
-        : system.run(command, args, options)),
+        : system.run(command, fromSource(args), options)),
       httpStatus: system.httpStatus,
       pathExists: async path => path === '/run/systemd/system' || (!path.startsWith('/etc/systemd/') && system.pathExists(path)),
     }),

@@ -4,6 +4,7 @@ import { access, cp, mkdir, readdir, readFile, realpath, stat, statfs, writeFile
 import { createServer } from 'node:net';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export interface CommandResult {
   /** Exit code, or null when the command could not be started (for example, not installed). */
@@ -35,9 +36,10 @@ export interface Host {
   run(command: string, args: string[], options?: RunOptions): Promise<CommandResult>;
   /**
    * Run a command attached to the installer's terminal, so it can ask for a password
-   * (sudo). Resolves to its exit code, or null when it could not be started.
+   * (sudo), in `cwd` or the installer's own folder. Resolves to its exit code, or null when
+   * it could not be started.
    */
-  runAttached(command: string, args: string[]): Promise<number | null>;
+  runAttached(command: string, args: string[], options?: { cwd?: string }): Promise<number | null>;
   /** A file's text, or null when it does not exist. */
   readText(path: string): Promise<string | null>;
   /** Memory available to new processes, or null when it cannot be read. */
@@ -50,6 +52,8 @@ export interface Host {
   httpStatus(url: string, headers: Record<string, string>, timeoutMs: number): Promise<number | null>;
   /** The JSON a public address answers a GET with, or null when it gives none. */
   readJson(url: string, timeoutMs: number): Promise<unknown>;
+  /** The text a public address (or a `file:` one) answers a GET with, or null when it gives none. */
+  readPage(url: string, timeoutMs: number): Promise<string | null>;
   pathExists(path: string): Promise<boolean>;
   inspectDirectory(path: string): Promise<DirectoryAccess>;
   /** The path with every symlink resolved. */
@@ -99,6 +103,7 @@ export function createSystemHost(): Host {
     canReach,
     httpStatus,
     readJson,
+    readPage,
     pathExists,
     inspectDirectory,
     realPath: path => realpath(path),
@@ -119,19 +124,21 @@ async function copyRewritten(from: string, to: string, rewrite: (text: string) =
 }
 
 function runCommand(command: string, args: string[], options: RunOptions = {}): Promise<CommandResult> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return new Promise(resolve => {
     execFile(
       command,
       args,
       {
-        timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        timeout: timeoutMs,
         maxBuffer: 64 * 1024 * 1024,
         ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
         ...(options.env !== undefined ? { env: options.env } : {}),
       },
       (error, stdout, stderr) => {
         if (error && typeof error.code !== 'number') {
-          resolve({ code: null, stdout: String(stdout), stderr: String(stderr || error.message) });
+          const why = error.killed ? `stopped after ${timeoutMs / 1000} seconds without finishing` : error.message;
+          resolve({ code: null, stdout: String(stdout), stderr: String(stderr || why) });
           return;
         }
         resolve({ code: error ? (error.code as number) : 0, stdout: String(stdout), stderr: String(stderr) });
@@ -140,9 +147,9 @@ function runCommand(command: string, args: string[], options: RunOptions = {}): 
   });
 }
 
-function runAttached(command: string, args: string[]): Promise<number | null> {
+function runAttached(command: string, args: string[], options: { cwd?: string } = {}): Promise<number | null> {
   return new Promise(resolve => {
-    const child = spawn(command, args, { stdio: 'inherit' });
+    const child = spawn(command, args, { ...options, stdio: 'inherit' });
     child.once('error', () => resolve(null));
     child.once('exit', code => resolve(code));
   });
@@ -229,6 +236,17 @@ async function httpStatus(url: string, headers: Record<string, string>, timeoutM
     const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
     await response.body?.cancel();
     return response.status;
+  } catch {
+    return null;
+  }
+}
+
+async function readPage(url: string, timeoutMs: number): Promise<string | null> {
+  try {
+    // fetch reads no files; a release is tried from a folder before it is published.
+    if (url.startsWith('file:')) return await readFile(fileURLToPath(url), 'utf8');
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    return response.ok ? await response.text() : null;
   } catch {
     return null;
   }

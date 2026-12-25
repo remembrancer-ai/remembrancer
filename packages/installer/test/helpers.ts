@@ -70,6 +70,7 @@ export function fakeHost(overrides: Partial<Host> = {}): Host {
     canReach: async () => true,
     httpStatus: async () => 200,
     readJson: async () => null,
+    readPage: async () => null,
     pathExists: async path => path === '/run/systemd/system' || path.endsWith('/dist/analyzer/cli.js'),
     inspectDirectory: async () => ({ exists: true, directory: true, readable: true, writable: true }),
     realPath: async path => path,
@@ -105,6 +106,7 @@ export function realFilesystemHost(overrides: Partial<Host> = {}): Host {
     canReach: async () => true,
     httpStatus: async () => 200,
     readJson: async () => null,
+    readPage: async () => null,
     // Tests run the Analyzer from source, so the built CLI counts as present.
     pathExists: async path => path === '/run/systemd/system'
       || path.endsWith('/dist/analyzer/cli.js')

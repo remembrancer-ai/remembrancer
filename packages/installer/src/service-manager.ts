@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import type { EnvDialect } from './env-file.js';
 import { shellCommand } from './text.js';
 import { FORMER_SERVICE_UNITS, UNIT_DIR, type ServiceUnits } from './units.js';
 
@@ -35,11 +34,6 @@ export function mcpServerName(unit: string): string {
 /** The service definition's file name, staged and installed. */
 export function serviceFileName(manager: ServiceManager, unit: string): string {
   return manager === 'launchd' ? `${launchdLabel(unit)}.plist` : unit;
-}
-
-/** The env file format the services read: systemd's `EnvironmentFile`, or Node's `--env-file`. */
-export function envDialect(manager: ServiceManager): EnvDialect {
-  return manager === 'launchd' ? 'node' : 'systemd';
 }
 
 /**

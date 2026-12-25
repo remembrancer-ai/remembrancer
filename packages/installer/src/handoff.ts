@@ -2,13 +2,14 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { engineEnvPath, curatorEnvPath, installerEnvPath, replaceFile } from './configure.js';
 import type { Host } from './host.js';
-import { installerCommand } from './layout.js';
+import { installerCommand, readBundle } from './layout.js';
 import {
   buildPlugin,
   FORMER_OBSIDIAN_PLUGIN_ID,
   installObsidianPlugin,
   OBSIDIAN_PLUGIN_ID,
   obsidianPluginDir,
+  pluginBundleBuilt,
   pluginPackageDir,
   pluginUrls,
   type ObsidianPluginOutcome,
@@ -53,9 +54,10 @@ export async function runHandoffStage(deps: HandoffDeps, state: InstallState, pa
   const handoff = state.stages.handoff;
   handoff.completed_at = deps.now().toISOString();
   await saveState(path, state);
+  const download = await readBundle(deps.host, plan.repo_root) !== null;
   const formerPlugin = plan.vault ? obsidianPluginDir(plan.vault.path, FORMER_OBSIDIAN_PLUGIN_ID) : null;
   const beside = formerPlugin !== null && await deps.host.pathExists(formerPlugin) ? formerPlugin : null;
-  deps.prompter.note(connectSomething(plan, handoff.obsidian_plugin, beside).join('\n'), 'Connect something');
+  deps.prompter.note(connectSomething(plan, handoff.obsidian_plugin, beside, download).join('\n'), 'Connect something');
   const status = installerCommand(deps.host, 'status', plan.data_dir);
   // Verification's own search check: anything but a pass means the index is not ready.
   const searchReady = state.stages.verify?.checks.find(check => check.id === 'search')?.status === 'pass';
@@ -95,12 +97,16 @@ async function connectObsidian(deps: HandoffDeps, state: InstallState, path: str
   await saveState(path, state);
 
   const { host, prompter } = deps;
-  // Built every time, never taken as found: a bundle an earlier build left in the checkout
-  // (or one copied in with it) predates any later pull, and nothing in it shows its age.
-  const failure = await withSpinner(prompter, 'Building the Obsidian plugin…', () => buildPlugin(host, plan.repo_root),
-    problem => problem ? 'The Obsidian plugin could not be built.' : 'Built the Obsidian plugin.');
+  const download = await readBundle(host, plan.repo_root) !== null;
+  // A release download comes with the plugin of its own version. In a checkout it is built
+  // every time, never taken as found: a bundle an earlier build left there (or one copied in
+  // with it) predates any later pull, and nothing in it shows its age.
+  const failure = download
+    ? await pluginBundleBuilt(host, plan.repo_root) ? null : 'its files are missing from this download'
+    : await withSpinner(prompter, 'Building the Obsidian plugin…', () => buildPlugin(host, plan.repo_root),
+      problem => problem ? 'The Obsidian plugin could not be built.' : 'Built the Obsidian plugin.');
   if (failure) {
-    prompter.warn(`The Obsidian plugin was not added: its build failed (${failure}).`);
+    prompter.warn(`The Obsidian plugin was not added: ${download ? failure : `its build failed (${failure})`}.`);
     handoff.obsidian_plugin = 'not_built';
     await saveState(path, state);
     return;
@@ -141,13 +147,13 @@ export function ownerPasswordCommand(envFile: string): string {
  * signs in to each service with OAuth at its `localhost` address (the issuer the install
  * configured), with the service's owner password.
  */
-function connectSomething(plan: InstallState['plan'], plugin: ObsidianPluginOutcome | undefined, formerPlugin: string | null): string[] {
+function connectSomething(plan: InstallState['plan'], plugin: ObsidianPluginOutcome | undefined, formerPlugin: string | null, download: boolean): string[] {
   const engine = `http://localhost:${plan.services.engine_port}/mcp`;
   const curator = plan.curator ? `http://localhost:${plan.services.curator_port}/mcp` : null;
   const units = plannedUnits(plan.services);
   const [engineName, curatorName] = [mcpServerName(units.engine), mcpServerName(units.curator)];
   return [
-    ...obsidianLines(plan, plugin, formerPlugin),
+    ...obsidianLines(plan, plugin, formerPlugin, download),
     `In a browser: open http://localhost:${plan.services.engine_port}/app/ on this computer and sign in with ${curator ? 'Engine\'s' : 'the'} owner password, shown below. It has your notes, search, chat, boards${curator ? ', wikis' : ''} and every setting.`,
     '',
     'An AI client on this computer: Claude Code signs in to each service with its owner password. Paste:',
@@ -161,8 +167,11 @@ function connectSomething(plan: InstallState['plan'], plugin: ObsidianPluginOutc
   ];
 }
 
-/** `formerPlugin`: the folder of a plugin added under the former id, which cannot run beside this one. */
-function obsidianLines(plan: InstallState['plan'], plugin: ObsidianPluginOutcome | undefined, formerPlugin: string | null): string[] {
+/**
+ * `formerPlugin`: the folder of a plugin added under the former id, which cannot run beside this
+ * one. `download`: installed from a release download, where nothing can be built.
+ */
+function obsidianLines(plan: InstallState['plan'], plugin: ObsidianPluginOutcome | undefined, formerPlugin: string | null, download: boolean): string[] {
   if (!plan.vault?.obsidian || plugin === undefined) return [];
   const dir = obsidianPluginDir(plan.vault.path);
   const readme = join(pluginPackageDir(plan.repo_root), 'README.md');
@@ -186,6 +195,7 @@ function obsidianLines(plan: InstallState['plan'], plugin: ObsidianPluginOutcome
         '',
       ];
     case 'not_built':
+      if (download) return ['Obsidian: the plugin was not added, because its files are missing from this download. Everything else is installed.', ''];
       return [
         `Obsidian: the plugin could not be built, so it was not added. Run \`npm run build -w vault-obsidian\` in ${plan.repo_root} to see why; ${readme} says how to add it.`,
         '',

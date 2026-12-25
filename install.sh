@@ -140,8 +140,9 @@ if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modu
   || ! node -e 'new (require("better-sqlite3"))(":memory:").close()' > /dev/null 2>&1; then
   echo "▶ Preparing: installing dependencies and building, about 3 minutes (output in $log)"
   # sharp compiles from source (and fails) when the host has a system libvips it
-  # considers new enough; use its prebuilt binary instead.
-  quietly env SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm ci
+  # considers new enough; use its prebuilt binary instead. The search model runs on the
+  # processor, so onnxruntime-node's 300 MB library for graphics cards is left out (Linux).
+  quietly env SHARP_IGNORE_GLOBAL_LIBVIPS=1 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 else
   echo "▶ Preparing: building, about a minute (output in $log)"
 fi

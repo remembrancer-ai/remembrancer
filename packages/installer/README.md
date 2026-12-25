@@ -12,8 +12,10 @@ Markdown to both services running.
 > turns on paid attachment extraction), starts Curator, verifies the result, and hands
 > off: it writes `PUBLIC-ACCESS.md`, offers to add the Obsidian plugin, revokes its own
 > tokens, and shows how to connect an AI client and what to try first. `vault-installer status`
-> runs the same checks at any time. `vault-installer undo` reverts what organizing changed
-> in the notes, and `vault-installer uninstall` removes the services so you can start over.
+> runs the same checks at any time, and `vault-installer update` replaces a
+> [release download](#release-downloads) with the newest version. `vault-installer undo`
+> reverts what organizing changed in the notes, and `vault-installer uninstall` removes the
+> services so you can start over.
 
 ## What it looks like
 
@@ -416,7 +418,8 @@ given). Before that it:
 3. Before a fresh install on the default ports and data directory, stops when port 3334
    or 3335 is in use. A saved install, `--data-dir`, or other ports are left to the
    installer. It warns when the checkout has less than 2 GB free.
-4. Runs `npm ci` (with `SHARP_IGNORE_GLOBAL_LIBVIPS=1`) when dependencies are missing,
+4. Runs `npm ci` (with `SHARP_IGNORE_GLOBAL_LIBVIPS=1`, and `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`
+   to leave out a 300 MB graphics-card library nothing uses) when dependencies are missing,
    older than the lockfile, or built for another Node.js, and builds. It prints one
    "Preparing" line instead of their output, which goes to a temporary log
    (`vault-install.*` in `$TMPDIR`, or `/tmp`). When a step fails it shows the log's
@@ -452,7 +455,15 @@ it, the run prints the full review and stops. After approval it applies the stag
    - `installer/units/remembrancer-engine.service` and `remembrancer-curator.service`, staged for
      `sudo install`. Each runs as you, from the data directory, on the Node.js binary the
      installer runs on, with `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`, and
-     `UMask=0077`.
+     `UMask=0077`. systemd starts `/usr/bin/env`, which starts Node.js: on Fedora and Red Hat,
+     SELinux lets systemd neither run a program in a home folder nor read a file there, and what
+     it starts from `/usr/bin` may do both.
+
+   Node.js reads both env files itself (`node --env-file`). Its reader has no escapes, so the
+   installer quotes each value with a quote it does not contain. A value holding `'`, `` ` ``,
+   and `"` or `\` cannot be written; the installer stops and names the variable, never the
+   value. Edit the files the same way, and quote a value that has a `#`. `NODE_EXTRA_CA_CERTS`
+   does nothing in them, because Node.js reads it earlier: set it in the service definition.
 
    The owner passwords are 43 random characters. The installer never prints them; it ends
    with the command that shows each one, for signing in an OAuth client.
@@ -594,8 +605,8 @@ it, the run prints the full review and stops. After approval it applies the stag
      ([`uninstall`](#uninstall) does this for a plugin the installer added):
 
      ```bash
-     cd <checkout> && VAULT_PATH=<vault> DB_PATH=<Engine database> <node> --import tsx packages/engine/scripts/issue-service-token.ts --name obsidian --revoke
-     cd <checkout> && CURATOR_DB_PATH=<data>/curator.db <node> --import tsx packages/curator/scripts/issue-service-token.ts --name obsidian --revoke
+     cd <checkout> && VAULT_PATH=<vault> DB_PATH=<Engine database> <node> packages/engine/dist/auth/issue-service-token.js --name obsidian --revoke
+     cd <checkout> && CURATOR_DB_PATH=<data>/curator.db <node> packages/curator/dist/auth/issue-service-token.js --name obsidian --revoke
      ```
 
      `PUBLIC-ACCESS.md` shows the first, filled in.
@@ -687,6 +698,110 @@ back: with Engine stopped, `cp -a <data>/installer/backups/<time>/vault/. <vault
 replaces every note changed since the backup, your own edits too, and keeps notes added
 since.
 
+## Release downloads
+
+A release download is one archive with everything an install runs: the build, the Obsidian
+plugin, what they need from npm, the samples, and its own Node.js. Installing from it needs no
+checkout, Node.js, npm or build: unpack it where it should stay (the services run from that
+folder) and run `./remembrancer`, which takes the same commands and options as `./install.sh`.
+
+The installer knows a download by the `bundle.json` in its top folder. It then checks that the
+download is for this computer, copies the plugin instead of building it, and gives the
+release's version for `--version`.
+
+### The one-line command
+
+```bash
+curl -fsSL https://github.com/remembrancer-ai/remembrancer/releases/latest/download/get-remembrancer.sh | sh
+```
+
+`get-remembrancer.sh` downloads the archive for this computer, checks its SHA-256, unpacks it to
+`~/.remembrancer/app` and starts the installer there. It needs `curl` or `wget`, and no `sudo`.
+Options for the installer go after `sh -s --`, as in `… | sh -s -- --answers answers.json --yes`.
+
+- It stops before downloading on a computer no download is made for, and on Linux without systemd.
+- Each release has its own copy, which holds that release's version and SHA-256s, so it installs
+  that release and nothing else.
+- Run again, it starts the same version's installer without downloading. Where another version
+  is installed, it starts [the update](#updating) to its own.
+- After an uninstall the folder stays, and the uninstall says how to remove it.
+
+### Updating
+
+```bash
+~/.remembrancer/app/remembrancer update [--yes] [--no-sudo] [--data-dir <dir>]
+```
+
+`update` looks for a newer release. If there is one it downloads it, says what it is about to do,
+and asks. Without a terminal it needs `--yes`; without that it only says whether there is a newer
+version. Running the one-line command again does the same.
+
+1. The installed version runs the newest release's own `get-remembrancer.sh`, which checks the
+   download and unpacks it to `~/.remembrancer/next`. The rest is done by the newer version
+   (`src/update.ts`), so a release can bring what its own update needs.
+2. It stops Curator and Engine and waits until both have ended. Engine first finishes the search
+   index, which can take a minute or two.
+3. It copies both databases, each beside the original as `….before-update`. It checks for the
+   space before it stops anything.
+4. It renames `app` to `replaced`, and `next` to `app`. The services and macOS's permissions name
+   `~/.remembrancer/app`, so that path never changes.
+5. It starts Engine, then Curator, and waits until each answers.
+6. It gives the Obsidian plugin the installer added its newer files (its settings and tokens stay),
+   removes the older version and the copies, and runs `status`.
+
+**When the newer version does not start**, it puts the older one and the copied databases back and
+starts them. An older version may not be able to read a database a newer one has changed, which is
+why the copies are needed. The databases the newer version used are kept as `….from-<version>`,
+and the closing message says how to remove them. For the same reason it never installs an older
+version over a newer one.
+
+**When it is interrupted** after step 4, or while going back, the folders beside `app` say how far
+it got. The next `update`, or running the one-line command again, carries on from there first.
+
+Updating replaces and deletes folders in `~/.remembrancer`, so the installer refuses a notes folder
+or a data directory in there.
+
+It updates only an installation in `~/.remembrancer/app`. It does not update a checkout, or a
+download unpacked somewhere else, and it refuses when the notes or the data directory are inside
+the folder it replaces. Options that only an install uses, such as `--answers`, are passed over:
+the installation has saved what they chose. It does not change the service definitions: a release that needs
+different ones has to add that to `src/update.ts`.
+
+### Making downloads
+
+These run on the Node.js major version in `.nvmrc`:
+
+```bash
+node scripts/make-bundle.mjs <output folder> [--target linux-x64|darwin-arm64]
+node scripts/check-bundle.mjs <the .tar.gz it made>
+node scripts/make-release.mjs <empty output folder>   # every file of a release
+sh scripts/check-install.sh <that folder>             # only on a computer to throw away
+```
+
+- The version is the one in the root `package.json`.
+- Either archive can be made on either system. `check-bundle.mjs` runs an archive, so it needs the
+  system the archive is for. It runs the installer, both services, their token commands and the
+  search model with no Node.js on `PATH`, installs no service and makes no paid call.
+- Each archive takes the newest release of that Node.js major version. **Updating Node.js on the
+  computer does not change the copy in a download**, so a Node.js security fix reaches people
+  only through a new download.
+- The Linux archive runs on glibc 2.31 or newer (Debian 11, Ubuntu 20.04), not on Alpine.
+
+### Publishing a release
+
+No release is published yet, so the one-line command and `update` find nothing to download yet
+(#534).
+
+The `release` workflow (`.github/workflows/release.yml`) is started by hand in the public
+repository. It makes the downloads, installs, updates and uninstalls each one on a fresh Linux and a
+fresh Mac runner, and with **draft** ticked puts them in a draft release. To publish one:
+
+1. Raise the version in the root `package.json`: a published version cannot be made again.
+2. Run the tests, then the workflow with **draft** ticked.
+3. Read the draft on the Releases page and publish it. **Leave "Set as a pre-release" unticked,
+   for a beta too**, and say "beta" in the title instead. The one-line command downloads from
+   GitHub's latest release, and GitHub never counts a pre-release as the latest.
+
 ## On macOS
 
 Apple Silicon Macs only: Engine's local search model (onnxruntime-node) has no Intel Mac
@@ -710,10 +825,6 @@ An x64 Node.js, which runs under Rosetta on an Apple Silicon Mac, is refused by
 - **Logs** go to `<data>/logs/remembrancer-engine.log` and `remembrancer-curator.log`, since launchd
   keeps no journal. Each time the installer starts or restarts a service, it moves the old
   log to `.log.1`. Nothing rotates a log while its service runs.
-- **Env files** are read by Node (`node --env-file`), since launchd reads none. Node's
-  reader has no escapes, so the installer quotes each value with a quote it does not
-  contain. A value holding `'`, `` ` ``, and `"` or `\` cannot be written; the installer
-  stops and names the variable, never the value. Edit `engine.env` the same way.
 - **Restarts.** launchd starts a service again after it exits with an error
   (`KeepAlive` with `SuccessfulExit` false), after 10 seconds for Engine and 5 for
   Curator. A service that exits cleanly stays stopped until you log in again or run

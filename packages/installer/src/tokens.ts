@@ -17,6 +17,11 @@ export const WEB_APP_CURATOR_TOKEN = { name: 'web-app', ttlDays: 36500, scope: '
 const BEARER = /Authorization: Bearer ([0-9a-f]{64})\b/;
 const BUSY = /SQLITE_BUSY|database is locked/i;
 
+/** A service's own token command as built, from the top folder: a release download has no tsx to run its source. */
+export function tokenScript(service: 'engine' | 'curator'): string {
+  return join('packages', service, 'dist', 'auth', 'issue-service-token.js');
+}
+
 /**
  * Mint an Engine service token with Engine's own script, which writes the token's hash
  * into the database and prints the token once. It runs only after Engine's first start:
@@ -87,12 +92,11 @@ async function runTokenScript(input: {
   retryDelayMs?: number;
 }): Promise<string> {
   const { host } = input;
-  const script = join(input.repoRoot, 'packages', input.service, 'scripts', 'issue-service-token.ts');
+  const script = join(input.repoRoot, tokenScript(input.service));
   const env: Record<string, string> = { PATH: host.env('PATH') ?? '/usr/bin:/bin', HOME: host.homeDir, ...input.env };
   let last = '';
   for (let attempt = 1; attempt <= 5; attempt++) {
-    // `tsx` resolves from the checkout, which is the working directory.
-    const result = await host.run(input.nodePath, ['--import', 'tsx', script, ...input.args], { cwd: input.repoRoot, env, timeoutMs: 60_000 });
+    const result = await host.run(input.nodePath, [script, ...input.args], { cwd: input.repoRoot, env, timeoutMs: 60_000 });
     if (result.code === 0) return result.stdout;
     last = result.stderr.trim() || `exit ${result.code}`;
     // The service holds its database open; the script retries when a write lock is busy.

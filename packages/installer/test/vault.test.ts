@@ -242,10 +242,16 @@ describe('runVaultStage', () => {
     const root = await makeTree({ 'Notes/Note.md': '# Note\n', 'code/docs/Guide.md': '# Guide\n' });
     const checkout = join(root, 'code');
 
-    await expect(plan({ path: checkout }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: This folder is the Remembrancer code checkout/);
-    await expect(plan({ path: join(checkout, 'docs') }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: This folder is inside the Remembrancer code checkout/);
-    await expect(plan({ path: root }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: The Remembrancer code checkout .* is inside this folder/);
+    await expect(plan({ path: checkout }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: This is the folder Remembrancer runs from/);
+    await expect(plan({ path: join(checkout, 'docs') }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: This folder is inside .*, the folder Remembrancer runs from/);
+    await expect(plan({ path: root }, {}, undefined, checkout)).rejects.toThrow(/vault\.path: .*, the folder Remembrancer runs from, is inside this folder/);
     await expect(plan({ path: join(root, 'Notes') }, {}, undefined, checkout)).resolves.toBeDefined();
+  });
+
+  it('rejects a vault where Remembrancer keeps itself, which an update could delete', async () => {
+    const home = await makeTree({ '.remembrancer/next/Note.md': '# Note\n' });
+
+    await expect(plan({ path: join(home, '.remembrancer', 'next') }, { homeDir: home })).rejects.toThrow(/vault\.path: This folder is inside .*\.remembrancer, which Remembrancer keeps for itself/);
   });
 
   it('rejects an exclusion that is not a folder path inside the vault', async () => {
@@ -357,7 +363,7 @@ describe('runVaultStage interactively', () => {
     );
 
     expect(starts).toEqual([undefined, undefined]);
-    expect(rejections).toEqual([expect.stringContaining('is the Remembrancer code checkout')]);
+    expect(rejections).toEqual([expect.stringContaining('This is the folder Remembrancer runs from')]);
     expect(result.path).toBe(join(await realpath(root), 'Notes'));
   });
 
@@ -413,7 +419,7 @@ describe('runVaultStage interactively', () => {
       { repoRoot: checkout },
     );
 
-    expect(rejections).toEqual([expect.stringContaining('inside the Remembrancer code checkout')]);
+    expect(rejections).toEqual([expect.stringContaining('the folder Remembrancer runs from, so it is not a notes folder')]);
     expect(confirms).toEqual([true]);
     expect(await realFilesystemHost().pathExists(join(checkout, 'Notes'))).toBe(false);
     expect(result.path).toBe(join(await realpath(root), 'Vault'));

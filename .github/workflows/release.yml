@@ -1,0 +1,106 @@
+name: release
+# Started by hand only: Actions tab → release → Run workflow. It makes the downloads from the
+# chosen commit and installs each one on a fresh Linux and a fresh Mac runner. With "draft" ticked
+# it then puts them in a draft release, which nobody else sees until it is published by hand
+# on the Releases page. Run the tests first; this does not.
+#
+# Publish it without "Set as a pre-release", a beta too: the one-line command downloads from
+# GitHub's latest release, and GitHub never counts a pre-release as the latest.
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Put the downloads in a draft release
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # Before anything slow: a published version's files never change, so a new release needs
+      # a new version in the root package.json.
+      - name: The version is not published yet
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
+            echo "::error::v$version is already published. Raise the version in the root package.json."
+            exit 1
+          fi
+      - run: npm run lint:repo-safety
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        env:
+          SHARP_IGNORE_GLOBAL_LIBVIPS: '1'
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - run: node scripts/make-release.mjs release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+          # The archives are compressed already.
+          compression-level: 0
+          retention-days: 7
+  check:
+    name: check (${{ matrix.os }})
+    needs: make
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest is Apple Silicon, as the Mac download is.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - name: Try the download
+        run: node scripts/check-bundle.mjs release/remembrancer-*-"$(node -p 'process.platform + "-" + process.arch')".tar.gz
+      - name: Install it, then uninstall it
+        run: sh scripts/check-install.sh release
+  draft:
+    needs: check
+    # Only the public repository: the one-line command downloads from its releases.
+    if: inputs.draft && github.repository == 'remembrancer-ai/remembrancer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "::error::There is already a release or a draft for v$version. Delete the draft on the Releases page, then run this again."
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          For Linux (64-bit Intel and AMD, with systemd) and Apple Silicon Macs. To install, run:
+
+          ```sh
+          curl -fsSL https://github.com/remembrancer-ai/remembrancer/releases/latest/download/get-remembrancer.sh | sh
+          ```
+          NOTES
+          gh release create "v$version" release/* --draft --target "$GITHUB_SHA" --title "Remembrancer $version" --notes-file notes.md

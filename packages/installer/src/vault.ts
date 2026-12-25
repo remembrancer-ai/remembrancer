@@ -2,7 +2,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AnalyzerRunner, DiscoverReport } from './analyzer.js';
 import type { AnswerId } from './answers.js';
 import type { Host } from './host.js';
-import { DEFAULT_SETTINGS_DIR, DEFAULT_TOPIC_DIR, DEFAULT_WIKI_DIR, isWithin, resolveUserPath } from './layout.js';
+import { DEFAULT_SETTINGS_DIR, DEFAULT_TOPIC_DIR, DEFAULT_WIKI_DIR, existingRealPath, isWithin, programFolder, resolveUserPath } from './layout.js';
 import { withSpinner, type Prompter } from './prompter.js';
 import { sampleDatesFor, TIDY_SAMPLE } from './sample.js';
 import { count } from './text.js';
@@ -341,19 +341,24 @@ function homeRelative(path: string, homeDir: string): string {
 }
 
 /**
- * The code checkout the installer runs from is not a notes folder: install.sh is usually run
- * from it, and as a vault (or inside one) its docs and test notes would be indexed as notes.
+ * The folder the installer runs from (a checkout or a release download) is not a notes folder:
+ * install.sh is usually run from it, and as a vault (or inside one) its docs and test notes
+ * would be indexed as notes.
  */
 async function checkoutOverlap(host: Host, vault: string, repoRoot: string): Promise<string | null> {
   const checkout = await existingRealPath(host, repoRoot);
   if (vault === checkout) {
-    return 'This folder is the Remembrancer code checkout, not a notes folder. Choose the folder that holds your notes.';
+    return 'This is the folder Remembrancer runs from, not a notes folder. Choose the folder that holds your notes.';
+  }
+  const program = await existingRealPath(host, programFolder(host.homeDir));
+  if (isWithin(vault, program)) {
+    return `This folder is inside ${program}, which Remembrancer keeps for itself, and updating it can delete what is there. Choose the folder that holds your notes.`;
   }
   if (isWithin(vault, checkout)) {
-    return `This folder is inside the Remembrancer code checkout ${checkout}, not a notes folder. Choose the folder that holds your notes.`;
+    return `This folder is inside ${checkout}, the folder Remembrancer runs from, so it is not a notes folder. Choose the folder that holds your notes.`;
   }
   if (isWithin(checkout, vault)) {
-    return `The Remembrancer code checkout ${checkout} is inside this folder, and Engine would index its documentation and test notes as yours. Choose your notes folder, or move the checkout out of it.`;
+    return `${checkout}, the folder Remembrancer runs from, is inside this folder, and Engine would index the text files in it as your notes. Choose your notes folder, or move ${checkout} out of this one.`;
   }
   return null;
 }
@@ -371,13 +376,6 @@ async function dataDirOverlap(host: Host, vault: string, dataDir: string): Promi
     return `This folder is inside the data directory ${dataDir}; keep the vault and the data directory apart.`;
   }
   return null;
-}
-
-/** `path` with symlinks resolved, for a path whose last parts may not exist yet. */
-async function existingRealPath(host: Host, path: string): Promise<string> {
-  if (await host.pathExists(path)) return host.realPath(path);
-  const parent = dirname(path);
-  return parent === path ? path : join(await existingRealPath(host, parent), basename(path));
 }
 
 async function askExclusions(prompter: Prompter, discovery: DiscoverReport): Promise<string[]> {

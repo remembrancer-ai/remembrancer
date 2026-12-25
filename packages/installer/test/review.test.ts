@@ -343,7 +343,7 @@ describe('buildReview', () => {
       summary.files.find(file => file.path === '/notes/.obsidian/plugins/remembrancer/');
 
     expect(plugin(await review(['anthropic'], { vault: obsidian }))?.purpose)
-      .toMatch(/^only if you agree at the end: the Remembrancer Obsidian plugin .*data\.json \(private\); a plugin already there is not replaced without asking$/);
+      .toMatch(/^only if you agree at the end: the Remembrancer Obsidian plugin, connected .*data\.json \(private\); a plugin already there is not replaced without asking$/);
     expect(plugin(await review(['anthropic'], { vault: obsidian, obsidianPlugin: true }))?.purpose).toMatch(/^the Remembrancer Obsidian plugin/);
     expect(plugin(await review(['anthropic'], { vault: obsidian, obsidianPlugin: false }))).toBeUndefined();
     expect(plugin(await review(['anthropic']))).toBeUndefined();

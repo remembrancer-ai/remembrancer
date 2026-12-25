@@ -36,6 +36,13 @@ describe('runPreflight', () => {
     expect(hasFailures(results)).toBe(false);
   });
 
+  it('refuses a data directory where Remembrancer keeps itself, which an update could delete', async () => {
+    const at = async (dataDir: string) => (await runPreflight(fakeHost(), { ...OPTIONS, dataDir })).find(result => result.id === 'data-dir');
+    expect(await at('/srv/tester/.remembrancer/next/data')).toMatchObject({ status: 'fail', detail: expect.stringContaining('--data-dir') });
+    expect(await at('/srv/tester/.remembrancer')).toMatchObject({ status: 'fail' });
+    expect(await at('/srv/tester/.remembrancer-data')).toBeUndefined();
+  });
+
   it('fails on another operating system, Node major, or a host without systemd', async () => {
     const results = await runPreflight(fakeHost({
       platform: 'freebsd',
@@ -126,6 +133,28 @@ describe('runPreflight', () => {
     expect(results.find(result => result.id === 'build')).toMatchObject({
       status: 'fail',
       detail: expect.stringContaining('npm ci && npm run build'),
+    });
+  });
+
+  describe('in a release download', () => {
+    const download = (target: string, pathExists = fakeHost().pathExists) => fakeHost({
+      readText: async path => path === '/repo/bundle.json' ? JSON.stringify({ version: '1.2.3', target, node: '24.22.3' }) : null,
+      pathExists,
+    });
+    const build = async (host: ReturnType<typeof fakeHost>) => (await runPreflight(host, OPTIONS)).find(result => result.id === 'build');
+
+    it('names the version, and never asks for a build', async () => {
+      expect(await build(download('linux-x64'))).toMatchObject({ status: 'pass', title: 'Remembrancer 1.2.3' });
+      const incomplete = await build(download('linux-x64', async path => path === '/run/systemd/system'));
+      expect(incomplete).toMatchObject({ status: 'fail', title: 'Incomplete download' });
+      expect(incomplete?.detail).not.toContain('npm');
+    });
+
+    it('stops on the download for another system', async () => {
+      expect(await build(download('darwin-arm64'))).toMatchObject({
+        status: 'fail',
+        detail: expect.stringContaining('for darwin-arm64, and this computer is linux-x64'),
+      });
     });
   });
 

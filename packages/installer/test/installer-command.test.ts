@@ -59,8 +59,8 @@ describe('runCli names the command that started it', () => {
     await runCli(['--help'], help.io, deps());
     await runCli(['frobnicate'], bad.io, deps());
 
-    expect(help.output.stdout).toContain(`Usage: '${SCRIPT}' <plan|install|status|undo|uninstall> [options]`);
-    expect(bad.output.stderr).toContain(`Usage: '${SCRIPT}' <plan|install|status|undo|uninstall> [options]`);
+    expect(help.output.stdout).toContain(`Usage: '${SCRIPT}' <plan|install|status|update|undo|uninstall> [options]`);
+    expect(bad.output.stderr).toContain(`Usage: '${SCRIPT}' <plan|install|status|update|undo|uninstall> [options]`);
   });
 
   it('when a practice run ends, with its data directory', async () => {

@@ -67,6 +67,8 @@ function backend(healths: ServiceHealth[] = [], logs = ''): ServiceBackend & { s
     starts,
     start: async unit => { starts.push(unit); },
     restart: async () => {},
+    stop: async () => {},
+    resume: async () => {},
     health: async () => healths.length > 1 ? healths.shift()! : healths[0] ?? { stopped: false, restarts: 0, detail: 'running' },
     startedAt: async () => new Date(0),
     recentLogs: async () => logs,

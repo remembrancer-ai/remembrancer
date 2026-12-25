@@ -4,7 +4,7 @@ import { backupStamp } from './backup.js';
 import { installerEnvPath, sha256, unitStagingPath } from './configure.js';
 import { EXIT_BLOCKED, EXIT_OK } from './exit.js';
 import type { Host } from './host.js';
-import { installerCommand } from './layout.js';
+import { downloadFolders, installerCommand, readBundle } from './layout.js';
 import { FORMER_OBSIDIAN_PLUGIN_ID, OBSIDIAN_CURATOR_TOKEN, OBSIDIAN_TOKEN, obsidianPluginDir } from './obsidian.js';
 import { withSpinner, type Prompter } from './prompter.js';
 import { curatorRevokeCommand, engineTokenCommand } from './public-access.js';
@@ -271,6 +271,16 @@ async function leftBehind(
   }
   if (obsidian.plugin && await host.pathExists(obsidian.plugin)) {
     lines.push(`- The Remembrancer plugin the installer added to Obsidian, in ${obsidian.plugin}${obsidian.unrevoked.length === 0 ? ', with its tokens revoked' : ''}. To remove it, uninstall it in Obsidian (Settings → Community plugins), or delete its folder: ${shellCommand(['rm', '-rf', obsidian.plugin])}`);
+  }
+  // A checkout is the user's own; a download is only here to run Remembrancer.
+  if (await readBundle(host, plan.repo_root) !== null) {
+    // Beside the one-line command's folder there can be what an update downloaded or left.
+    const { app, next, replaced, returning, discarded } = downloadFolders(dirname(plan.repo_root));
+    const beside: string[] = [];
+    if (plan.repo_root === app) {
+      for (const folder of [next, replaced, returning, discarded]) if (await readBundle(host, folder) !== null) beside.push(folder);
+    }
+    lines.push(`- Remembrancer itself: ${plan.repo_root}. Installing it again starts from there. Remove it with: ${shellCommand(['rm', '-rf', plan.repo_root, ...beside])}`);
   }
   for (const token of obsidian.unrevoked) {
     lines.push(`- The Obsidian plugin's token on ${token.service}, which could not be revoked (${token.reason}). Revoke it with: ${token.command}`);

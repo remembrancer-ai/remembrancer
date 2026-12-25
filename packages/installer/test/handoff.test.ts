@@ -138,7 +138,7 @@ function watch(prompter: Prompter) {
 const NOW = () => new Date('2026-10-26T13:00:00Z');
 const scriptArgs = (runs: Array<{ command: string; args: string[] }>) => runs
   .filter(run => run.command !== 'npm')
-  .map(run => [run.args[2]?.replace(/^.*\/packages\//, ''), ...run.args.slice(3)]);
+  .map(run => [run.args[0]?.replace(/^.*\/packages\//, ''), ...run.args.slice(1)]);
 
 describe('publicAccessGuide', () => {
   it('fills in this installation and leaves Curator out when it is not installed', () => {
@@ -148,7 +148,7 @@ describe('publicAccessGuide', () => {
     expect(guide).toContain('service: http://127.0.0.1:4334');
     expect(guide).toContain('sudo systemctl restart vault-engine.service`');
     expect(guide).toContain('in `/data/engine.env` to\n   https://engine.example.com.');
-    expect(guide).toContain("cd /srv/vault-suite && VAULT_PATH=/notes DB_PATH=/notes/.vault-engine/vault.db /opt/node/bin/node --import tsx packages/engine/scripts/issue-service-token.ts --name obsidian --revoke");
+    expect(guide).toContain("cd /srv/vault-suite && VAULT_PATH=/notes DB_PATH=/notes/.vault-engine/vault.db /opt/node/bin/node packages/engine/dist/auth/issue-service-token.js --name obsidian --revoke");
     expect(guide).not.toMatch(/curator/i);
   });
 });
@@ -163,8 +163,8 @@ describe('runHandoffStage', () => {
     await runHandoffStage(deps, state, path);
 
     expect(scriptArgs(runs)).toEqual([
-      ['engine/scripts/issue-service-token.ts', '--name', 'installer', '--revoke'],
-      ['curator/scripts/issue-service-token.ts', '--name', 'installer', '--revoke'],
+      ['engine/dist/auth/issue-service-token.js', '--name', 'installer', '--revoke'],
+      ['curator/dist/auth/issue-service-token.js', '--name', 'installer', '--revoke'],
     ]);
     await expect(readFile(join(dataDir, 'installer', 'installer.env'), 'utf8')).rejects.toThrow(/ENOENT/);
     expect(await readFile(join(dataDir, 'PUBLIC-ACCESS.md'), 'utf8')).toContain('service: http://127.0.0.1:4335');
@@ -219,10 +219,10 @@ describe('runHandoffStage', () => {
     expect((await stat(join(pluginDir, 'data.json'))).mode & 0o777).toBe(0o600);
     // Its tokens come from each service's own script, under the name the guide revokes.
     expect(scriptArgs(runs)).toEqual([
-      ['engine/scripts/issue-service-token.ts', '--name', 'obsidian', '--ttl-days', '36500'],
-      ['curator/scripts/issue-service-token.ts', '--name', 'obsidian', '--ttl-days', '36500', '--scope', 'curate:read,curate:trigger'],
-      ['engine/scripts/issue-service-token.ts', '--name', 'installer', '--revoke'],
-      ['curator/scripts/issue-service-token.ts', '--name', 'installer', '--revoke'],
+      ['engine/dist/auth/issue-service-token.js', '--name', 'obsidian', '--ttl-days', '36500'],
+      ['curator/dist/auth/issue-service-token.js', '--name', 'obsidian', '--ttl-days', '36500', '--scope', 'curate:read,curate:trigger'],
+      ['engine/dist/auth/issue-service-token.js', '--name', 'installer', '--revoke'],
+      ['curator/dist/auth/issue-service-token.js', '--name', 'installer', '--revoke'],
     ]);
     // The plugin's build runs first; the token scripts follow it.
     expect(runs[0]).toMatchObject({ command: 'npm', args: ['run', 'build', '-w', 'vault-obsidian'] });
@@ -288,7 +288,7 @@ describe('runHandoffStage', () => {
     expect(await readFile(join(headless.pluginDir, 'main.js'), 'utf8')).toBe('their main.js');
     expect(quiet.text()).toContain(`Obsidian: the plugin was already in ${headless.pluginDir}, so it was left as it is.`);
     expect(quiet.text()).toContain('set its Engine URL to http://localhost:4334/mcp and its Bearer token to the token this prints once:');
-    expect(quiet.text()).toContain('packages/engine/scripts/issue-service-token.ts --name obsidian\n');
+    expect(quiet.text()).toContain('packages/engine/dist/auth/issue-service-token.js --name obsidian\n');
 
     // Interactively the default is to keep it.
     const kept = await setup({ vaultFiles: existing });
@@ -338,6 +338,30 @@ describe('runHandoffStage', () => {
     expect(runs.filter(run => run.command !== 'npm' && !run.args.includes('--revoke'))).toEqual([]);
     expect(text()).toContain('Warning: The Obsidian plugin was not added: its build failed (src/main.ts: error TS2307 npm error code 1).');
     expect(text()).toContain('Obsidian: the plugin could not be built, so it was not added.');
+  });
+
+  it('takes the plugin a release download comes with, building nothing', async () => {
+    const { state, path, host, runs, repoRoot, pluginDir } = await setup({ answer: true });
+    await writeFile(join(repoRoot, 'bundle.json'), JSON.stringify({ version: '1.2.3', target: 'linux-x64' }));
+
+    await runHandoffStage({ host, prompter: createScriptedPrompter({ version: 1, vault: { path: '/notes' } }, () => {}), now: NOW }, state, path);
+
+    expect(runs.filter(run => run.command === 'npm')).toEqual([]);
+    expect(await readFile(join(pluginDir, 'main.js'), 'utf8')).toBe('checkout main.js');
+    expect(state.stages.handoff?.obsidian_plugin).toBe('installed');
+  });
+
+  it('finishes without the plugin when a release download has lost it, and names no build command', async () => {
+    const { state, path, host, repoRoot, vault } = await setup({ answer: true, bundle: false });
+    await writeFile(join(repoRoot, 'bundle.json'), JSON.stringify({ version: '1.2.3', target: 'linux-x64' }));
+    const { prompter, text } = watch(createScriptedPrompter({ version: 1, vault: { path: '/notes' } }, () => {}));
+
+    await runHandoffStage({ host, prompter, now: NOW }, state, path);
+
+    expect(state.stages.handoff).toMatchObject({ obsidian_plugin: 'not_built', completed_at: '2026-10-26T13:00:00.000Z' });
+    expect(await readdir(join(vault, '.obsidian'))).toEqual(['app.json']);
+    expect(text()).toContain('Warning: The Obsidian plugin was not added: its files are missing from this download.');
+    expect(text()).not.toContain('npm');
   });
 
   it('finishes a plugin install an interrupted run started, without asking again', async () => {

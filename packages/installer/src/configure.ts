@@ -7,7 +7,7 @@ import { renderCuratorPlist, renderEnginePlist } from './launchd.js';
 import { providerInfo, type ProviderKey } from './providers.js';
 import type { PlanReport } from './report.js';
 import { Secret } from './secret.js';
-import { envDialect, plannedManager, plannedUnits, serviceFileName } from './service-manager.js';
+import { plannedManager, plannedUnits, serviceFileName } from './service-manager.js';
 import { renderCuratorUnit, renderEngineUnit, type ServiceSpec } from './units.js';
 
 export class ConfigureError extends Error {
@@ -57,9 +57,8 @@ export interface ConfigurationFile {
 
 /**
  * Stage 6, rendered: env files (with the held keys) and the service definitions staged
- * for installing: systemd units or launchd agents, with env files each one's reader
- * reads. Nothing is written, so a value an env file or definition cannot hold stops the
- * install before anything changes.
+ * for installing: systemd units or launchd agents. Nothing is written, so a value an env file
+ * or definition cannot hold stops the install before anything changes.
  */
 export function prepareConfiguration(input: {
   plan: PlanReport;
@@ -74,7 +73,6 @@ export function prepareConfiguration(input: {
   const { services, review } = plan;
   const manager = plannedManager(services);
   const units = plannedUnits(services);
-  const dialect = envDialect(manager);
   const staged = (unit: string) => unitStagingPath(dataDir, serviceFileName(manager, unit));
   const renderEngine = manager === 'launchd' ? renderEnginePlist : renderEngineUnit;
   const renderCurator = manager === 'launchd' ? renderCuratorPlist : renderCuratorUnit;
@@ -123,7 +121,7 @@ export function prepareConfiguration(input: {
       content: renderEnvFile([
         'Remembrancer Engine, written by vault-installer. Keys and the owner password are secrets.',
         ...(seedOnly ? [SEED_ONLY_COMMENT] : []),
-      ], engineEnv, dialect),
+      ], engineEnv),
     },
     { path: staged(units.engine), content: renderEngine(spec(units.engine, services.engine_port)) },
   ];
@@ -143,7 +141,7 @@ export function prepareConfiguration(input: {
           { name: 'OAUTH_ISSUER_URL', value: `http://localhost:${services.curator_port}` },
           { name: 'NODE_ENV', value: 'production' },
           ...review.env_keys.curator.map(name => ({ name, value: secretFor(name, 'curatorEnv') })),
-        ], dialect),
+        ]),
       },
       { path: staged(units.curator), content: renderCurator(spec(units.curator, services.curator_port)) },
     );
@@ -153,7 +151,7 @@ export function prepareConfiguration(input: {
       path: pendingKeysPath(dataDir),
       content: renderEnvFile([
         'Keys Engine does not have yet; vault-installer moves them into engine.env once Engine\'s extraction is off.',
-      ], held.map(name => ({ name, value: secretFor(name, 'engineEnv') })), dialect),
+      ], held.map(name => ({ name, value: secretFor(name, 'engineEnv') }))),
     });
   }
   return files.map(file => ({ ...file, sha256: sha256(file.content) }));

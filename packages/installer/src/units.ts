@@ -37,6 +37,11 @@ export function curatorCommand(spec: Pick<ServiceSpec, 'nodePath' | 'repoRoot'>)
   return [spec.nodePath, join(spec.repoRoot, 'packages', 'curator', 'dist', 'server.js')];
 }
 
+/** A service's command, with Node reading the service's env file itself, for either service manager. */
+export function withEnvFile([node, ...args]: string[], path: string): string[] {
+  return [node as string, `--env-file=${path}`, ...args];
+}
+
 /**
  * Both services start in the data directory: Curator loads a `.env` from its working
  * directory, and the data directory has none, so a stray file in the checkout never
@@ -77,6 +82,8 @@ function renderUnit(input: {
   service: string[];
 }): string {
   const { spec } = input;
+  // `env` would take it for a variable to set.
+  if (spec.nodePath.includes('=')) throw new UnitError(`cannot start the Node.js at ${spec.nodePath}, because its path has a "="`);
   if (!/^[a-z_][a-z0-9_-]*\$?$/i.test(spec.user)) throw new UnitError(`cannot run a service as "${spec.user}"`);
   return [
     '# Written by vault-installer.',
@@ -89,8 +96,9 @@ function renderUnit(input: {
     'Type=simple',
     `User=${spec.user}`,
     `WorkingDirectory=${unitPath(spec.dataDir)}`,
-    `EnvironmentFile=${unitPath(input.environmentFile)}`,
-    `ExecStart=${input.command.map(execArgument).join(' ')}`,
+    // On Fedora and Red Hat, SELinux lets systemd neither run a program in a home folder nor read
+    // a file there. What systemd starts from /usr/bin may do both.
+    `ExecStart=${['/usr/bin/env', ...withEnvFile(input.command, input.environmentFile)].map(execArgument).join(' ')}`,
     ...input.service,
     'NoNewPrivileges=true',
     'PrivateTmp=true',

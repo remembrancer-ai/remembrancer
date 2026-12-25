@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { Host } from './host.js';
+import { type Bundle, existingRealPath, isWithin, programFolder, readBundle } from './layout.js';
 import { serviceDirFor, serviceFileName, serviceManagerFor, type ServiceManager } from './service-manager.js';
 import { FORMER_SERVICE_UNITS, SERVICE_UNITS } from './units.js';
 
@@ -46,6 +47,7 @@ export async function runPreflight(host: Host, options: PreflightOptions): Promi
     await checkBuild(host, options.repoRoot),
     await checkStrayEnvFiles(host, options.repoRoot, options.dataDir),
     await checkMemory(host),
+    ...await checkDataDir(host, options.dataDir),
     await checkDisk(host, options.dataDir),
     await checkPorts(host, [options.enginePort, options.curatorPort], existing.length > 0),
     await checkNetwork(host, options.checkNetwork),
@@ -168,13 +170,37 @@ async function checkSudo(host: Host): Promise<CheckResult> {
 
 async function checkBuild(host: Host, repoRoot: string): Promise<CheckResult> {
   const analyzer = join(repoRoot, 'packages', 'engine', 'dist', 'analyzer', 'cli.js');
-  return await host.pathExists(analyzer)
+  const built = await host.pathExists(analyzer);
+  const bundle = await readBundle(host, repoRoot);
+  if (bundle !== null) return checkDownload(host, repoRoot, bundle, built);
+  return built
     ? { id: 'build', status: 'pass', title: 'Repository built', detail: `Using the checkout at ${repoRoot}.` }
     : {
         id: 'build',
         status: 'fail',
         title: 'Repository not built',
         detail: `Build the checkout at ${repoRoot} first: npm ci && npm run build.`,
+      };
+}
+
+/** A release download: complete, and for this kind of computer. */
+function checkDownload(host: Host, repoRoot: string, bundle: Bundle, complete: boolean): CheckResult {
+  const here = `${host.platform}-${host.arch}`;
+  if (bundle.target !== here) {
+    return {
+      id: 'build',
+      status: 'fail',
+      title: 'Wrong download',
+      detail: `This download is for ${bundle.target}, and this computer is ${here}. Download the ${here} one, if there is one.`,
+    };
+  }
+  return complete
+    ? { id: 'build', status: 'pass', title: `Remembrancer ${bundle.version}`, detail: `Using the download at ${repoRoot}.` }
+    : {
+        id: 'build',
+        status: 'fail',
+        title: 'Incomplete download',
+        detail: `Files are missing from ${repoRoot}. Download Remembrancer again.`,
       };
 }
 
@@ -212,6 +238,18 @@ async function checkMemory(host: Host): Promise<CheckResult> {
         title: `${formatGiB(available)} memory available`,
         detail: 'Engine\'s local search model needs about 1.5 GB while it indexes; 3 GB or more available is recommended.',
       };
+}
+
+/** Only a problem is reported: the folder is the usual one unless --data-dir names another. */
+async function checkDataDir(host: Host, dataDir: string): Promise<CheckResult[]> {
+  const program = programFolder(host.homeDir);
+  if (!isWithin(await existingRealPath(host, dataDir), await existingRealPath(host, program))) return [];
+  return [{
+    id: 'data-dir',
+    status: 'fail',
+    title: 'Data directory',
+    detail: `${dataDir} is inside ${program}, which Remembrancer keeps for itself, and updating it can delete what is there. Choose another folder with --data-dir.`,
+  }];
 }
 
 async function checkDisk(host: Host, dataDir: string): Promise<CheckResult> {

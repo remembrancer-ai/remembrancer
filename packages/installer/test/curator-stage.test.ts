@@ -59,6 +59,8 @@ function deps(
   const backend: ServiceBackend = {
     start: async unit => { starts.push(unit); },
     restart: async unit => { restarts.push(unit); },
+    stop: async () => {},
+    resume: async () => {},
     health: async () => ({ stopped: false, restarts: 0, detail: 'running' }),
     startedAt: async () => new Date(0),
     recentLogs: async () => '',
@@ -105,7 +107,7 @@ describe('runCuratorStage', () => {
     expect(starts).toEqual(['vault-curator.service']);
     expect(tools).toEqual(['curator-cost-report', 'curator-status']);
     // Curator's own script, against its database, minted after Curator started.
-    const script = ['--import', 'tsx', '/repo/packages/curator/scripts/issue-service-token.ts'];
+    const script = ['/repo/packages/curator/dist/auth/issue-service-token.js'];
     expect(runs).toEqual([
       [...script, '--name', 'installer', '--ttl-days', '1', '--scope', 'curate:read'],
       // The web app's own token, which Engine reads from its env file when it starts again.

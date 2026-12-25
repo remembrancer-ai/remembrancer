@@ -132,7 +132,7 @@ export function buildReview(input: {
       ? [{
           path: `${obsidianPluginDir(vault.path)}/`,
           private: false,
-          purpose: `${input.obsidianPlugin ? '' : 'only if you agree at the end: '}the Remembrancer Obsidian plugin (built from this checkout first), connected with its own tokens in data.json (private); a plugin already there is not replaced without asking`,
+          purpose: `${input.obsidianPlugin ? '' : 'only if you agree at the end: '}the Remembrancer Obsidian plugin, connected with its own tokens in data.json (private); a plugin already there is not replaced without asking`,
         }]
       : []),
   ];

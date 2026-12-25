@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { AnalyzerError, analyzerCommandForRepo, createAnalyzerRunner, type AnalyzerCommand } from './analyzer.js';
 import { AnswersError, loadAnswers } from './answers.js';
-import { parseArgs, USAGE, UsageError, type InstallArgs, type PlanArgs, type UndoArgs, type UninstallArgs } from './args.js';
+import { parseArgs, USAGE, UsageError, type InstallArgs, type PlanArgs, type UndoArgs, type UninstallArgs, type UpdateArgs } from './args.js';
 import { EXIT_BLOCKED, EXIT_CANCELLED, EXIT_OK, EXIT_USAGE } from './exit.js';
 import { createSystemHost, type Host } from './host.js';
 import { isInstallError, runInstall } from './install.js';
-import { CURATOR_PORT, defaultDataDir, ENGINE_PORT, INSTALLER_COMMAND_VAR, INSTALLER_CWD_VAR, installerCommand, repoRootFromModule, resolveUserPath } from './layout.js';
+import { CURATOR_PORT, defaultDataDir, ENGINE_PORT, INSTALLER_COMMAND_VAR, INSTALLER_CWD_VAR, installerCommand, readBundle, repoRootFromModule, resolveUserPath } from './layout.js';
 import { planInstall, showPlan, type PlanContext } from './plan.js';
 import { hasFailures } from './preflight.js';
 import { CancelledError, createClackPrompter, createProgressPrompter, createScriptedPrompter, type Prompter } from './prompter.js';
@@ -26,6 +26,7 @@ import { untypedSummary } from './survey-summary.js';
 import { shellCommand } from './text.js';
 import { runUndo } from './undo.js';
 import { runUninstall } from './uninstall.js';
+import { installedHost, runUpdate } from './update.js';
 import { verifyInstall } from './verify.js';
 
 export { EXIT_BLOCKED, EXIT_CANCELLED, EXIT_OK, EXIT_USAGE };
@@ -46,11 +47,26 @@ export interface CliDeps {
   createInteractivePrompter: (resumeCommand: string) => Prompter;
   now: () => Date;
   /** How `install` runs the services; systemd on Linux and launchd on macOS by default. */
-  serviceBackend?: (input: { host: Host; prompter: Prompter; stagingDir: string; dataDir: string; sudo: boolean }) => ServiceBackend;
+  serviceBackend?: (input: BackendInput) => ServiceBackend;
   /** How `install` calls Engine's tools; MCP over HTTP by default. */
   connectEngine?: (url: string, token: Secret) => EngineCall;
   /** Test seam for Curator's MCP endpoint. */
   connectCurator?: (url: string, token: Secret) => EngineCall;
+}
+
+interface BackendInput {
+  host: Host;
+  prompter: Prompter;
+  stagingDir: string;
+  dataDir: string;
+  sudo: boolean;
+  command: 'install' | 'update';
+}
+
+function createBackend(deps: CliDeps, input: Omit<BackendInput, 'stagingDir'>): ServiceBackend {
+  const create = deps.serviceBackend
+    ?? (serviceManagerFor(input.host.platform) === 'launchd' ? createLaunchdBackend : createSystemdBackend);
+  return create({ ...input, stagingDir: join(input.dataDir, 'installer', 'units') });
 }
 
 export async function runCli(argv: string[], io: CliIo, deps: CliDeps): Promise<number> {
@@ -67,26 +83,19 @@ export async function runCli(argv: string[], io: CliIo, deps: CliDeps): Promise<
     return EXIT_OK;
   }
   if (args.command === 'version') {
-    io.stdout(`${await installerVersion()}\n`);
+    io.stdout(`${await installerVersion(deps)}\n`);
     return EXIT_OK;
   }
 
   try {
     if (args.command === 'status') return await runStatus(args.dataDir, io, deps);
+    if (args.command === 'update') return await runUpdateCommand(args, io, deps);
     if (args.command === 'undo' || args.command === 'uninstall') return await runRemoval(args, io, deps);
     const context = await planContext(args, io, deps);
     if (context === null) return EXIT_USAGE;
     if (args.command === 'plan') return await runPlan(args, io, context);
     const { host, prompter, dataDir } = context;
-    const createBackend = deps.serviceBackend
-      ?? (serviceManagerFor(host.platform) === 'launchd' ? createLaunchdBackend : createSystemdBackend);
-    const backend = createBackend({
-      host,
-      prompter,
-      stagingDir: join(dataDir, 'installer', 'units'),
-      dataDir,
-      sudo: args.sudo,
-    });
+    const backend = createBackend(deps, { host, prompter, dataDir, sudo: args.sudo, command: 'install' });
     return await runInstall({
       ...context,
       yes: args.yes,
@@ -139,6 +148,22 @@ async function runStatus(dataDirArg: string | undefined, io: CliIo, deps: CliDep
   // scripts would create its database, so an unfinished install keeps its own.
   if (state.stages.handoff?.completed_at) await revokeInstallerTokens(host, state.plan);
   return checks.some(entry => entry.status === 'fail') ? EXIT_BLOCKED : EXIT_OK;
+}
+
+/** `vault-installer update`, for a release download (update.ts). */
+async function runUpdateCommand(args: UpdateArgs, io: CliIo, deps: CliDeps): Promise<number> {
+  const host = installedHost(deps.host, deps.repoRoot);
+  const dataDir = args.dataDir ? resolveUserPath(args.dataDir, host.homeDir, deps.cwd) : defaultDataDir(host.homeDir);
+  const prompter = io.isInteractive ? deps.createInteractivePrompter(installerCommand(host, 'update', dataDir)) : createProgressPrompter(line => io.stdout(`${line}\n`));
+  return runUpdate({
+    host,
+    prompter,
+    yes: args.yes,
+    sudo: args.sudo,
+    repoRoot: deps.repoRoot,
+    dataDir,
+    backend: createBackend(deps, { host, prompter, dataDir, sudo: args.sudo, command: 'update' }),
+  }, await loadState(statePath(dataDir)));
 }
 
 /**
@@ -227,7 +252,10 @@ function usage(host: Pick<Host, 'env'>): string {
   return script ? USAGE.replace(/^Usage: vault-installer /, `Usage: ${shellCommand([script])} `) : USAGE;
 }
 
-async function installerVersion(): Promise<string> {
+/** The release's version in a release download, else the installer package's. */
+async function installerVersion({ host, repoRoot }: Pick<CliDeps, 'host' | 'repoRoot'>): Promise<string> {
+  const bundle = await readBundle(host, repoRoot);
+  if (bundle !== null) return bundle.version;
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
   return manifest.version;
 }

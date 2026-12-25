@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Host } from './host.js';
 import { shellCommand } from './text.js';
@@ -52,9 +52,67 @@ export function installerCommand(host: Pick<Host, 'env' | 'homeDir'>, command: s
   return shellCommand([...program, command, ...(otherDataDir ? ['--data-dir', dataDir] : [])]);
 }
 
-/** The monorepo checkout this installer runs from (`packages/installer/{src,dist}/…`). */
+/** The checkout or release download this installer runs from (`packages/installer/{src,dist}/…`). */
 export function repoRootFromModule(moduleUrl: string): string {
   return resolve(fileURLToPath(new URL('.', moduleUrl)), '..', '..', '..');
+}
+
+/** What a release download says about itself, in `bundle.json` at its top folder. */
+export interface Bundle {
+  /** The release's version. */
+  version: string;
+  /** The system it was built for, such as `linux-x64` or `darwin-arm64`. */
+  target: string;
+}
+
+/**
+ * The release download the installer runs from, or null in a checkout. A download has
+ * everything built already and no npm, so nothing in it is built or installed again
+ * (`scripts/make-bundle.mjs` makes it).
+ */
+export async function readBundle(host: Pick<Host, 'readText'>, repoRoot: string): Promise<Bundle | null> {
+  const text = await host.readText(join(repoRoot, 'bundle.json'));
+  if (text === null) return null;
+  try {
+    const { version, target } = JSON.parse(text) as Partial<Bundle>;
+    return typeof version === 'string' && typeof target === 'string' ? { version, target } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `path` with symlinks resolved, for a path whose last parts may not exist yet. */
+export async function existingRealPath(host: Pick<Host, 'pathExists' | 'realPath'>, path: string): Promise<string> {
+  if (await host.pathExists(path)) return host.realPath(path);
+  const parent = dirname(path);
+  return parent === path ? path : join(await existingRealPath(host, parent), basename(path));
+}
+
+/**
+ * Where the one-line command keeps what it installs (scripts/get-remembrancer.sh). Updating
+ * replaces and deletes folders in it, so nothing of the user's goes there.
+ */
+export function programFolder(homeDir: string): string {
+  return join(homeDir, '.remembrancer');
+}
+
+/** The folders in it. */
+export interface DownloadFolders {
+  home: string;
+  /** The version in use; the services run from here, so its path never changes. */
+  app: string;
+  /** A newer version, unpacked, before an update puts it in place. */
+  next: string;
+  /** The version in use until now, while an update waits for the newer one to start. */
+  replaced: string;
+  /** That version, once the newer one did not start and an update is putting it back. */
+  returning: string;
+  /** A version an update no longer needs, until the other one's services run. */
+  discarded: string;
+}
+
+export function downloadFolders(home: string): DownloadFolders {
+  return { home, app: join(home, 'app'), next: join(home, 'next'), replaced: join(home, 'replaced'), returning: join(home, 'returning'), discarded: join(home, 'discarded') };
 }
 
 /** The Node.js major version the services must run on, from the checkout's `.nvmrc`. */

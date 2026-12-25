@@ -4,7 +4,7 @@ import { parseEnvFile, renderEnvFile } from './env-file.js';
 import type { Host } from './host.js';
 import type { Prompter } from './prompter.js';
 import { Secret } from './secret.js';
-import { envDialect, plannedManager, plannedUnits, type PlannedServices } from './service-manager.js';
+import { plannedUnits, type PlannedServices } from './service-manager.js';
 import { ServiceError, type ServiceBackend } from './services.js';
 import { saveState, type InstallState } from './state.js';
 import { count } from './text.js';
@@ -60,8 +60,7 @@ export async function runEngineStage(deps: EngineStageDeps, state: InstallState,
     if (text === null) throw new ServiceError(`${curatorEnv} is missing; it was written when the install was configured.`);
     if (!parseEnvFile(text).has('ENGINE_TOKEN')) {
       const token = await mintToken(host, plan, CURATOR_TOKEN);
-      const dialect = envDialect(plannedManager(plan.services));
-      const updated = `${text.replace(/\n*$/, '\n')}${renderEnvFile([], [{ name: 'ENGINE_TOKEN', value: token }], dialect)}`;
+      const updated = `${text.replace(/\n*$/, '\n')}${renderEnvFile([], [{ name: 'ENGINE_TOKEN', value: token }])}`;
       recordFile(state, curatorEnv, await replaceFile(curatorEnv, updated));
       await saveState(path, state);
     }
@@ -86,10 +85,16 @@ export interface AnsweringService {
   first: string;
   /** Notes it indexes before it answers, for an expected time. */
   notes?: number;
+  /** What to do when it does not start; by default, to fix that and run the install again. */
+  whenItFails?: string;
 }
 
 export function engineService(services: PlannedServices): AnsweringService {
   return { unit: plannedUnits(services).engine, name: 'Engine', first: 'it indexes the vault first' };
+}
+
+export function curatorService(services: PlannedServices): AnsweringService {
+  return { unit: plannedUnits(services).curator, name: 'Curator', first: 'it connects to Engine first' };
 }
 
 /** Polls between reads of the service's log for progress: about 5 seconds. */
@@ -132,12 +137,12 @@ export async function waitUntilAnswering(
       throw new ServiceError([
         `${name} stopped while starting: ${health.detail}.`,
         logs ? `Its last log lines:\n${logs}` : `Read its log with: ${backend.logCommand(unit)}`,
-        'Fix the cause and run the install again.',
+        service.whenItFails ?? 'Fix the cause and run the install again.',
       ].join('\n'));
     }
     if (Date.now() >= deadline) {
       spinner.stop('Still waiting.');
-      throw new ServiceError(`${name} has not answered after ${Math.round(timeoutMs / 60_000)} minutes. Follow ${backend.logCommand(unit)}, and run the install again once it answers.`);
+      throw new ServiceError(`${name} has not answered after ${Math.round(timeoutMs / 60_000)} minutes. Follow ${backend.logCommand(unit)}${service.whenItFails === undefined ? ', and run the install again once it answers.' : `. ${service.whenItFails}`}`);
     }
     if (poll % LOG_EVERY_POLLS === 0) {
       progress = startupProgress(await backend.recentLogs(unit, { since, lines: PROGRESS_LOG_LINES })) ?? progress;

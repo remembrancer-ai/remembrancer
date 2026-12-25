@@ -32,12 +32,13 @@ import { loadState, saveState, StateError, statePath, type InstallState } from '
 import { count } from './text.js';
 import { TokenError } from './tokens.js';
 import { UnitError } from './units.js';
+import { UpdateError } from './update.js';
 
 /** Errors that stop an install with a message instead of a stack trace. */
 export function isInstallError(error: unknown): error is Error {
   return [
     ConfigureError, BackupError, StateError, EnvFileError, UnitError, ServiceError, TokenError, EngineToolError, EngineAuthError,
-    AdoptError, SettingsError,
+    AdoptError, SettingsError, UpdateError,
   ].some(type => error instanceof type);
 }
 

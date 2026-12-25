@@ -44,13 +44,22 @@ export interface UninstallArgs {
   sudo: boolean;
 }
 
-export type CliArgs = PlanArgs | InstallArgs | StatusArgs | UndoArgs | UninstallArgs | { command: 'help' } | { command: 'version' };
+export interface UpdateArgs {
+  command: 'update';
+  dataDir?: string;
+  /** Update without asking (headless). */
+  yes: boolean;
+  /** Print the root commands for the user to run instead of running them with sudo. */
+  sudo: boolean;
+}
+
+export type CliArgs = PlanArgs | InstallArgs | StatusArgs | UpdateArgs | UndoArgs | UninstallArgs | { command: 'help' } | { command: 'version' };
 
 export class UsageError extends Error {
   override readonly name = 'UsageError';
 }
 
-export const USAGE = `Usage: vault-installer <plan|install|status|undo|uninstall> [options]
+export const USAGE = `Usage: vault-installer <plan|install|status|update|undo|uninstall> [options]
 
 Commands:
   plan                   Inspect this machine and a folder of Markdown, and report
@@ -62,6 +71,9 @@ Commands:
                          stopped.
   status                 Check an installation's health with free, read-only
                          requests (only --data-dir applies).
+  update                 Replace a downloaded Remembrancer with the newest
+                         version, and go back if that one does not start
+                         (--data-dir, --yes, --no-sudo).
   undo                   Undo the changes organizing made to your notes, through
                          Engine, within 24 hours of organizing (--data-dir, --yes).
   uninstall              Stop and remove the services and set the installer's
@@ -70,12 +82,14 @@ Commands:
 
 Options:
   --answers <file>       Answer every question from a JSON answers file (headless)
-  --yes                  install, undo, uninstall: go ahead without asking (headless)
-  --no-sudo              install, uninstall: print the root commands for you to run instead
+  --yes                  install, update, undo, uninstall: go ahead without asking
+                         (headless)
+  --no-sudo              install, update, uninstall: print the root commands for you to
+                         run instead
   --json                 plan: print the plan as JSON on stdout (requires --answers)
   --out <file>           plan: also write the plan as JSON to <file>
   --data-dir <dir>       Where the services keep their state (default ~/vault-suite-data)
-  --repo <dir>           Remembrancer checkout to use (default: the one this runs from)
+  --repo <dir>           Remembrancer folder to use (default: the one this runs from)
   --engine-port <port>   Port for Engine (default 3334)
   --curator-port <port>  Port for Curator (default 3335)
   --skip-network-check   Do not probe Hugging Face or check provider keys
@@ -85,6 +99,8 @@ Options:
 const VALUE_FLAGS = new Set(['--answers', '--out', '--data-dir', '--repo', '--engine-port', '--curator-port']);
 const PLAN_ONLY = new Set(['--json', '--out']);
 const INSTALL_ONLY = new Set(['--yes', '--no-sudo']);
+/** Install options with a value that `update` passes over: what they chose is saved with the installation. */
+const SAVED_BY_INSTALL = new Set(['--answers', '--engine-port', '--curator-port']);
 
 export function parseArgs(argv: string[]): CliArgs {
   if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) return { command: 'help' };
@@ -92,7 +108,7 @@ export function parseArgs(argv: string[]): CliArgs {
 
   const [command, ...rest] = argv;
   if (command === 'status') return parseStatusArgs(rest);
-  if (command === 'undo' || command === 'uninstall') return parseRemovalArgs(command, rest);
+  if (command === 'update' || command === 'undo' || command === 'uninstall') return parseShortArgs(command, rest);
   if (command !== 'plan' && command !== 'install') throw new UsageError(`unknown command: ${command}`);
 
   const common: CommonArgs = { checkNetwork: true };
@@ -149,8 +165,12 @@ function parseStatusArgs(rest: string[]): StatusArgs {
   return { command: 'status', dataDir: value };
 }
 
-/** `undo` takes --data-dir and --yes; `uninstall` also --no-sudo. */
-function parseRemovalArgs(command: 'undo' | 'uninstall', rest: string[]): UndoArgs | UninstallArgs {
+/**
+ * `undo` takes --data-dir and --yes; `update` and `uninstall` also --no-sudo. The one-line command
+ * hands its options to `update` where Remembrancer is installed already, so that passes over the
+ * ones for an install.
+ */
+function parseShortArgs(command: 'update' | 'undo' | 'uninstall', rest: string[]): UpdateArgs | UndoArgs | UninstallArgs {
   let dataDir: string | undefined;
   let yes = false;
   let sudo = true;
@@ -161,13 +181,17 @@ function parseRemovalArgs(command: 'undo' | 'uninstall', rest: string[]): UndoAr
     seen.add(flag);
     if (flag === '--yes') {
       yes = true;
-    } else if (flag === '--no-sudo' && command === 'uninstall') {
+    } else if (flag === '--no-sudo' && command !== 'undo') {
       sudo = false;
     } else if (flag === '--data-dir') {
       const value = rest[index + 1];
       if (value === undefined || value === '' || value.startsWith('--')) throw new UsageError('missing value for --data-dir');
       index++;
       dataDir = value;
+    } else if (command === 'update' && SAVED_BY_INSTALL.has(flag)) {
+      index++;
+    } else if (command === 'update' && flag === '--skip-network-check') {
+      continue;
     } else {
       throw new UsageError(`${flag} is not an option of ${command}`);
     }

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { curatorClient, EngineToolError, type EngineCall } from './engine-client.js';
 import { engineEnvPath, replaceFile } from './configure.js';
-import { engineService, recordFile, waitUntilAnswering, type EngineStageDeps } from './engine-stage.js';
+import { curatorService, engineService, recordFile, waitUntilAnswering, type EngineStageDeps } from './engine-stage.js';
 import { parseEnvFile, renderEnvFile } from './env-file.js';
 import type { Host } from './host.js';
 import type { Prompter } from './prompter.js';
@@ -10,7 +10,6 @@ import type { Secret } from './secret.js';
 import { ServiceError, type ServiceBackend } from './services.js';
 import { saveState, type InstallState } from './state.js';
 import { INSTALLER_CURATOR_TOKEN, mintCuratorToken, WEB_APP_CURATOR_TOKEN } from './tokens.js';
-import { envDialect, plannedManager, plannedUnits } from './service-manager.js';
 
 export interface CuratorStageDeps extends Pick<EngineStageDeps, 'readyTimeoutMs' | 'pollMs'> {
   host: Host;
@@ -50,9 +49,9 @@ export async function runCuratorStage(deps: CuratorStageDeps, state: InstallStat
   await saveState(path, state);
 
   const port = plan.services.curator_port;
-  const unit = plannedUnits(plan.services).curator;
-  await deps.backend.start(unit);
-  await waitUntilAnswering(deps, port, { unit, name: 'Curator', first: 'it connects to Engine first' });
+  const service = curatorService(plan.services);
+  await deps.backend.start(service.unit);
+  await waitUntilAnswering(deps, port, service);
 
   const status = await readCuratorStatus(deps, plan);
 
@@ -68,7 +67,7 @@ export async function runCuratorStage(deps: CuratorStageDeps, state: InstallStat
   if (mismatched.length > 0) {
     throw new ServiceError([
       `Curator reaches Engine but does not read the approved settings: ${mismatched.join('; ')}.`,
-      `Check Curator's settings with Engine's get-settings and its log (${deps.backend.logCommand(unit)}), then run the install again.`,
+      `Check Curator's settings with Engine's get-settings and its log (${deps.backend.logCommand(service.unit)}), then run the install again.`,
     ].join('\n'));
   }
 
@@ -108,7 +107,7 @@ async function connectWebApp(deps: CuratorStageDeps, state: InstallState, path: 
       // Curator listens on IPv4 loopback only, and `localhost` can resolve to ::1 first.
       { name: 'WEB_APP_CURATOR_URL', value: `http://127.0.0.1:${plan.services.curator_port}/mcp` },
       { name: 'WEB_APP_CURATOR_TOKEN', value: token },
-    ], envDialect(plannedManager(plan.services)));
+    ]);
     recordFile(state, engineEnv, await replaceFile(engineEnv, `${text.replace(/\n*$/, '\n')}${added}`));
     // The real clock, not the install's: it is compared with when Engine's process started.
     record.web_app_restart_requested_at = new Date().toISOString();

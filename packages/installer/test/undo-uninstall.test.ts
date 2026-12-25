@@ -66,6 +66,8 @@ function machine(options: { macHome?: string } = {}) {
       units.set(join(UNIT_DIR, unit), await readFile(join(dataDir, 'installer', 'units', unit), 'utf8'));
     },
     restart: async () => {},
+    stop: async () => {},
+    resume: async () => {},
     startedAt: async () => new Date(0),
     health: async () => ({ stopped: false, restarts: 0, detail: 'running' }),
     recentLogs: async () => '',
@@ -111,7 +113,7 @@ function machine(options: { macHome?: string } = {}) {
         if (args[0] === 'bootout' && label) loaded.delete(label);
         return { code: 0, stdout: '', stderr: '' };
       }
-      const script = args.find(arg => arg.endsWith('issue-service-token.ts'));
+      const script = args.find(arg => arg.endsWith('issue-service-token.js'));
       if (!script) return { code: 0, stdout: '', stderr: '' };
       if (args.includes('--revoke')) {
         const service = script.includes(`${join('packages', 'curator')}/`) ? 'curator' : 'engine';
@@ -151,7 +153,7 @@ function machine(options: { macHome?: string } = {}) {
     })) as unknown as EngineCall,
   });
 
-  return { units, loaded, agents, sudo, minted, revoked, events, state, undo, deps, setDataDir: (path: string) => { dataDir = path; } };
+  return { host, units, loaded, agents, sudo, minted, revoked, events, state, undo, deps, setDataDir: (path: string) => { dataDir = path; } };
 }
 
 /** A finished install (with Curator unless `synced`, a Curator-less install into a synced folder), on the faked machine. */
@@ -494,6 +496,30 @@ describe('vault-installer uninstall', () => {
     expect(world.units.size).toBe(2);
   });
 
+  it('names the folder of a release download, and says nothing of a checkout', async () => {
+    const { dataDir, run } = await installed();
+    const state = await readState(dataDir);
+    const download = await makeTree({ 'bundle.json': JSON.stringify({ version: '1.2.3', target: 'linux-x64' }) });
+    await writeFile(join(dataDir, 'installer', 'state.json'), JSON.stringify({ ...state, plan: { ...state.plan, repo_root: download } }));
+
+    expect((await run(['uninstall', '--data-dir', dataDir, '--yes'])).stdout).toContain(`- Remembrancer itself: ${download}. Installing it again starts from there. Remove it with: rm -rf ${download}`);
+
+    // The one-line command's download goes with what an update left beside it, and nothing else there.
+    const usual = await installed();
+    const home = usual.world.deps(LATER).host.homeDir;
+    const app = join(home, '.remembrancer', 'app');
+    const known = await readState(usual.dataDir);
+    await writeFile(join(usual.dataDir, 'installer', 'state.json'), JSON.stringify({ ...known, plan: { ...known.plan, repo_root: app } }));
+    const { host } = usual.world;
+    const readText = host.readText;
+    const next = join(home, '.remembrancer', 'next');
+    host.readText = async path => ([app, next].some(folder => path === join(folder, 'bundle.json')) ? JSON.stringify({ version: '1.2.3', target: 'linux-x64' }) : readText(path));
+    expect((await usual.run(['uninstall', '--data-dir', usual.dataDir, '--yes'])).stdout).toContain(`Remove it with: rm -rf ${app} ${next}\n`);
+
+    const checkout = await installed();
+    expect((await checkout.run(['uninstall', '--data-dir', checkout.dataDir, '--yes'])).stdout).not.toContain('Remembrancer itself');
+  });
+
   it('removes only Engine\'s unit without Curator, and names a database kept outside a synced folder', async () => {
     const { dataDir, world, run } = await installed({ synced: true });
     await writeFile(join(dataDir, 'vault.db'), '');
@@ -693,11 +719,11 @@ describe('vault-installer uninstall with the Obsidian plugin (#486)', () => {
     const node = shellCommand([plan.services.node_path]);
     expect(result.stdout).toContain([
       '- The Obsidian plugin\'s token on Engine, which could not be revoked (Engine\'s token script failed (--name obsidian --revoke): Error: unable to open database file).',
-      `Revoke it with: cd ${shellCommand([REPO_ROOT])} && VAULT_PATH=${shellCommand([vault])} DB_PATH=${shellCommand([plan.review.engine_database!])} ${node} --import tsx packages/engine/scripts/issue-service-token.ts --name obsidian --revoke`,
+      `Revoke it with: cd ${shellCommand([REPO_ROOT])} && VAULT_PATH=${shellCommand([vault])} DB_PATH=${shellCommand([plan.review.engine_database!])} ${node} packages/engine/dist/auth/issue-service-token.js --name obsidian --revoke`,
     ].join(' '));
     expect(result.stdout).toContain([
       '- The Obsidian plugin\'s token on Curator, which could not be revoked (Curator\'s token script failed (--name obsidian --revoke): Error: unable to open database file).',
-      `Revoke it with: cd ${shellCommand([REPO_ROOT])} && CURATOR_DB_PATH=${shellCommand([join(dataDir, 'curator.db')])} ${node} --import tsx packages/curator/scripts/issue-service-token.ts --name obsidian --revoke`,
+      `Revoke it with: cd ${shellCommand([REPO_ROOT])} && CURATOR_DB_PATH=${shellCommand([join(dataDir, 'curator.db')])} ${node} packages/curator/dist/auth/issue-service-token.js --name obsidian --revoke`,
     ].join(' '));
     // The folder is still listed, without claiming its tokens are revoked, and the uninstall finished.
     expect(result.stdout).toContain(`- The Remembrancer plugin the installer added to Obsidian, in ${plugin}. To remove it`);

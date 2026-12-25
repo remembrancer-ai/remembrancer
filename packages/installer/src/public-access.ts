@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { InstallState } from './state.js';
 import { shellCommand } from './text.js';
 import { plannedManager, plannedUnits, restartCommand } from './service-manager.js';
+import { tokenScript } from './tokens.js';
 
 /**
  * The command that mints (or, with `revoke`, revokes) an Engine service token named
@@ -13,7 +14,7 @@ export function engineTokenCommand(plan: Pick<InstallState['plan'], 'repo_root' 
     `cd ${shellCommand([plan.repo_root])} &&`,
     `VAULT_PATH=${shellCommand([plan.vault?.path ?? '<vault>'])}`,
     `DB_PATH=${shellCommand([plan.review.engine_database ?? '<database>'])}`,
-    `${shellCommand([plan.services.node_path])} --import tsx packages/engine/scripts/issue-service-token.ts --name ${name}${revoke ? ' --revoke' : ''}`,
+    `${shellCommand([plan.services.node_path])} ${tokenScript('engine')} --name ${name}${revoke ? ' --revoke' : ''}`,
   ].join(' ');
 }
 
@@ -22,7 +23,7 @@ export function curatorRevokeCommand(plan: Pick<InstallState['plan'], 'repo_root
   return [
     `cd ${shellCommand([plan.repo_root])} &&`,
     `CURATOR_DB_PATH=${shellCommand([join(plan.data_dir, 'curator.db')])}`,
-    `${shellCommand([plan.services.node_path])} --import tsx packages/curator/scripts/issue-service-token.ts --name ${name} --revoke`,
+    `${shellCommand([plan.services.node_path])} ${tokenScript('curator')} --name ${name} --revoke`,
   ].join(' ');
 }
 

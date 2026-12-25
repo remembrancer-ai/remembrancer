@@ -28,6 +28,10 @@ export interface ServiceBackend {
   /** Install the staged unit if needed and make sure the service is running. */
   start(unit: string): Promise<void>;
   restart(unit: string): Promise<void>;
+  /** Stop the service and wait until its process has ended; it stays installed. */
+  stop(unit: string): Promise<void>;
+  /** Start a stopped service from the definition that is installed, whatever that says. */
+  resume(unit: string): Promise<void>;
   health(unit: string): Promise<ServiceHealth>;
   /** When the running service started, or null when it is not running. */
   startedAt(unit: string): Promise<Date | null>;
@@ -50,10 +54,13 @@ export function createSystemdBackend(input: {
   host: Host;
   prompter: Prompter;
   stagingDir: string;
+  dataDir?: string;
   sudo: boolean;
+  /** The installer command this runs for, which messages name. */
+  command?: 'install' | 'update';
 }): ServiceBackend {
   const { host, prompter } = input;
-  const runAsRoot = (commands: string[][], purpose: string) => runRootCommands({ ...input, command: 'install' }, commands, purpose);
+  const runAsRoot = (commands: string[][], purpose: string) => runRootCommands({ ...input, command: input.command ?? 'install' }, commands, purpose);
 
   async function systemctl(args: string[]): Promise<string> {
     return (await host.run('systemctl', args)).stdout.trim();
@@ -90,6 +97,14 @@ export function createSystemdBackend(input: {
     async restart(unit) {
       await runAsRoot([['systemctl', 'restart', unit]], `restart ${unit}`);
     },
+    async stop(unit) {
+      if (['inactive', 'failed'].includes(await systemctl(['is-active', unit]))) return;
+      await runAsRoot([['systemctl', 'stop', unit]], `stop ${unit}`);
+    },
+    async resume(unit) {
+      if (await systemctl(['is-active', unit]) === 'active') return;
+      await runAsRoot([['systemctl', 'start', unit]], `start ${unit}`);
+    },
     async health(unit) {
       const output = await systemctl(['show', unit, '--property=ActiveState', '--property=SubState', '--property=NRestarts']);
       const values = Object.fromEntries(output.split('\n').map(line => line.split('=', 2) as [string, string]));
@@ -121,7 +136,7 @@ export function createSystemdBackend(input: {
  * a headless one stops so `vault-installer <command>` can be run again afterwards.
  */
 export async function runRootCommands(
-  input: { host: Host; prompter: Prompter; sudo: boolean; command: 'install' | 'uninstall'; dataDir?: string },
+  input: { host: Host; prompter: Prompter; sudo: boolean; command: 'install' | 'uninstall' | 'update'; dataDir?: string },
   commands: string[][],
   purpose: string,
 ): Promise<void> {
@@ -132,7 +147,7 @@ export async function runRootCommands(
   if (!input.sudo) {
     prompter.note(shown.join('\n'), `Run these as root to ${purpose}`);
     if (!prompter.interactive || !await prompter.confirm({ message: 'Have you run them?', initialValue: true })) {
-      // The install names the command that continues it (install.ts); uninstall's is named here.
+      // The install names the command that continues it (install.ts); the others' are named here.
       throw new ServicePausedError(input.command === 'install'
         ? `Run the commands above to ${purpose}.`
         : `Run the commands above to ${purpose}, then run ${again}.`);
@@ -198,6 +213,8 @@ export function createProcessBackend(input: {
 
   return {
     start,
+    stop,
+    resume: start,
     async restart(unit) {
       await stop(unit);
       await start(unit);

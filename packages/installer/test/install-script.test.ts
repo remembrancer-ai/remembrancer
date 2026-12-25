@@ -81,7 +81,7 @@ async function bootstrap(args: string[], machine: Machine = {}) {
       `echo '{"plan":true}'`,
     ].join('\n'));
     await fake('npm', [
-      `echo "npm $* SHARP=$SHARP_IGNORE_GLOBAL_LIBVIPS" >> ${log}`,
+      `echo "npm $* SHARP=$SHARP_IGNORE_GLOBAL_LIBVIPS\${ONNXRUNTIME_NODE_INSTALL_CUDA:+ CUDA=$ONNXRUNTIME_NODE_INSTALL_CUDA}" >> ${log}`,
       'echo "npm output"',
       ...(failBuild ? ['if [ "$1" = run ]; then echo "error TS2304: Cannot find name"; exit 2; fi'] : []),
     ].join('\n'));
@@ -114,7 +114,7 @@ describe('install.sh', () => {
     expect(status).toBe(0);
     expect(calls).toEqual([
       ...CHECKS,
-      'npm ci SHARP=1',
+      'npm ci SHARP=1 CUDA=skip',
       'npm run build SHARP=',
       'node packages/installer/dist/cli.js install --answers a.json --yes',
     ]);
@@ -156,7 +156,7 @@ describe('install.sh', () => {
   it('reinstalls current-looking dependencies built for another Node.js', async () => {
     const { calls } = await bootstrap([], { withModules: true, nativeLoads: false });
 
-    expect(calls).toContain('npm ci SHARP=1');
+    expect(calls).toContain('npm ci SHARP=1 CUDA=skip');
   });
 
   it('passes the installer\'s other commands through, and skips dependencies that are current', async () => {
@@ -182,7 +182,7 @@ describe('install.sh', () => {
     expect(stderr).toContain('  error TS2304: Cannot find name');
     expect(logs).toHaveLength(1);
     expect(stderr).toContain(`The full output is in ${join(tmp, logs[0] as string)}.`);
-    expect(await readFile(join(tmp, logs[0] as string), 'utf8')).toContain('$ env SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm ci\nnpm output\n');
+    expect(await readFile(join(tmp, logs[0] as string), 'utf8')).toContain('$ env SHARP_IGNORE_GLOBAL_LIBVIPS=1 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci\nnpm output\n');
     expect(calls.at(-1)).toBe('npm run build SHARP=');
   });
 

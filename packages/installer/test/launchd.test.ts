@@ -2,7 +2,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CommandResult, Host } from '../src/host.js';
-import { parseVmStat } from '../src/host.js';
+import { createSystemHost, parseVmStat } from '../src/host.js';
 import {
   createLaunchdBackend,
   parseLaunchctlPrint,
@@ -146,14 +146,18 @@ describe('parseVmStat', () => {
  * A Mac whose launchctl answers from `loaded` (label → `launchctl print` output); every
  * call is recorded. Agents and logs are real files under a temporary home.
  */
-async function mac(options: { loaded?: Record<string, string>; failBootstrap?: number } = {}) {
+async function mac(options: { loaded?: Record<string, string>; failBootstrap?: number; stillRunning?: number } = {}) {
   const home = await makeTree({});
   const dataDir = join(home, 'vault-suite-data');
   const stagingDir = join(dataDir, 'installer', 'units');
   await mkdir(stagingDir, { recursive: true });
   const calls: string[][] = [];
+  /** The time each launchctl command was given, in seconds, by its first words. */
+  const limits: Record<string, number | undefined> = {};
   const loaded = { ...options.loaded };
   let bootstrapFailures = options.failBootstrap ?? 0;
+  /** How many more times `ps -p` finds a process that was told to stop. */
+  let stillRunning = options.stillRunning ?? 0;
   const ok = (stdout = ''): CommandResult => ({ code: 0, stdout, stderr: '' });
   const host: Host = fakeHost({
     platform: 'darwin',
@@ -167,8 +171,10 @@ async function mac(options: { loaded?: Record<string, string>; failBootstrap?: n
         return null;
       }
     },
-    run: async (command, args) => {
+    run: async (command, args, runOptions) => {
       calls.push([command, ...args]);
+      limits[args.slice(0, -1).join(' ')] = runOptions?.timeoutMs === undefined ? undefined : runOptions.timeoutMs / 1000;
+      if (command === 'ps' && args[0] === '-p') return stillRunning-- > 0 ? ok() : { code: 1, stdout: '', stderr: '' };
       if (command === 'ps') return ok('Wed Nov 19 23:23:29 2026\n');
       if (command !== 'launchctl') return ok();
       const label = args.at(-1)?.split('/').at(-1)?.replace(/\.plist$/, '') ?? '';
@@ -189,7 +195,7 @@ async function mac(options: { loaded?: Record<string, string>; failBootstrap?: n
   const backend = (prompter = createScriptedPrompter({ version: 1, vault: { path: '/v' } }, () => {})) =>
     createLaunchdBackend({ host, prompter, stagingDir, dataDir, wait: async () => {} });
   const launchctl = () => calls.filter(call => call[0] === 'launchctl' && call[1] !== 'print').map(call => call.slice(1).join(' '));
-  return { host, home, dataDir, staged, agent, backend, calls, launchctl, loaded };
+  return { host, home, dataDir, staged, agent, backend, calls, limits, launchctl, loaded };
 }
 
 describe('launchd backend', () => {
@@ -292,6 +298,54 @@ describe('launchd backend', () => {
     expect(await backend.recentLogs('remembrancer-engine.service')).toBe('');
     expect(m.launchctl()).toEqual(['kickstart gui/501/remembrancer-engine', 'kickstart -k gui/501/remembrancer-engine']);
     expect(backend.logCommand('remembrancer-engine.service')).toBe(`tail -n 100 ${log}`);
+  });
+
+  it('waits for a service that takes all the time launchd gives it to stop', async () => {
+    const m = await mac({ loaded: { 'remembrancer-engine': '\tstate = running\n' } });
+    // The time to stop, and the pause launchd may keep before starting it again.
+    const plist = renderEnginePlist(SPEC);
+    const seconds = (key: string) => Number(new RegExp(`<key>${key}</key>\\s*<integer>(\\d+)`).exec(plist)?.[1]);
+    const longest = seconds('ExitTimeOut') + seconds('ThrottleInterval');
+    expect(longest).toBe(100);
+
+    await m.backend().restart('remembrancer-engine.service');
+    await removeLaunchAgents(m.host, replayPrompter({}).prompter, [{ unit: 'remembrancer-engine.service', path: m.agent }]);
+
+    expect(m.limits['kickstart -k']).toBeGreaterThan(longest);
+    expect(m.limits['bootout']).toBeGreaterThan(longest);
+  });
+
+  it('stops an agent only once its process has ended, which bootout does not wait for', async () => {
+    const m = await mac({ loaded: { 'remembrancer-engine': '\tstate = running\n\tpid = 4242\n' }, stillRunning: 3 });
+    const backend = m.backend();
+
+    await backend.stop('remembrancer-engine.service');
+
+    expect(m.launchctl()).toEqual(['bootout gui/501/remembrancer-engine']);
+    expect(m.calls.filter(call => call[0] === 'ps')).toEqual(Array.from({ length: 4 }, () => ['ps', '-p', '4242']));
+    // Again: nothing is loaded, so nothing is done.
+    await backend.stop('remembrancer-engine.service');
+    expect(m.launchctl()).toHaveLength(1);
+
+    const stuck = await mac({ loaded: { 'remembrancer-engine': '\tstate = running\n\tpid = 4242\n' }, stillRunning: Infinity });
+    await expect(stuck.backend().stop('remembrancer-engine.service')).rejects.toThrow(/did not stop within 120 seconds/);
+  });
+
+  it('starts a stopped agent from its installed definition, with no staged one', async () => {
+    const m = await mac();
+    const backend = m.backend();
+    await backend.resume('remembrancer-engine.service');
+    await backend.resume('remembrancer-engine.service');
+    expect(m.launchctl()).toEqual([`bootstrap gui/501 ${m.agent}`]);
+
+    const exited = await mac({ loaded: { 'remembrancer-engine': '\tstate = not running\n\tlast exit code = 0\n' } });
+    await exited.backend().resume('remembrancer-engine.service');
+    expect(exited.launchctl()).toEqual(['kickstart gui/501/remembrancer-engine']);
+  });
+
+  it('says that a command was stopped for taking too long', async () => {
+    const result = await createSystemHost().run('sleep', ['5'], { timeoutMs: 100 });
+    expect(result).toEqual({ code: null, stdout: '', stderr: 'stopped after 0.1 seconds without finishing' });
   });
 
   it('reports health and start time from launchctl and ps', async () => {

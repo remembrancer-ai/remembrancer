@@ -107,6 +107,20 @@ describe('systemd backend', () => {
     expect(sudo).toEqual([['-n', 'systemctl', 'enable', 'vault-engine.service']]);
   });
 
+  it('stops and starts an installed unit whatever it holds, and leaves one alone that already is', async () => {
+    const [stopped, running] = [machine({}), machine({}, { active: 'active' })];
+    const backend = ({ host }: typeof stopped) => createSystemdBackend({ host, prompter: headless().prompter, stagingDir: '/none', dataDir: '/data', sudo: true, command: 'update' });
+    for (const world of [stopped, running]) {
+      await backend(world).stop('vault-engine.service');
+      await backend(world).resume('vault-engine.service');
+    }
+    expect(running.sudo).toEqual([['-n', 'systemctl', 'stop', 'vault-engine.service']]);
+    expect(stopped.sudo).toEqual([['-n', 'systemctl', 'start', 'vault-engine.service']]);
+
+    const refused = { ...running, host: { ...running.host, runAttached: async () => 1 } };
+    await expect(backend(refused).stop('vault-engine.service')).rejects.toThrow(/Run `.* update --data-dir \/data` again with --no-sudo/);
+  });
+
   it('prints the commands with --no-sudo and pauses headlessly', async () => {
     const { host, sudo } = machine({ [STAGED]: UNIT });
     const { prompter, lines } = headless();

@@ -7,14 +7,16 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const SCRIPT = fileURLToPath(new URL('../../scripts/issue-service-token.ts', import.meta.url));
+/** What the build compiles and vault-installer runs directly. */
+const COMMAND = fileURLToPath(new URL('../../src/auth/issue-service-token.ts', import.meta.url));
 const dirs: string[] = [];
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function run(dbPath: string, args: string[]) {
-  return spawnSync(process.execPath, ['--import', 'tsx', SCRIPT, ...args], {
+function run(dbPath: string, args: string[], script = SCRIPT) {
+  return spawnSync(process.execPath, ['--import', 'tsx', script, ...args], {
     env: { PATH: process.env.PATH, VAULT_PATH: join(dbPath, '..'), DB_PATH: dbPath },
     encoding: 'utf8',
   });
@@ -46,6 +48,15 @@ describe('scripts/issue-service-token.ts', () => {
     } finally {
       db.close();
     }
+  }, 60_000);
+
+  it('is also a command of its own, as installed: one token for one run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'token-command-'));
+    dirs.push(dir);
+    const dbPath = join(dir, 'tokens.db');
+
+    expect(run(dbPath, ['--name', 'installer'], COMMAND).stdout.match(/Authorization: Bearer [0-9a-f]{64}/g)).toHaveLength(1);
+    expect(run(dbPath, ['--name', 'installer', '--revoke']).stdout).toContain('Revoked 1 token for client_id=service-installer');
   }, 60_000);
 
   it('does not create a missing database to revoke from', () => {

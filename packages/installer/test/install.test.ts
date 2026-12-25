@@ -51,6 +51,8 @@ function fakeEngine() {
   const backend: ServiceBackend = {
     start: async unit => { starts.push(unit); },
     restart: async unit => { restarts.push(unit); },
+    stop: async () => {},
+    resume: async () => {},
     // Started long ago until restarted, then after any time the installer records.
     startedAt: async () => restarts.length > 0 ? new Date('2100-01-01T00:00:00Z') : new Date(0),
     health: async () => ({ stopped: false, restarts: 0, detail: 'running' }),
@@ -60,7 +62,7 @@ function fakeEngine() {
   const scripts: string[] = [];
   const revoked: string[] = [];
   const run: Host['run'] = async (_command, args) => {
-    const script = args.find(arg => arg.endsWith('issue-service-token.ts'));
+    const script = args.find(arg => arg.endsWith('issue-service-token.js'));
     if (!script) return { code: 0, stdout: '', stderr: '' };
     if (args.includes('--revoke')) {
       revoked.push(args.slice(args.indexOf(script)).join(' '));
@@ -249,15 +251,15 @@ describe('vault-installer install', () => {
     // stage, the web app's, and a read-only one for verification.
     expect(services.starts).toEqual(['remembrancer-engine.service', 'remembrancer-curator.service']);
     expect(services.minted).toHaveLength(5);
-    expect(services.scripts[2]).toMatch(/packages\/curator\/scripts\/issue-service-token\.ts --name installer --ttl-days 1 --scope curate:read$/);
+    expect(services.scripts[2]).toMatch(/packages\/curator\/dist\/auth\/issue-service-token\.js --name installer --ttl-days 1 --scope curate:read$/);
     expect(services.scripts[3]).toMatch(/--name web-app --ttl-days 36500 --scope curate:read,curate:trigger$/);
     expect(result.stdout).toContain('✓ Curator is running   http://localhost:3335/mcp');
     expect(result.stdout).toContain('✓ Models: 6 model settings resolve to enabled, priced models with keys; off: engine.visionModel');
     expect(result.stdout).not.toMatch(/^✗ /m);
     // The handoff revoked the installer's tokens on both services and removed the saved one.
     expect(services.revoked.map(command => command.split(' ')[0]?.split('/packages/')[1])).toEqual([
-      'engine/scripts/issue-service-token.ts',
-      'curator/scripts/issue-service-token.ts',
+      'engine/dist/auth/issue-service-token.js',
+      'curator/dist/auth/issue-service-token.js',
     ]);
     expect(services.revoked.every(command => command.endsWith('--name installer --revoke'))).toBe(true);
     await expect(readFile(join(dataDir, 'installer', 'installer.env'), 'utf8')).rejects.toThrow(/ENOENT/);
@@ -276,7 +278,7 @@ describe('vault-installer install', () => {
     }
     expect(await readdir(join(dataDir, 'installer', 'units'))).toEqual(['remembrancer-curator.service', 'remembrancer-engine.service']);
     expect(await readFile(join(dataDir, 'installer', 'units', 'remembrancer-engine.service'), 'utf8'))
-      .toContain(`EnvironmentFile=${join(dataDir, 'engine.env')}\n`);
+      .toContain(` --env-file=${join(dataDir, 'engine.env')} `);
 
     // Adoption created the vault's type (and no note type), typed Alpha over MCP, and kept
     // every undo operation: one field, one type, and one batch of notes.

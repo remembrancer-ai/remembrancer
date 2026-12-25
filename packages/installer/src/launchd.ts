@@ -5,7 +5,17 @@ import type { Prompter } from './prompter.js';
 import { launchdLabel, serviceDirFor, serviceFileName } from './service-manager.js';
 import { ServiceError, type ServiceBackend } from './services.js';
 import { shellCommand } from './text.js';
-import { curatorCommand, engineCommand, UnitError, type ServiceSpec } from './units.js';
+import { curatorCommand, engineCommand, UnitError, withEnvFile, type ServiceSpec } from './units.js';
+
+/** As systemd's RestartSec=10; its default stop timeout is 90 seconds. */
+const ENGINE_THROTTLE_SECONDS = 10;
+const ENGINE_EXIT_SECONDS = 90;
+/**
+ * How long a launchctl command that changes a service may take, and a service may take to
+ * stop. `kickstart -k` waits for that, and Engine first reads every waiting note into its
+ * search index, for as long as launchd lets it: right after an install that is all of them.
+ */
+const LAUNCHCTL_TIMEOUT_MS = (ENGINE_EXIT_SECONDS + ENGINE_THROTTLE_SECONDS + 20) * 1000;
 
 /** Where a launchd agent writes its output; launchd has no journal. */
 export function serviceLogPath(dataDir: string, unit: string): string {
@@ -14,26 +24,22 @@ export function serviceLogPath(dataDir: string, unit: string): string {
 
 /**
  * Engine as a launchd agent in `~/Library/LaunchAgents`: it starts when the user logs in
- * and runs as them, so nothing needs root. launchd reads no env file, so Node loads
- * engine.env itself (`--env-file`). Both services start in the data directory, as their
+ * and runs as them, so nothing needs root. Both services start in the data directory, as their
  * systemd units do, and run on the Node binary the checkout was built with.
  */
 export function renderEnginePlist(spec: ServiceSpec): string {
-  const [node, ...args] = engineCommand(spec);
   return renderPlist({
     spec,
-    args: [node as string, `--env-file=${join(spec.dataDir, 'engine.env')}`, ...args],
-    // As systemd's RestartSec=10; its default stop timeout is 90 seconds.
-    throttleSeconds: 10,
-    exitTimeoutSeconds: 90,
+    args: withEnvFile(engineCommand(spec), join(spec.dataDir, 'engine.env')),
+    throttleSeconds: ENGINE_THROTTLE_SECONDS,
+    exitTimeoutSeconds: ENGINE_EXIT_SECONDS,
   });
 }
 
 export function renderCuratorPlist(spec: ServiceSpec): string {
-  const [node, ...args] = curatorCommand(spec);
   return renderPlist({
     spec,
-    args: [node as string, `--env-file=${join(spec.dataDir, 'curator.env')}`, ...args],
+    args: withEnvFile(curatorCommand(spec), join(spec.dataDir, 'curator.env')),
     throttleSeconds: 5,
     exitTimeoutSeconds: 15,
   });
@@ -145,7 +151,7 @@ export function createLaunchdBackend(input: {
 
   async function launchctl(args: string[]): Promise<{ code: number | null; stderr: string }> {
     prompter.info(`Running: ${shellCommand(['launchctl', ...args])}`);
-    return host.run('launchctl', args);
+    return host.run('launchctl', args, { timeoutMs: LAUNCHCTL_TIMEOUT_MS });
   }
 
   async function mustRun(args: string[]): Promise<void> {
@@ -215,6 +221,26 @@ export function createLaunchdBackend(input: {
       await moveLogAside(unit);
       await mustRun(['kickstart', '-k', service(unit)]);
     },
+    async stop(unit) {
+      const loaded = await job(unit);
+      if (!loaded) return;
+      const args = ['bootout', service(unit)];
+      const result = await launchctl(args);
+      if (result.code !== 0 && await job(unit)) throw launchctlFailed(args, result);
+      if (loaded.pid === null) return;
+      // bootout returns at once, while the service is still finishing what it was doing.
+      for (let waited = 0; (await host.run('ps', ['-p', String(loaded.pid)])).code === 0; waited++) {
+        if (waited >= LAUNCHCTL_TIMEOUT_MS / 1000) throw new ServiceError(`${launchdLabel(unit)} did not stop within ${waited} seconds.`);
+        await wait(1000);
+      }
+    },
+    async resume(unit) {
+      const loaded = await job(unit);
+      if (loaded?.state === 'running') return;
+      await moveLogAside(unit);
+      if (loaded) await mustRun(['kickstart', service(unit)]);
+      else await bootstrap(unit);
+    },
     async health(unit) {
       const loaded = await job(unit);
       if (!loaded) return { stopped: true, restarts: 0, detail: 'not loaded in launchd' };
@@ -250,7 +276,7 @@ export function createLaunchdBackend(input: {
 
 function launchctlFailed(args: readonly string[], result: { code: number | null; stderr: string }): ServiceError {
   const why = result.stderr.trim();
-  return new ServiceError(`${shellCommand(['launchctl', ...args])} failed (${result.code === null ? 'could not run' : `exit ${result.code}`})${why ? `: ${why}` : ''}.`);
+  return new ServiceError(`${shellCommand(['launchctl', ...args])} failed (${result.code === null ? 'it did not finish' : `exit ${result.code}`})${why ? `: ${why}` : ''}.`);
 }
 
 /** Write an agent definition in one step, readable by launchd (0644). */
@@ -281,7 +307,7 @@ export async function removeLaunchAgents(
     if ((await host.run('launchctl', ['print', target])).code !== 0) continue;
     const args = ['bootout', target];
     prompter.info(`Running: ${shellCommand(['launchctl', ...args])}`);
-    const result = await host.run('launchctl', args);
+    const result = await host.run('launchctl', args, { timeoutMs: LAUNCHCTL_TIMEOUT_MS });
     if (result.code !== 0 && (await host.run('launchctl', ['print', target])).code === 0) {
       throw launchctlFailed(args, result);
     }

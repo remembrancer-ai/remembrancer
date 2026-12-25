@@ -2,7 +2,7 @@ import { createAnalyzerRunner, analyzerCommandForRepo, type AnalyzerCommand } fr
 import { runBackupChoice, type BackupPlan } from './backup.js';
 import { askInstallCurator, chooseJournalType, runCuratorScheduleStage, type CuratorPlan } from './curator-plan.js';
 import type { Host } from './host.js';
-import { installerCommand, requiredNodeMajor } from './layout.js';
+import { installerCommand, readBundle, requiredNodeMajor } from './layout.js';
 import { runModelsStage, type ModelsPlan } from './models.js';
 import { hasFailures, runPreflight, type CheckResult } from './preflight.js';
 import { showStep, type Prompter } from './prompter.js';
@@ -106,7 +106,9 @@ export async function planInstall(context: PlanContext): Promise<PlannedInstall>
   let vault: VaultPlan | null = null;
   let structure: StructurePlan | null = null;
   if (preflight.some(check => check.id === 'build' && check.status === 'fail')) {
-    prompter.warn('Your notes cannot be read until Remembrancer is built. Run `npm ci && npm run build` in the Remembrancer folder, then start again.');
+    prompter.warn(await readBundle(host, repoRoot) !== null
+      ? 'Your notes cannot be read with this download (see the check marked ✗ above). Download Remembrancer again, then start again.'
+      : 'Your notes cannot be read until Remembrancer is built. Run `npm ci && npm run build` in the Remembrancer folder, then start again.');
   } else {
     const analyzer = createAnalyzerRunner(context.analyzerCommand ?? analyzerCommandForRepo(repoRoot));
     step('folder');
