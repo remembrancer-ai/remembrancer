@@ -527,3 +527,18 @@ describe("AC-9: exact-title match suppresses keep-unresolved row", () => {
     expect(keepRow).toBeNull();
   });
 });
+
+describe("an offered node (#1060)", () => {
+  it("comes first, once, until something is typed", async () => {
+    mockQueryNodes.mockResolvedValue(okQueryNodes([makeCandidate("p1", "Garden"), makeCandidate("p2", "Kitchen remodel")]));
+    const onPick = vi.fn<(result: PickResult) => void>();
+    await renderAndWaitForMount(<ReferenceAutocomplete field={TASK_FIELD} offer={makeCandidate("p2", "Kitchen remodel", ["project"])} onPick={onPick} onCancel={vi.fn()} />);
+    const titles = () => [...document.querySelectorAll(".ref-autocomplete-title")].map((row) => row.textContent);
+    expect(titles()).toEqual(["Kitchen remodel", "Garden"]);
+    const box = screen.getByRole("textbox");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onPick).toHaveBeenCalledExactlyOnceWith({ kind: "candidate", candidate: { id: "p2", title: "Kitchen remodel", types: ["project"] } });
+    fireEvent.change(box, { target: { value: "gar" } });
+    expect(titles()).toEqual(["Garden", "Kitchen remodel"]);
+  });
+});

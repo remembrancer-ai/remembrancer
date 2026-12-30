@@ -37,6 +37,23 @@ export function dayOfTime(at: string, timeZone: string): string {
   return Number.isNaN(ms) || ms % 86_400_000 === 0 ? at.slice(0, 10) : calendarDate(ms, timeZone);
 }
 
+/**
+ * When the day `date` (YYYY-MM-DD) begins in `timeZone`, in epoch ms: the first minute whose
+ * calendar date is `date` or later. Found by search, so it holds on a day whose midnight a clock
+ * change skips.
+ */
+export function dayStart(date: string, timeZone: string): number {
+  const MINUTE = 60_000;
+  // Every zone's midnight is within 14 hours of UTC's.
+  let before = Date.parse(`${date}T00:00:00Z`) - 15 * 60 * MINUTE;
+  let at = before + 30 * 60 * MINUTE;
+  while (at - before > MINUTE) {
+    const middle = before + Math.floor((at - before) / MINUTE / 2) * MINUTE;
+    if (calendarDate(middle, timeZone) >= date) at = middle; else before = middle;
+  }
+  return at;
+}
+
 /** `date` (YYYY-MM-DD) moved by whole calendar days; daylight saving does not shift it. */
 export function addCalendarDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);

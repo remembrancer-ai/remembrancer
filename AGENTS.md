@@ -82,18 +82,23 @@ shared library when it is genuinely shared. Do not introduce a new package for o
   extraction where its package guidance explicitly permits it.
 - Curator and other clients mutate vault state only through Engine MCP tools, never by
   editing vault Markdown or the Engine SQLite database directly. One exception, the owner's
-  (2026-12-12, #564; widened 2026-12-13, #814, and 2026-12-15, #869): the Obsidian plugin runs
-  inside Obsidian, and writes two things there (as task plugins do) so they work when Engine
-  can't be reached.
+  (2026-12-12, #564; widened 2026-12-13, #814, 2026-12-15, #869, and 2026-12-28, #1030): the
+  Obsidian plugin runs inside Obsidian, and writes three things there (as task plugins do) so
+  they work when Engine can't be reached.
   - **Task notes.** Its task tools make a task note, edit a task note's frontmatter and text,
     rename it, and put a link where a converted line was.
+  - **A line the user gives a type.** It makes a note of that type, any the vault defines, and
+    puts a link where the line was. When the line is only a link to a note, that note gets the
+    type beside the ones it has.
   - **The fields of any other note**, from a chip in a note or in the related-notes panel beside
-    it: only the fields the schemas of the
-    note's types define, on a note that exists and has such a type. Never its text, its name or
-    its types, never a new note, and nothing on a page Engine writes (a wiki page, or any type
-    whose schema is marked `engine_managed`).
+    it: only the fields the schemas of the note's types define, on a note that exists and has
+    such a type.
 
-  Engine indexes those as ordinary note edits. Every one of those file writes is in one module,
+  On a note that is no task it never changes the text or the name and never takes a type away,
+  and it writes nothing of a page Engine writes (a wiki page, or any type whose schema is marked
+  `engine_managed`), a new one included.
+
+  Engine indexes all of those as ordinary note edits. Every one of those file writes is in one module,
   `packages/obsidian-plugin/src/tasks/task-writer.ts`, and a test (`test/writes.test.ts`) fails
   when another module of the plugin writes to the vault. Nothing else in the plugin writes
   Markdown: the writer checks what the note is as it writes, leaves one that is not a task (or

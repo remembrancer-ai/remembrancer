@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { candidateKeysForNode, targetMatchesKeys, type CandidateKeys } from './candidate-keys.js';
 import { ResolutionLookup, anchoredLinkName, resolveTarget } from './resolve.js';
 import { readReferencePolicyVersion } from '../db/reference-policy-version.js';
+import type { ReferenceCatalog } from './relationship-policy.js';
 import type { ReferenceDiagnostic } from '../pipeline/diagnostics.js';
 import { TYPED_REFERENCE_EDGE_SQL, readNodeResolutionIdentity, refreshTypedReferences, type NodeResolutionIdentity } from './typed-refresh.js';
 
@@ -104,12 +105,17 @@ export function refreshOnCreate(db: Database.Database, nodeId: string): Referenc
  * Step 3: run refreshOnCreate-equivalent over still-NULL rows — rows whose
  *         raw target now matches the renamed node's new keys.
  */
-export function refreshOnRename(db: Database.Database, nodeId: string, before?: NodeResolutionIdentity | null, options: { deferTypedReferences?: boolean } = {}): ReferenceDiagnostic[] {
+export function refreshOnRename(db: Database.Database, nodeId: string, before?: NodeResolutionIdentity | null, options: {
+  deferTypedReferences?: boolean;
+  /** The vault after the change, which a run of writes shares (#1065). */
+  catalog?: () => ReferenceCatalog;
+  lookup?: () => ResolutionLookup;
+} = {}): ReferenceDiagnostic[] {
   const legacy = legacyEdges(db);
   let unbound: ReferenceDiagnostic[] = [];
   const tx = db.transaction(() => {
     const after = readNodeResolutionIdentity(db, nodeId);
-    if (!options.deferTypedReferences) unbound = refreshTypedReferences(db, { kind: 'node', before: before ?? null, after }).unbound ?? [];
+    if (!options.deferTypedReferences) unbound = refreshTypedReferences(db, { kind: 'node', before: before ?? null, after }, options.catalog).unbound ?? [];
     const affected = db
       .prepare(
         `SELECT DISTINCT target FROM relationships WHERE resolved_target_id = ?${legacy}`
@@ -120,7 +126,7 @@ export function refreshOnRename(db: Database.Database, nodeId: string, before?: 
 
     const upd = db.prepare(`UPDATE relationships SET resolved_target_id = ? WHERE target = ? AND resolved_target_id IS NULL${legacy}`);
     for (const { target } of affected) {
-      const resolved = resolveTarget(db, target);
+      const resolved = options.lookup ? options.lookup().resolve(target) : resolveTarget(db, target);
       if (resolved) {
         upd.run(resolved.id, target);
       }

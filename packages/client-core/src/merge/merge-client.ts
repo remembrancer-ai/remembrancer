@@ -32,6 +32,8 @@ export interface MergePreview {
   /** The leaving note's title becomes another name of the kept note. */
   alias: boolean;
   text: 'added' | 'same' | 'none';
+  /** Lines added, when the kept note holds the rest already. */
+  newLines?: number;
   links: { notes: number; examples: MergeRef[]; left: Array<{ path: string; field: string }> };
   wiki: { removed: Array<MergeRef & { pinned: boolean; own_text: boolean }>; moved: MergeRef[]; links_left: number };
   moved: { memories: number; board_links: number; conversation_links: number; transcripts: number };
@@ -80,7 +82,8 @@ interface MergeData {
   };
   types_added: string[];
   aliases_added: string[];
-  body: { joined: string[]; same_text: string[] };
+  /** `added` is missing on an Engine from before #985, which added every text whole. */
+  body: { joined: string[]; added?: Array<{ lines: number; whole: boolean }>; same_text: string[] };
   links: { notes: number; examples: MergeRef[]; fields_left_alone: Array<{ path: string; field: string }> };
   /** Missing on an Engine from before #884, which left a note with two wikis after a merge. */
   wiki?: MergePreview['wiki'];
@@ -121,6 +124,7 @@ export function mergeClient(input: { gone: MergeNote; kept: MergeNote; connect()
       types: types_added,
       alias: aliases_added.length > 0,
       text: body.joined.length > 0 ? 'added' : body.same_text.length > 0 ? 'same' : 'none',
+      ...(body.added?.[0]?.whole === false ? { newLines: body.added[0].lines } : {}),
       links: { notes: links.notes, examples: links.examples, left: links.fields_left_alone },
       wiki, moved,
     } };

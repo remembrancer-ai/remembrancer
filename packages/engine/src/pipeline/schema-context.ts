@@ -5,6 +5,7 @@
 
 import type Database from 'better-sqlite3';
 import type { EffectiveFieldSet, FieldClaim, GlobalFieldDefinition } from '../validation/types.js';
+import { readReferencePolicyVersion } from '../db/reference-policy-version.js';
 import { getGlobalField, listGlobalFields } from '../global-fields/crud.js';
 import { mergeFieldClaims } from '../validation/merge.js';
 
@@ -82,6 +83,27 @@ export function loadSchemaContext(db: Database.Database, types: string[]): Schem
   }
 
   return { claimsByType, globalFields };
+}
+
+/**
+ * The definitions a node's links are written by. On reference policy 2 a field defined as a link
+ * is written with its brackets on every node that has it, so the definitions of the node's fields
+ * that its types don't have are added. A write and an undo both ask here: an undo that didn't took
+ * the brackets off such a link (#1040).
+ */
+export function loadReferenceDefinitions(
+  db: Database.Database,
+  globalFields: ReadonlyMap<string, GlobalFieldDefinition>,
+  fieldNames: Iterable<string>,
+): Map<string, GlobalFieldDefinition> {
+  const definitions = new Map(globalFields);
+  if (readReferencePolicyVersion(db) !== 2) return definitions;
+  for (const name of fieldNames) {
+    if (definitions.has(name)) continue;
+    const definition = getGlobalField(db, name);
+    if (definition) definitions.set(name, definition);
+  }
+  return definitions;
 }
 
 /** Load the immutable schema inputs once for callers evaluating many nodes. */

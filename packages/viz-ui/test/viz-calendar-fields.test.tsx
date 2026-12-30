@@ -18,6 +18,7 @@ vi.mock('../src/use-viz-refs.js', () => ({ useVizRefFields: vi.fn(() => new Set<
 import { _resetCachesForTest } from '../src/use-viz-schema.js';
 import { VizCardView } from '../src/VizCard.js';
 import { VizClientProvider } from '../src/viz-client-context.js';
+import { choose, optionsOf } from '../../chat-ui/test/choose.js';
 
 const field = (name: string, type: string) => ({ name, type, required: false, default_value: null, ui: null });
 const SCHEMAS: Record<string, Schema> = {
@@ -52,7 +53,7 @@ function renderCard(spec: VizSpec, opts: { onSpecChange?: (next: VizSpec) => voi
 }
 
 const openLayout = () => fireEvent.click(screen.getByRole('button', { name: 'Layout: Calendar' }));
-const options = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.value);
+const options = (select: HTMLElement) => optionsOf(select).map((o) => o.value);
 
 describe('calendar Layout menu: Date field and End field (#574)', () => {
   it('lists the date fields of the view\'s types and saves the picked one as date_field', async () => {
@@ -60,8 +61,9 @@ describe('calendar Layout menu: Date field and End field (#574)', () => {
     renderCard(SPEC, { onSpecChange });
     openLayout();
     const date = screen.getByRole('combobox', { name: 'Date field' });
-    await waitFor(() => expect(options(date)).toEqual(['', 'start', 'end']));
-    fireEvent.change(date, { target: { value: 'start' } });
+    expect(date.textContent).toBe('Choose a field');
+    await waitFor(() => expect(options(date)).toEqual(['start', 'end']));
+    choose(date, 'start');
     expect(onSpecChange).toHaveBeenCalledWith({ ...SPEC, date_field: 'start' });
   });
 
@@ -70,10 +72,10 @@ describe('calendar Layout menu: Date field and End field (#574)', () => {
     const spec = { ...SPEC, date_field: 'start', end_date_field: 'end' };
     renderCard(spec, { onSpecChange });
     openLayout();
-    const end = screen.getByRole('combobox', { name: 'End field' }) as HTMLSelectElement;
+    const end = screen.getByRole('combobox', { name: 'End field' }) as HTMLButtonElement;
     await waitFor(() => expect(options(end)).toEqual(['', 'end']));
     expect(end.value).toBe('end');
-    fireEvent.change(end, { target: { value: '' } });
+    choose(end, '');
     expect(onSpecChange).toHaveBeenLastCalledWith({ ...SPEC, date_field: 'start' });
   });
 
@@ -83,7 +85,7 @@ describe('calendar Layout menu: Date field and End field (#574)', () => {
     openLayout();
     const date = screen.getByRole('combobox', { name: 'Date field' });
     await waitFor(() => expect(options(date)).toEqual(['start', 'end']));
-    fireEvent.change(date, { target: { value: 'end' } });
+    choose(date, 'end');
     expect(onSpecChange).toHaveBeenCalledWith({ ...SPEC, date_field: 'end' });
   });
 
@@ -91,7 +93,7 @@ describe('calendar Layout menu: Date field and End field (#574)', () => {
     renderCard({ ...SPEC, query: { types: ['task'] } }, { onSpecChange: vi.fn(), rows: [trip('Call', { date: '2026-06-15' })] });
     expect(screen.getByText('by date')).toBeDefined();
     openLayout();
-    const date = screen.getByRole('combobox', { name: 'Date field' }) as HTMLSelectElement;
+    const date = screen.getByRole('combobox', { name: 'Date field' }) as HTMLButtonElement;
     expect(date.value).toBe('date');
     await waitFor(() => expect(options(date)).toEqual(['due', 'date']));
   });

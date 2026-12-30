@@ -6,28 +6,33 @@ import { engine } from '../lib/server.js';
 import { wrote } from '../lib/toasts.js';
 import { Link } from '../ui/link.js';
 import { Button, ButtonLink, Dialog, Loading, Menu, Pair, Pill, Quiet, Section, Shown, Trouble } from '../ui/parts.js';
+import { Pick } from '../ui/pick.js';
 import { Confirm, Lines } from './confirm.js';
 import { FieldForm } from './field-form.js';
-import { kindWords, schemaTrouble, TYPE_WORDS, useField, valueText, type Changed, type FieldType, type GlobalField } from './schema.js';
+import { MergeField, ONLY_THIS_VIEW } from './merge-field.js';
+import { DeleteField } from './remove-field.js';
+import { FIELD_TYPES, kindWords, schemaTrouble, TYPE_WORDS, typeOption, useField, useFieldNames, valueText, withField, type Changed, type FieldType, type GlobalField } from './schema.js';
 
-/** Notes with a value in a field, as a table to look through. */
-export const withField = (field: string, value?: unknown): string => href('explore', { view: JSON.stringify({ kind: 'table', title: '', query: { fields: { [field]: value === undefined ? { exists: true } : { eq: value } }, limit: 50 }, display_fields: [field] }) });
-
-function RenameField({ field, onClose, onDone }: { field: GlobalField; onClose: () => void; onDone: (name: string) => void }) {
+/** `inView`: asked for from a column of a view, which takes the new name itself. */
+export function RenameField({ field, inView, onClose, onDone }: { field: GlobalField; inView?: boolean; onClose: () => void; onDone: (name: string) => void | (() => void) }) {
   const [name, setName] = useState(field.name);
   const [sure, setSure] = useState(false);
   const wanted = name.trim();
   const { claimed_by_types: types, node_count: notes } = field;
+  const others = useFieldNames();
+  const taken = wanted !== field.name && (others.data?.some((other) => other.name === wanted) ?? false);
+  if (sure && taken) return <MergeField from={field.name} into={wanted} links={field.field_type === 'reference' || field.list_item_type === 'reference'} inView={inView} onClose={onClose} onDone={() => onDone(wanted)} />;
   if (sure) {
     return <Confirm title={`Rename ${field.name} to ${wanted}?`} action="Rename field" said={`“${field.name}” is now “${wanted}”.`} onClose={onClose} onDone={() => onDone(wanted)}
-      look={async () => <Lines>{[notes > 0 ? `${counted(notes, 'node')} ${notes === 1 ? 'gets' : 'get'} the new name${types.length > 0 ? `, across ${types.join(', ')}` : ''}.` : 'No node has a value in it.', 'The vault map and boards keep the old name until you change it there.']}</Lines>}
+      look={async () => <Lines>{[notes > 0 ? `${counted(notes, 'node')} ${notes === 1 ? 'gets' : 'get'} the new name${types.length > 0 ? `, across ${types.join(', ')}` : ''}.` : 'No node has a value in it.', `The vault map and boards keep the old name until you change it there.${inView ? ` ${ONLY_THIS_VIEW}` : ''}`]}</Lines>}
       act={async () => (await engine.run<Changed>('rename-global-field', { old_name: field.name, new_name: wanted })).data} />;
   }
   return (
     <Dialog title={`Rename ${field.name}`} onClose={onClose}>
       <form className="wa-form" onSubmit={(event) => { event.preventDefault(); if (wanted && wanted !== field.name) setSure(true); }}>
         <label><span>New name</span><input className="wa-input" required value={name} onChange={(event) => setName(event.target.value)} /></label>
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={!wanted || wanted === field.name}>Next</Button></div>
+        {taken && <p>There is already a field with that name. Merge “{field.name}” into it?</p>}
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={!wanted || wanted === field.name || (!others.data && !others.error)}>{taken ? 'Merge into it…' : 'Next'}</Button></div>
       </form>
     </Dialog>
   );
@@ -43,6 +48,7 @@ function ChangeKind({ field, onClose }: { field: GlobalField; onClose: () => voi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const values = useTool<{ values: Array<{ value: unknown; count: number }> }>(engine, 'list-field-values', type === 'enum' ? { field_name: field.name, limit: 200 } : null);
+  const none = values.data?.values.length === 0;
   const args = { name: field.name, field_type: type, expected_enum_groups_hash: field.enum_groups_hash, ...(type === 'enum' ? { enum_values: field.enum_values ?? (values.data?.values ?? []).map(({ value }) => String(value)) } : {}), ...(field.enum_groups && type !== 'enum' ? { enum_groups: null } : {}), ...(type === 'list' ? { list_item_type: field.field_type === 'reference' ? 'reference' : 'string' } : {}) };
   const look = (event: FormEvent): void => {
     event.preventDefault();
@@ -60,8 +66,8 @@ function ChangeKind({ field, onClose }: { field: GlobalField; onClose: () => voi
   return (
     <Dialog title={`Field type of ${field.name}`} onClose={onClose} keep={busy}>
       <form className="wa-form" onSubmit={look}>
-        <label><span>New field type (now {TYPE_WORDS[field.field_type].toLowerCase()})</span><select className="wa-select" value={type} onChange={(event) => { setType(event.target.value as FieldType); setFound(null); setDrop(false); }}><option value="">Pick one</option>{(Object.keys(TYPE_WORDS) as FieldType[]).filter((key) => key !== field.field_type).map((key) => <option key={key} value={key}>{TYPE_WORDS[key]}</option>)}</select></label>
-        {type === 'enum' && !field.enum_values && <p className="wa-dim">Its choices will be the values already in your notes.</p>}
+        <label><span>New field type (now {TYPE_WORDS[field.field_type].toLowerCase()})</span><Pick label="New field type" value={type} onChange={(next) => { setType(next); setFound(null); setDrop(false); }} placeholder="Pick one" options={FIELD_TYPES.filter((key) => key !== field.field_type).map(typeOption)} /></label>
+        {type === 'enum' && !field.enum_values && <p className="wa-dim">{none ? 'Its choices would be the values already in your nodes, and no node has one yet. Give a node a value first.' : 'Its choices will be the values already in your nodes.'}</p>}
         {field.enum_groups && type !== '' && type !== 'enum' && <p className="wa-dim">Its choice groups are removed too.</p>}
         {found && <>
           <p>{found.affected_nodes === 0 ? 'No node has a value in it.' : `${counted(found.coercible.length, 'value')} of ${count(found.affected_nodes)} can be converted to ${TYPE_WORDS[type as FieldType].toLowerCase()}.`}</p>
@@ -69,7 +75,7 @@ function ChangeKind({ field, onClose }: { field: GlobalField; onClose: () => voi
             <label className="wa-check"><input type="checkbox" checked={drop} onChange={(event) => setDrop(event.target.checked)} /><span>Remove {lost === 1 ? 'it' : 'them'} from the {lost === 1 ? 'node' : 'nodes'}<span className="wa-dim">You can undo this.</span></span></label></>}
         </>}
         {error && <Trouble>{error}</Trouble>}
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button>{found ? <Button look="primary" disabled={busy || (lost > 0 && !drop)} onClick={apply}>{busy ? 'Changing…' : 'Change it'}</Button> : <Button submit look="primary" disabled={busy || !type || (type === 'enum' && !field.enum_values && !values.data)}>{busy ? 'Checking…' : 'Preview'}</Button>}</div>
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button>{found ? <Button look="primary" disabled={busy || (lost > 0 && !drop)} onClick={apply}>{busy ? 'Changing…' : 'Change it'}</Button> : <Button submit look="primary" disabled={busy || !type || (type === 'enum' && !field.enum_values && (!values.data || none))}>{busy ? 'Checking…' : 'Preview'}</Button>}</div>
       </form>
     </Dialog>
   );
@@ -107,7 +113,7 @@ const MOST = 1000;
 const SHOWN = 40;
 
 function Values({ field }: { field: GlobalField }) {
-  const read = useTool<{ values: Array<{ value: unknown; count: number }>; total_nodes: number; total_distinct: number }>(engine, 'list-field-values', { field_name: field.name, limit: MOST });
+  const read = useTool<{ values: Array<{ value: unknown; count: number; item?: true }>; total_nodes: number; total_distinct: number }>(engine, 'list-field-values', { field_name: field.name, limit: MOST, list_items: true });
   const [all, setAll] = useState(false);
   const complete = read.data !== undefined && read.data.total_distinct <= read.data.values.length;
   const groupOf = new Map((field.enum_groups?.groups ?? []).flatMap((group) => group.values.map((value) => [value, group.label ?? group.name] as const)));
@@ -120,7 +126,7 @@ function Values({ field }: { field: GlobalField }) {
         <table className="wa-table"><tbody>
           {data.values.slice(0, all ? undefined : SHOWN).map((entry) => {
             const known = !field.enum_values || field.enum_values.includes(String(entry.value));
-            return <tr key={valueText(entry.value)}><td><Link className="wa-link" to={withField(field.name, entry.value)}>{valueText(entry.value)}</Link>{groupOf.has(String(entry.value)) && <span className="wa-faint"> · {groupOf.get(String(entry.value))}</span>}{!known && <> <Pill tone="blocked">not a choice</Pill></>}</td><td className="wa-bar-cell"><div style={{ width: `${(entry.count / max) * 100}%` }} /></td><td className="is-num">{count(entry.count)}</td></tr>;
+            return <tr key={`${entry.item ? 'item' : 'value'}:${valueText(entry.value)}`}><td><Link className="wa-link" to={withField(field.name, { is: entry })}>{valueText(entry.value)}</Link>{groupOf.has(String(entry.value)) && <span className="wa-faint"> · {groupOf.get(String(entry.value))}</span>}{!known && <> <Pill tone="blocked">not a choice</Pill></>}</td><td className="wa-bar-cell"><div style={{ width: `${(entry.count / max) * 100}%` }} /></td><td className="is-num">{count(entry.count)}</td></tr>;
           })}
           {unused.map((choice) => <tr key={`unused:${choice}`}><td className="wa-dim">{choice}</td><td className="wa-bar-cell" /><td className="is-num wa-dim">0</td></tr>)}
         </tbody></table>
@@ -157,9 +163,7 @@ export function FieldPage({ name, onMoved, onGone }: { name: string; onMoved: (n
       {dialog === 'rename' && <RenameField field={field} onClose={close} onDone={onMoved} />}
       {dialog === 'kind' && <ChangeKind field={field} onClose={close} />}
       {dialog === 'groups' && <GroupChoices field={field} onClose={close} />}
-      {dialog === 'delete' && <Confirm title={`Delete the field ${field.name}?`} action="Delete field" danger said={`Field “${field.name}” deleted.`} onClose={close} onDone={onGone}
-        look={async () => <Lines>{[field.claimed_by_types.length > 0 && `${field.claimed_by_types.join(', ')} ${field.claimed_by_types.length === 1 ? 'loses' : 'lose'} it.`, field.node_count > 0 ? `${counted(field.node_count, 'node keeps', 'nodes keep')} the value as plain text.` : 'No node has a value in it.', 'You can undo this.']}</Lines>}
-        act={async () => (await engine.run<Changed>('delete-global-field', { name: field.name })).data} />}
+      {dialog === 'delete' && <DeleteField field={field} onClose={close} onDone={onGone} />}
     </>
   );
 }

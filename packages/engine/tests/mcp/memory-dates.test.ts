@@ -222,7 +222,7 @@ describe('tidying dates by the source note (#706)', () => {
     expect(t.row(t.ids.defaulted).updated_at! > WRITTEN).toBe(true);
     expect(t.row(t.ids.chat).updated_at).toBe(WRITTEN);
     const history = t.service.get({ id: t.ids.defaulted, include_history: true });
-    expect(history.ok && history.data.history).toEqual([expect.objectContaining({ change: 'edited', reason: 'tidied', previous: { valid_at: WRITTEN } })]);
+    expect(history.ok && history.data.history).toEqual([expect.objectContaining({ change: 'edited', reason: 'tidied', previous: { valid_at: WRITTEN, was: expect.any(String) } })]);
     expect((await t.tidy()).data.memories).toBe(0);
   });
 

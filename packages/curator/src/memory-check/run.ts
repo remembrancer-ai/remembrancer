@@ -4,7 +4,7 @@ import {
   checkRun, checkRunGoing, finishCheckRun, markCheckRunUndone, markUndoDone, undosToDo, memoryBatchesOut, recentCheckRuns, saveCheckSpend, startCheckRun, updateCheckItems,
   type CheckItem, type CheckMode, type CheckRun,
 } from '../db/memory-check.js';
-import { handOnUnsettledPairs, pairsChecked } from '../db/reconcile.js';
+import { handOnUnsettledPairs, keepApart, pairsChecked } from '../db/reconcile.js';
 import type { CheckResult, UndoneCheck } from '../engine.js';
 import { jobModel } from '../job-model.js';
 import { NoteSweep } from '../memory-sweep.js';
@@ -117,9 +117,18 @@ async function goOn(deps: CheckDeps, work: CheckWork, { limitUsd, changes, ids }
 
 export interface Decided { applied: CheckItem[]; declined: number[]; skipped: Array<{ memory_id: number; why: string }> }
 
+/** Whether turning this down says that the memory is right as it reads. Turning a question down, or the answer to one, does not. */
+const changesIt = ({ outcome }: CheckResult): boolean => CHANGES.has(outcome) && outcome !== 'asked' && outcome !== 'answered';
+
+/** The user turned these changes down, so two memories one of them would have merged stay two. */
+const keepTurnedDownApart = (db: CheckDeps['db'], results: readonly CheckResult[]): void => {
+  for (const { memory_id, outcome, now_id } of results) if (outcome === 'repeat' && now_id !== undefined) keepApart(db, memory_id, now_id);
+};
+
 /**
- * Makes the changes a preview proposed, all but `except`: those memories stay as they are and count as
- * checked, so the same change is not proposed again. One that changed since the preview is skipped.
+ * Makes the changes a preview proposed, all but `except`: those memories stay as they are, and what they
+ * say is the user's word from then on (owner, 2026-12-27), so no later check changes them: at most it asks.
+ * One that changed since the preview is skipped.
  */
 export async function applyMemoryCheck(deps: CoreDeps, runRef: string, except: readonly number[]): Promise<Decided> {
   const checked = databaseOf(deps);
@@ -142,12 +151,13 @@ export async function applyMemoryCheck(deps: CoreDeps, runRef: string, except: r
   deciding.add(runRef);
   try {
     return await deps.queue.enqueue('memory check decision', async () => {
-      const proposed = open();
+      // Those left out first: a change made before could touch one of them, which would then read as changed since.
+      const proposed = open().sort((a, b) => Number(except.includes(b.result.memory_id)) - Number(except.includes(a.result.memory_id)));
       const decided: Decided = { applied: [], declined: [], skipped: [] };
       for (let at = 0; at < proposed.length; at += 100) {
         const verdicts = proposed.slice(at, at + 100).map(({ result, verdict }) => (except.includes(result.memory_id)
-          // Checked, and no more is said: that it stands would close a question the user has not answered.
-          ? { memory_id: result.memory_id, read: verdict!.read, verdict: 'cannot_tell' as const, source_says: 'fully' as const } : verdict!));
+          // Of a question no more is said: that the memory stands would answer it for them.
+          ? { memory_id: result.memory_id, read: verdict!.read, verdict: 'cannot_tell' as const, source_says: 'fully' as const, ...(changesIt(result) ? { turned_down: true as const } : {}) } : verdict!));
         const now = new Map<number, CheckItem | null>();
         const proposal = (id: number): CheckResult => proposed.find(item => item.result.memory_id === id)!.result;
         // Left out now, but made by an earlier try whose answer was lost.
@@ -159,13 +169,14 @@ export async function applyMemoryCheck(deps: CoreDeps, runRef: string, except: r
           else if (except.includes(id)) { decided.declined.push(id); now.set(id, { state: 'declined', result: proposal(id) }); }
           else { const item: CheckItem = { state: 'done', result }; decided.applied.push(item); now.set(id, item); }
         }
-        const back = madeBefore.length === 0 ? [] : await engine.undoMemoryChecks({ run: runRef, ids: madeBefore.map(({ memory_id }) => memory_id) }, false);
+        const back = madeBefore.length === 0 ? [] : await engine.undoMemoryChecks({ run: runRef, ids: madeBefore.map(({ memory_id }) => memory_id), turned_down: true }, false);
         for (const result of madeBefore) {
           const id = result.memory_id;
           if (back.some(one => one.undone && one.memory_id === id)) { decided.declined.push(id); now.set(id, { state: 'declined', result: proposal(id) }); }
           else { decided.skipped.push({ memory_id: id, why: 'it was changed before you left it out, and could not be taken back' }); now.set(id, { state: 'done', result }); }
         }
         updateCheckItems(db, runRef, now);
+        keepTurnedDownApart(db, [...now.values()].flatMap(item => (item?.state === 'declined' ? [item.result] : [])));
         const made = [...now.values()].flatMap(item => (item?.state === 'done' ? [item.result] : []));
         pairsChecked(db, made);
         const record = async (): Promise<void> => { recordChanges(checked, made); };
@@ -179,7 +190,7 @@ export async function applyMemoryCheck(deps: CoreDeps, runRef: string, except: r
 }
 const deciding = new Set<string>();
 
-/** Takes back what a run changed, or what the check last did to some memories. */
+/** Takes back what a run changed, or what the check last did to some memories: what those say is the user's word from then on. */
 export async function undoMemoryCheck(deps: CoreDeps, what: { run: string } | { ids: readonly number[] }, dryRun: boolean): Promise<UndoneCheck[]> {
   const { db } = databaseOf(deps);
   if (!dryRun && ('run' in what ? deciding.has(what.run) : deciding.size > 0)) throw new OnDemandError('IN_PROGRESS', 'The changes of a run are being made. Take them back once that has answered.');
@@ -187,8 +198,9 @@ export async function undoMemoryCheck(deps: CoreDeps, what: { run: string } | { 
   if (!dryRun && 'run' in what) { markCheckRunUndone(db, what.run); await cancelChecks(databaseOf(deps), what.run); }
   if (!('run' in what)) {
     if (dryRun) return deps.engine.undoMemoryChecks(what, true);
-    const all = await deps.queue.enqueue('memory check undo', () => deps.engine.undoMemoryChecks(what, false));
+    const all = await deps.queue.enqueue('memory check undo', () => deps.engine.undoMemoryChecks({ ...what, turned_down: true }, false));
     showUndone(databaseOf(deps), all, `undo-${randomUUID()}`);
+    keepTurnedDownApart(db, all.flatMap(({ memory_id, run, undone }) => (!undone || run === null ? [] : (checkRun(db, run)?.items ?? []).filter(({ result }) => result.memory_id === memory_id).map(({ result }) => result))));
     return all;
   }
   if (dryRun) return deps.engine.undoMemoryChecks(what, true);

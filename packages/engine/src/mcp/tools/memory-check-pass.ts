@@ -30,6 +30,7 @@ const verdictSchema = z.object({
   details: z.object({
     quote: z.string(), said_by: z.string().optional(), standing: z.enum(['settled', 'planned', 'view']).optional(), reach: z.string().optional(),
   }).optional(),
+  turned_down: z.literal(true).optional().describe('The user was shown a change to this memory and wants it left as it is: that is their word on it, whatever the verdict.'),
 });
 
 /**
@@ -40,7 +41,7 @@ const verdictSchema = z.object({
 export function registerMemoryCheckPass(server: McpServer, service: MemoryService): void {
   server.tool(
     'memory-check-pass',
-    'For the Curator\'s nightly memory check. queue: the memories to check next, those due first, and whether memories are compared as they are saved. night: the nightly check began, or ran. packets: each memory in ids with the passages that can settle it. known: each note in node_ids with what is remembered about its matters. mark_due: put memories in line. note_read: the memories of a note that reads differently now are put in line. apply: carry out verdicts on packets under a run\'s name (dry_run tells what each would do by itself). end_past: end the memories whose last day has passed. undo: take back a run, or what the check last did to the memories in ids. questions: open questions for the user that no journal entry has put to them yet, those that matter most first. asked: the ones in ids were put to them.',
+    'For the Curator\'s nightly memory check. queue: the memories to check next, those due first, and whether memories are compared as they are saved. night: the nightly check began, or ran. packets: each memory in ids with the passages that can settle it. known: each note in node_ids with what is remembered about its matters. mark_due: put memories in line. note_read: the memories of a note that reads differently now are put in line. apply: carry out verdicts on packets under a run\'s name (dry_run tells what each would do by itself). end_past: end the memories whose last day has passed. undo: take back a run, or what the check last did to the memories in ids; with turned_down, what those say is the user\'s word from then on. questions: open questions for the user that no journal entry has put to them yet, those that matter most first. asked: the ones in ids were put to them.',
     {
       action: z.enum(['queue', 'night', 'packets', 'known', 'mark_due', 'note_read', 'apply', 'end_past', 'undo', 'questions', 'asked']),
       state: z.enum(['began', 'ran']).optional(),
@@ -52,6 +53,7 @@ export function registerMemoryCheckPass(server: McpServer, service: MemoryServic
       marks: z.array(z.object({ memory_id: z.number().int().positive(), why: z.string(), note_id: z.string().optional(), other_id: z.number().int().positive().optional() })).max(CHECK_PASS_LIMITS.marks).optional(),
       verdicts: z.array(verdictSchema).max(CHECK_PASS_LIMITS.verdicts).optional(),
       run: z.string().min(1).max(200).optional().describe('apply, end_past and undo: the run\'s name.'),
+      turned_down: z.boolean().optional().describe('undo with ids: the user named these themselves, because the change was wrong.'),
       dry_run: z.boolean().default(false),
     },
     async (params) => {
@@ -98,7 +100,8 @@ export function registerMemoryCheckPass(server: McpServer, service: MemoryServic
             return params.run ? ok({ dry_run: params.dry_run, results: endPast(db, params.run, { dryRun: params.dry_run }) }) : missing('run');
           case 'undo':
             if (!params.run && !params.ids) return missing('run or ids');
-            return ok({ dry_run: params.dry_run, results: undoChecks(db, { run: params.run, memoryIds: params.ids }, { dryRun: params.dry_run, ruledOut: (row) => service.ruledOutElsewhere(row) }) });
+            if (params.turned_down && !params.ids) return missing('ids with turned_down');
+            return ok({ dry_run: params.dry_run, results: undoChecks(db, { run: params.run, memoryIds: params.ids }, { dryRun: params.dry_run, turnedDown: params.turned_down, ruledOut: (row) => service.ruledOutElsewhere(row) }) });
         }
       } catch (e) {
         return fail('INTERNAL_ERROR', e instanceof Error ? e.message : String(e));

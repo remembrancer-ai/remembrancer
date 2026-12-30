@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@lezer/markdown": "^1.8.3",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@vault/board-core": "^0.1.0",
     "@vault/chat-core": "^0.1.0",

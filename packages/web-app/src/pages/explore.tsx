@@ -105,7 +105,7 @@ export default function Explore() {
       )}
       {error && <Trouble>{error}</Trouble>}
       <div className="wa-split">
-        <div className="is-body wa-explore">
+        <div className="is-body wa-explore" data-list>
           <VizCard spec={spec} presentation="pane" layoutTabs={!phone} phone={phone} selecting={picks && selecting} onNewFields={given} refreshKey={made} onSpecChange={(next) => (next.kind === spec.kind ? show(next) : layout(next.kind))} onOpenPreview={setPreview} />
           {!phone && <details className="wa-query"><summary><Icon name="right" size={14} />Query for this view<span className="wa-spring" />
             <Button icon="link" onClick={(event) => { event.preventDefault(); void navigator.clipboard.writeText(queryText(spec, vault)).then(() => say('Query copied.')); }}>Copy</Button></summary>

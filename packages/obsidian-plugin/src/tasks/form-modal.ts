@@ -1,13 +1,12 @@
 import { Modal, type TFile } from 'obsidian';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { NoteCandidate } from './candidates.js';
-import type { TaskFormModel } from './form-model.js';
-import { TaskForm, type TaskFormState } from './TaskForm.js';
+import { guessFirst, TaskForm, type NoteCandidate, type TaskFormModel, type TaskFormState } from '@vault/client-core/form';
+import type { Guesses } from './open-node.js';
 
 /**
  * A dialog around the form (TaskForm): the task dialog (#814), and "Edit fields" for a note of any
- * other type (#869). It reads, draws, and never loses what was typed without asking; what is read,
+ * other type (#869), and a line that becomes a node (#1030). It reads, draws, and never loses what was typed without asking; what is read,
  * and where a save goes, is each dialog's own.
  */
 export abstract class FormModal extends Modal {
@@ -15,6 +14,8 @@ export abstract class FormModal extends Modal {
   /** The form: set by the dialog, before or while it reads. */
   protected model: TaskFormModel = { top: [], rest: [] };
   protected initial: TaskFormState = { title: '', values: {}, body: '' };
+  /** For a note that is there already: what its link fields probably say, from the note that is open (#1060). */
+  protected guesses: Guesses = {};
   private dirty = false;
   private asking = false;
   /** A save is on its way: the dialog stays as it is until it ends. */
@@ -25,6 +26,8 @@ export abstract class FormModal extends Modal {
   protected abstract readonly mode: 'create' | 'edit';
   /** Only the note's fields can be changed. */
   protected readonly fieldsOnly: boolean = false;
+  /** What the title, the text and the save button are called; null for a task's. */
+  protected words: { title: string; text: string; save: string } | null = null;
 
   /** Read what the form starts with; null to close without drawing one (having said why). */
   protected abstract read(): Promise<TaskFormState | null>;
@@ -54,13 +57,20 @@ export abstract class FormModal extends Modal {
     this.render();
   }
 
+  /** A guess comes first in its field's list, before anything is typed. It is not filled in: that could
+   *  add a link nobody noticed when another change is saved. */
+  private offered(field: string, text: string, found: NoteCandidate[]): NoteCandidate[] {
+    return text.trim() === '' ? guessFirst(this.guesses[field] ?? null, found) : found;
+  }
+
   protected render(): void {
     this.root?.render(createElement(TaskForm, {
       mode: this.mode,
       model: this.model,
       initial: this.initial,
       fieldsOnly: this.fieldsOnly,
-      search: (target, text) => this.search(target, text),
+      ...(this.words === null ? {} : { words: this.words }),
+      search: (target, text, field) => this.offered(field, text, this.search(target, text)),
       onSave: state => this.saveHeld(state),
       onCancel: () => this.close(),
       ...(this.note() === null ? {} : { onOpenNote: () => this.openNote() }),

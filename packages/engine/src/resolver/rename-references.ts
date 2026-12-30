@@ -3,7 +3,7 @@ import { listGlobalFields } from '../global-fields/crud.js';
 import { deriveReferenceContexts } from '../pipeline/relationships.js';
 import { readReferencePolicyVersion } from '../db/reference-policy-version.js';
 import { anchorNamingKeys, candidateKeysForNode } from './candidate-keys.js';
-import { buildReferenceCatalog, resolveRelationship, type Candidate, type ReferenceCatalog, type ReferenceRequest } from './relationship-policy.js';
+import { buildReferenceCatalog, resolveRelationship, withCandidate, type ReferenceCatalog, type ReferenceRequest } from './relationship-policy.js';
 import { readNodeResolutionIdentity, TYPED_REFERENCE_EDGE_SQL, type NodeResolutionIdentity } from './typed-refresh.js';
 
 export interface TypedReferenceOccurrence {
@@ -28,29 +28,13 @@ function anchoredReplacement(
   return resolution.status === 'resolved' && resolution.targetId === next.id ? text : next.file_path + anchor;
 }
 
-/** Overlay one proposed identity without mutating the live database/catalog. */
-function proposedCatalog(catalog: ReferenceCatalog, next: NodeResolutionIdentity): ReferenceCatalog {
-  const keys = candidateKeysForNode(next);
-  function replace(index: ReadonlyMap<string, readonly Candidate[]>, key: string | null) {
-    const result = new Map<string, readonly Candidate[]>();
-    for (const [name, candidates] of index) result.set(name, candidates.filter(candidate => candidate.id !== next.id));
-    if (key !== null) result.set(key, [...(result.get(key) ?? []), next]);
-    return result;
-  }
-  return {
-    byPath: replace(catalog.byPath, keys.file_path),
-    byTitle: replace(catalog.byTitle, keys.title),
-    byBasename: replace(catalog.byBasename, keys.basename),
-    byLower: replace(catalog.byLower, keys.basenameLower),
-    byNfcLower: replace(catalog.byNfcLower, keys.basenameNfcLower),
-  };
-}
-
 /** Plan from stored bindings before the target identity or inbound edges change. */
 export function planTypedReferenceRename(
   db: Database.Database,
   targetId: string,
   next: NodeResolutionIdentity,
+  /** A catalog of the current state that a run of renames shares (#1065). */
+  shared?: () => ReferenceCatalog,
 ): readonly { occurrence: TypedReferenceOccurrence; replacement: string }[] {
   if (readReferencePolicyVersion(db) !== 2) return [];
   const rows = db.prepare(`SELECT source_id AS sourceId, rel_type AS field,
@@ -58,8 +42,8 @@ export function planTypedReferenceRename(
     FROM relationships JOIN global_fields gf ON gf.name = relationships.rel_type
     WHERE resolved_target_id = ? AND ${TYPED_REFERENCE_EDGE_SQL}`).all(targetId) as Array<TypedReferenceOccurrence & { requiredType: string }>;
   if (rows.length === 0) return [];
-  const catalog = buildReferenceCatalog(db);
-  const proposed = proposedCatalog(catalog, next);
+  const catalog = shared?.() ?? buildReferenceCatalog(db);
+  const proposed = withCandidate(catalog, next);
   const before = readNodeResolutionIdentity(db, targetId);
   const beforeKeys = before ? candidateKeysForNode(before) : null;
   return rows.map(({ requiredType, ...occurrence }) => {
@@ -81,13 +65,15 @@ export function previewTypedRenameFields(
   db: Database.Database,
   next: NodeResolutionIdentity,
   fields: Record<string, unknown>,
+  /** A catalog of the current state that a preview of many nodes asks for once (#1062). */
+  shared?: () => ReferenceCatalog,
 ): Record<string, unknown> {
   if (readReferencePolicyVersion(db) !== 2) return fields;
   const before = readNodeResolutionIdentity(db, next.id);
   if (!before || (before.file_path === next.file_path && before.title === next.title)) return fields;
-  const catalog = buildReferenceCatalog(db);
-  const beforeRename = proposedCatalog(catalog, { ...before, types: next.types });
-  const afterRename = proposedCatalog(catalog, next);
+  const catalog = shared?.() ?? buildReferenceCatalog(db);
+  const beforeRename = withCandidate(catalog, { ...before, types: next.types });
+  const afterRename = withCandidate(catalog, next);
   const definitions = new Map(listGlobalFields(db).map(field => [field.name, field]));
   const replacements = new Map<string, Map<string, string>>();
   for (const edge of deriveReferenceContexts(fields, '', definitions, {})) {

@@ -2,11 +2,11 @@ import type { App, TFile } from 'obsidian';
 import type { ViewVocabulary } from '@vault/viz-ui';
 import { editableFields, type EditableField, type FieldRule } from '../engine/note-types.js';
 import { noteTypes } from '../engine/type-key.js';
-import { linkCandidates, type NoteCandidate } from '../tasks/candidates.js';
-import { changedFields, formControls, formValuesFrom, noteFormModel } from '../tasks/form-model.js';
+import { changedFields, formControls, formValuesFrom, noteFormModel, type NoteCandidate, type TaskFormState } from '@vault/client-core/form';
+import { linkCandidates } from '../tasks/candidates.js';
 import { FormModal } from '../tasks/form-modal.js';
 import { frontmatterIn } from '../tasks/frontmatter.js';
-import type { TaskFormState } from '../tasks/TaskForm.js';
+import { guessesFrom } from '../tasks/open-node.js';
 
 /**
  * "Edit fields" (#869): the fields of a note of any type the vault defines, in one dialog built from
@@ -40,10 +40,13 @@ export class FieldsModal extends FormModal {
   protected override note(): TFile { return this.file; }
 
   protected override async read(): Promise<TaskFormState | null> {
+    const open = this.app.workspace.getActiveFile();
     // The file itself, not Obsidian's cache of it: after a write the cache is a moment behind.
     this.seen = frontmatterIn(await this.app.vault.read(this.file));
     const rule = this.deps.rule();
-    this.fields = rule === null ? [] : editableFields(noteTypes(this.seen[rule.typeKey]), rule) ?? [];
+    const types = rule === null ? [] : noteTypes(this.seen[rule.typeKey]);
+    this.fields = rule === null ? [] : editableFields(types, rule) ?? [];
+    if (rule !== null) this.guesses = guessesFrom(this.app, open, rule.typeKey, this.fields, types, this.file);
     this.model = noteFormModel(this.fields, this.deps.vocabulary());
     if (formControls(this.model).length === 0) {
       this.deps.notify(`“${this.file.basename}” has no fields to edit.`);

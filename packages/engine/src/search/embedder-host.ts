@@ -39,6 +39,7 @@ export function createSubprocessEmbedder(options: SubprocessEmbedderOptions): Em
   const workerPath = options.workerPath ?? resolve(import.meta.dirname ?? '.', 'embedder-worker.js');
 
   let child: ChildProcess | null = null;
+  let closed = false;
   let readyPromise: Promise<void> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   const pending = new Map<string, PendingRequest>();
@@ -158,6 +159,8 @@ export function createSubprocessEmbedder(options: SubprocessEmbedderOptions): Em
   }
 
   function request<T extends Float32Array[] | number[]>(build: (requestId: string) => WorkerRequest): Promise<T> {
+    // A search that comes in while the Engine stops must not start the model again.
+    if (closed) return Promise.reject(new Error('Embedder is shut down'));
     return new Promise<T>((resolveEmbed, rejectEmbed) => {
       const requestId = randomUUID();
       pending.set(requestId, { resolve: resolveEmbed as (result: Float32Array[] | number[]) => void, reject: rejectEmbed });
@@ -206,6 +209,7 @@ export function createSubprocessEmbedder(options: SubprocessEmbedderOptions): Em
       return true;
     },
     async shutdown(): Promise<void> {
+      closed = true;
       killChild();
     },
   };

@@ -164,7 +164,8 @@ function dossierCheckData(v: unknown): DossierCheck {
 function dossierWebData(web: Record<string, unknown>): DossierWebPreview {
   const cost = (v: unknown) => object(v) ? { estimated_usd: numberOrNull(v.estimated_usd), worst_case_usd: numberOrNull(v.worst_case_usd),
     fits: v.fits === true, refusal: typeof v.refusal === 'string' ? v.refusal : null } : null;
-  return { on: web.current === 'on', can_search: web.can_search === true, why_not: typeof web.why_not === 'string' ? web.why_not : null,
+  return { on: web.current === 'on', can_search: web.can_search === true, needs_detail: web.needs_detail === true,
+    detail: typeof web.detail === 'string' ? web.detail : null, why_not: typeof web.why_not === 'string' ? web.why_not : null,
     query: typeof web.query === 'string' ? web.query : null, with_web: cost(web.with_web), without_web: cost(web.without_web) };
 }
 /** A live build-dossier reply: queued (or already in flight), or answered at once with its outcome. */
@@ -254,8 +255,9 @@ export function makeWikiClient(input: { connect: () => Promise<CuratorConnection
     dossier: {
       status,
       check: async nodeId => { const v = await refusable('build-dossier', { node_id: nodeId, dry_run: true }); return isRefusal(v) ? v : dossierCheckData(v); },
-      start: async (nodeId, rebuild, web) => {
-        const v = await refusable('build-dossier', { node_id: nodeId, dry_run: false, ...(rebuild ? { rebuild } : {}), ...(web !== undefined ? { web } : {}) });
+      start: async (nodeId, rebuild, web, webDetail) => {
+        const v = await refusable('build-dossier', { node_id: nodeId, dry_run: false, ...(rebuild ? { rebuild } : {}), ...(web !== undefined ? { web } : {}),
+          ...(webDetail !== undefined ? { web_detail: webDetail } : {}) });
         return isRefusal(v) ? v : dossierStartData(v);
       },
     },

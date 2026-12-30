@@ -11,6 +11,8 @@ await build({
   base: '/app/',
   esbuild: { jsx: 'automatic' },
   logLevel: watch ? 'info' : 'warn',
+  // One layout of Mermaid's diagrams that has to be asked for by name. Its license (EPL or GPL) isn't one to ship under ours.
+  resolve: { alias: { 'elkjs/lib/elk.bundled.js': fileURLToPath(new URL('./src/lib/no-elk.ts', import.meta.url)) } },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

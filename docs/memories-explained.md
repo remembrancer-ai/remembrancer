@@ -210,7 +210,9 @@ the spend with the Engine. The Curator counts a noop as "already known", not as 
 it stays live (`expired_at` empty) with `invalid_at` set to when it stopped being true, and
 `superseded_by` names the memory that said so, when one did. Default reads return it, with its
 `invalid_at`; `as_of` reads return it only before that time. Wiki builds label it "true until
-<day>" and tell the model to write it as past; chat shows it "(true until <day>; past, not
+<day>" and tell the model to write it as past, with what holds now where a memory replaced it
+(`(now: "…")`, #908): the build reads that memory too, following it to the newest one when it was
+itself replaced. Chat shows it "(true until <day>; past, not
 current)" and ranks an ended preference or rule with the rest; dossiers put it with the past
 facts, for History only. An ended rule is no longer a page's rule. An ended memory is never a
 merge candidate, so a fact said again is added, not dropped as a repeat.
@@ -244,6 +246,8 @@ from an older note would otherwise end a fact before a later note stated it.
   | Its own source never said it | Retired, but only when the whole source was read |
   | The notes disagree | Marked open, with a question for the owner |
 
+  A change the owner turns down, by leaving it out of a preview or by taking it back by its number, makes
+  that memory their word as it reads (taking back a whole run does not).
   What the owner settled is never changed, only asked about, and neither is a memory they have shown in
   every chat (`always_show`): that one changes only by their word. Nothing newer changes a rule: only its
   own source or its own date can. No change is made without a passage that shows it.
@@ -359,10 +363,16 @@ Wiki-synthesis memories ride on the home call and cost nothing extra.
   three tools, one for each group; the dates and past facts those wrote are among its earlier runs
   and can be undone there. A memory you settled keeps its date. The web app's Memory page shows it
   as "Tidy up".
+- **Asking by date (#1008):** `list-memories` takes days in your time zone: `true_on` (facts true
+  that day, whenever they were recorded, the last day of an ended one included),
+  `became_true_from`/`became_true_to`, `recorded_from`/`recorded_to`, `ended_from`/`ended_to`,
+  `ended: true` for only facts that have ended, and `ended: false` to leave those out. They combine with each other and with every
+  other filter. The web app's Memory page has the same ones behind Filter.
 - **Nothing expires by time.** A memory stays live until something expires it. Expired
   rows stay readable:
   - `get-memory`, and `list-memories` with `include_superseded`;
-  - `as_of` time-travels;
+  - `list-memories` with `as_of` gives what the memory itself held at a time, without what was
+    recorded later;
   - `get-memory include_lineage` walks the supersede chain;
   - `get-memory include_history` lists in-place changes (`memory_history`): each
     reactivation with the expiry it cleared, and each category, metadata or subjects
@@ -373,6 +383,10 @@ Wiki-synthesis memories ride on the home call and cost nothing extra.
   Hard purge is `expire-memory purge:true confirm:true`.
 - **Undo:** what the nightly check did can be taken back, a whole run or one memory
   (the Curator's `check-memories` `undo`), from the `checked` row each change keeps in `memory_history`.
+  A memory someone changed after the check stays as it is, and the answer says so. A date or subject
+  from `tidy-memories` is no such change: it stays, where it fits the wording that comes back. Taking
+  back an ending also retires the memory the check wrote in its place, unless that was changed or used
+  since; then the answer names it, since both read as true.
   Other changes have none: content history is the chain of superseded rows, the rest is
   `memory_history`. A purge deletes both, and blanks its text where a check or a question about
   another memory quoted it.

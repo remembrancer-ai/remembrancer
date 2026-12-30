@@ -1,12 +1,15 @@
-import { TFile, type App, type Editor } from 'obsidian';
+import type { App, Editor } from 'obsidian';
 import type { VaultSettings } from '@vault/settings-registry';
 import type { TaskSchema } from '../engine/task-schema.js';
-import { inlineReferenceLinks, readTaskLine, referenceDefinitions, rewriteLinks, taskLineBody } from './line.js';
+import { inlineReferenceLinks, lineBody, readLine, referenceDefinitions } from '@vault/client-core/form';
+import { readNode } from '@vault/client-core/lines';
+import { movedText, NOT_A_LINE, readLineIn, replaceLines } from './line-link.js';
 import type { TaskWriter } from './task-writer.js';
 
 /**
  * "Convert line to task" (#814): make a task note from the cursor's line and leave a link to it
- * where the text was. With several lines selected, the first is the task and the others its body.
+ * where the text was. In a list the bullets under the line go with it, as they do when `#` makes a
+ * node of a line (#1030). With several lines selected, the first is the task and the others its body.
  */
 
 export interface ConvertDeps {
@@ -20,6 +23,16 @@ export interface ConvertDeps {
 /** Editors with a conversion still being written: a second press of the hotkey makes no second task. */
 const converting = new WeakSet<Editor>();
 
+/** Several selected lines: the first is the task, the others its text. */
+function readSelection(lines: readonly string[], all: string, schema: TaskSchema, vault: VaultSettings) {
+  // A reference-style link in what moves would leave its definition behind in this note: it moves
+  // written inline (#836). Whole, so a fenced block in the selection stays code (Codex, #865);
+  // nothing it writes adds a line.
+  const [first = '', ...rest] = inlineReferenceLinks(lines.join('\n'), referenceDefinitions(all)).split('\n');
+  const read = readLine(first, schema, vault);
+  return { ...read, text: lineBody(rest, read.links, read.cutFrom) };
+}
+
 export async function convertLineToTask(app: App, editor: Editor, sourcePath: string, deps: ConvertDeps): Promise<void> {
   const unavailable = deps.writer.unavailable();
   const schema = deps.schema();
@@ -30,51 +43,32 @@ export async function convertLineToTask(app: App, editor: Editor, sourcePath: st
   const to = editor.getCursor('to');
   // A selection that ends at the start of a line does not take that line.
   const last = to.line > from.line && to.ch === 0 ? to.line - 1 : to.line;
-  const read = (): string[] => {
-    const lines: string[] = [];
-    for (let n = from.line; n <= last && n < editor.lineCount(); n++) lines.push(editor.getLine(n));
-    return lines;
-  };
-  const lines = read();
-  // A reference-style link in what moves would leave its definition behind in this note: it moves
-  // written inline (#836). The lines as read stay for the check before the line is replaced.
-  const definitions = referenceDefinitions(editor.getValue());
-  // Whole, so a fenced block in the selection stays code (Codex, #865); nothing it writes adds a line.
-  const moving = inlineReferenceLinks(lines.join('\n'), definitions).split('\n');
   const { vault } = deps.vault();
-  const parsed = moving.length === 0 ? null : readTaskLine(moving[0]!, schema, vault);
-  if (parsed === null) { deps.notify('Nothing on this line to make a task from.'); return; }
-
-  // What moves into the task was written to be read from this note. A link there that would lead
-  // somewhere else from the task's folder (a relative address, a heading of this note) is written
-  // again for the task, the way Obsidian writes a link from there; every other link is left as typed.
-  const body = taskLineBody(moving.slice(1), parsed.links, parsed.cutFrom);
-  const source = app.vault.getAbstractFileByPath(sourcePath);
-  const bodyAt = (taskPath: string): string => rewriteLinks(body, (link) => {
-    const dest = link.path === ''
-      ? (link.subpath !== '' && source instanceof TFile ? source : null)
-      : app.metadataCache.getFirstLinkpathDest(link.path, sourcePath);
-    if (dest === null) return null;                 // no such note here: nothing to keep pointing at
-    if (link.path !== '' && app.metadataCache.getFirstLinkpathDest(link.path, taskPath) === dest) return null;
-    // Obsidian writes a link to anything but a note as an embed; whether it is one stays as typed.
-    const written = app.fileManager.generateMarkdownLink(dest, taskPath, link.subpath, link.alias ?? undefined).replace(/^!/, '');
-    return `${link.embed ? '!' : ''}${written}`;
-  });
+  const all = editor.getValue();
+  const start = editor.posToOffset({ line: from.line, ch: 0 });
+  let lines: { from: number; was: string };
+  let read: ReturnType<typeof readSelection>;
+  if (last > from.line) {
+    const was = all.slice(start, editor.posToOffset({ line: last, ch: editor.getLine(last).length }));
+    lines = { from: start, was };
+    read = readSelection(was.split('\n'), all, schema, vault);
+  } else {
+    const line = readLineIn(all, { from: start, to: start });
+    if (line === null) { deps.notify(NOT_A_LINE); return; }
+    lines = line;
+    read = readNode(line, schema, vault);
+  }
+  if (read.title === '') { deps.notify('Nothing on this line to make a task from.'); return; }
 
   converting.add(editor);
   try {
-    const created = await deps.writer.create({ title: parsed.title, fields: parsed.fields, body: bodyAt });
+    const created = await deps.writer.create({ title: read.title, fields: read.fields, body: path => movedText(app, read.text, sourcePath, path) });
     if (created === null) return;
-    // The note was made while the editor stayed live: put the link in only if the lines are as read.
-    const now = read();
-    if (now.length !== lines.length || now.some((line, i) => line !== lines[i])) {
+    // The note was made while the editor stayed live: the link goes in only if the lines are as read.
+    const link = `${read.prefix}${app.fileManager.generateMarkdownLink(created.file, sourcePath)}${read.blockId === null ? '' : ` ^${read.blockId}`}`;
+    if (!replaceLines(editor, lines, link)) {
       deps.notify(`Made “${created.file.basename}”. The line changed meanwhile, so it was left as it is.`);
-      return;
     }
-    const link = app.fileManager.generateMarkdownLink(created.file, sourcePath);
-    const text = `${parsed.prefix}${link}${parsed.blockId === null ? '' : ` ^${parsed.blockId}`}`;
-    editor.replaceRange(text, { line: from.line, ch: 0 }, { line: last, ch: lines[lines.length - 1]!.length });
-    editor.setCursor({ line: from.line, ch: text.length });
   } finally {
     converting.delete(editor);
   }

@@ -8,6 +8,7 @@ import { findNearMissTargets } from '../../resolver/near-miss.js';
 import { findFilenameUnresolvableLinks } from '../../resolver/file-link.js';
 import { checkQueue } from '../../memories/attention.js';
 import { typeKey } from '../../parser/type-key.js';
+import { describeTypeOverrides, listDisallowedOverrides } from '../../schema/type-overrides.js';
 
 interface InvariantReport {
   name: string;
@@ -19,7 +20,7 @@ interface InvariantReport {
 export function registerVaultDoctor(server: McpServer, db: Database.Database): void {
   server.tool(
     'vault-doctor',
-    'Read-only database health report: SQLite integrity check (quick_check; full:true for exhaustive integrity_check), file/WAL/free-page sizes, per-table row counts, last-backup status, and cross-table invariant checks (embedding sync, dangling resolved targets, unresolved near-miss references, links unresolvable by filename, dangling materialized transcripts, orphan fields, fields named like the type key). Never mutates anything — invariant ok:false is a signal to investigate, not a tool error. Synchronous and proportional to DB size — call on demand for diagnostics, not routinely.',
+    'Read-only database health report: SQLite integrity check (quick_check; full:true for exhaustive integrity_check), file/WAL/free-page sizes, per-table row counts, last-backup status, and cross-table invariant checks (embedding sync, dangling resolved targets, unresolved near-miss references, links unresolvable by filename, dangling materialized transcripts, orphan fields, fields named like the type key, types\' own field settings the shared field does not allow). Never mutates anything — invariant ok:false is a signal to investigate, not a tool error. Synchronous and proportional to DB size — call on demand for diagnostics, not routinely.',
     {
       full: z.boolean().optional().describe('Run exhaustive PRAGMA integrity_check instead of quick_check (slower)'),
     },
@@ -255,6 +256,17 @@ export function registerVaultDoctor(server: McpServer, db: Database.Database): v
           + 'the note\'s types. Any Engine write of the note (for example update-node with only node_id) drops the field, '
           + 're-renders the types from the database and keeps the value in the edits log (value-removed)'
           + (shown.length > 0 ? `: ${shown.join(', ')}${typeKeyFieldNotes.length > shown.length ? ', …' : ''}` : ''),
+      });
+
+      // Left over from a permission turned off before #1010, or written by hand.
+      const disallowed = listDisallowedOverrides(db);
+      invariants.push({
+        name: 'type_overrides_not_allowed',
+        ok: disallowed.length === 0,
+        count: disallowed.length,
+        detail: 'fields for which a type has its own setting though the global field\'s overrides_allowed is off for it; the setting still applies. '
+          + 'Clear it with update-schema (update_field_claims with required: null, and likewise for the others), or allow it with update-global-field'
+          + (disallowed.length > 0 ? `: ${describeTypeOverrides(disallowed.slice(0, 10), true)}${disallowed.length > 10 ? ', …' : ''}` : ''),
       });
 
       return ok({ integrity, size, backup, invariants });

@@ -44,6 +44,18 @@ describe('wiki memory blocks', () => {
     expect(lines).toContain('- [fact] noted 2026-11-14, true until 2026-12-19, from a note: memory 1');
   });
 
+  it('say what holds now when the build has the memory that replaced it (#908)', () => {
+    const labels = (...memories: Memory[]) => withSourceLabels(memories, new Map(), day).map(m => m.source_label);
+    expect(labels(ended(1, { superseded_by: 2 }), mem(2, { content: 'Lives in "Porto"\nsince December.' }))[0])
+      .toBe('noted 2026-10-01, true until 2026-12-19 (now: "Lives in \'Porto\' since December.")');
+    // One that has ended itself, or was retired, doesn't hold now.
+    expect(labels(ended(1, { superseded_by: 2 }), ended(2))[0]).toBe('noted 2026-10-01, true until 2026-12-19');
+    expect(labels(ended(1, { superseded_by: 2 }), mem(2, { expired_at: '2026-12-20T00:00:00.000Z' }))[0]).toBe('noted 2026-10-01, true until 2026-12-19');
+    const long = labels(ended(1, { superseded_by: 2 }), mem(2, { content: 'x'.repeat(500) }))[0]!;
+    expect(long).toContain(`${'x'.repeat(200)}… (cut)`);
+    expect(long).not.toContain('x'.repeat(201));
+  });
+
   it('are as they were when no memory has ended', () => {
     const { lines } = renderWikiMemories(withSourceLabels([mem(1, { valid_at: '2026-11-20T00:00:00.000Z' }), mem(2, { source: 'owner' })], new Map(), day), 'project');
     expect(lines.join('\n')).not.toContain('true until');

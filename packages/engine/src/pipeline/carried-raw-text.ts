@@ -48,7 +48,7 @@ const valueOf = (written: unknown): unknown => cleanFieldValue(written as YamlVa
  * a change of field type made of it. The stored items decide which reading applies, so a text
  * that looks like JSON is still a text.
  */
-function writtenItems(items: readonly unknown[], raw: string): unknown[] | null {
+export function writtenItems(items: readonly unknown[], raw: string): unknown[] | null {
   const asList = writtenFormOf(raw, items);
   if (Array.isArray(asList)) return asList;
   if (items.length !== 1) return null;

@@ -7,12 +7,14 @@ import { sayTrouble, wrote } from '../lib/toasts.js';
 import { useVault } from '../lib/vault.js';
 import type { FullNote } from '../note/note.js';
 import { Button, Dialog, Trouble } from '../ui/parts.js';
+import { byName, none, Pick } from '../ui/pick.js';
 import { CATEGORIES, expire, FROM_APP, subjectArgs, update, type Memory, type Subject } from './memory.js';
 import { EditSubjects } from './subjects.js';
 
 function Category({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const known = (CATEGORIES as readonly string[]).includes(value) || value === '';
-  return <label><span>Category</span><select className="wa-select" value={value} onChange={(event) => onChange(event.target.value)}>{value === '' && <option value="">None</option>}{!known && <option>{value}</option>}{CATEGORIES.map((name) => <option key={name}>{name}</option>)}</select></label>;
+  return <label><span>Category</span><Pick label="Category" value={value} onChange={onChange}
+    options={[...(value === '' ? [none()] : []), ...(known ? [] : byName([value])), ...byName(CATEGORIES)]} /></label>;
 }
 
 /** Beside the memory: what the Engine's check of it against the others came to. */

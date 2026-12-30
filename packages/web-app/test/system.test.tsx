@@ -5,7 +5,7 @@ import { keptFor } from '../src/activity/changes.js';
 import { editWords, Files } from '../src/activity/files.js';
 import { Health } from '../src/activity/health.js';
 import { forgetAnswers } from '../src/lib/data.js';
-import { changeText, isJournal } from '../src/lib/changes.js';
+import { changeText, isJournal, whoMade } from '../src/lib/changes.js';
 import type { UndoOperation } from '../src/lib/types.js';
 import { curator, engine, type ToolReply } from '../src/lib/server.js';
 import { VaultProvider } from '../src/lib/vault.js';
@@ -16,8 +16,9 @@ import { Setting } from '../src/settings/setting.js';
 import { fromText, keyLabel, movedWords, plain, save, toText } from '../src/settings/settings.js';
 import UsagePage, { resetsAt } from '../src/pages/usage.js';
 import { barsOf, certainty, csv, groupName, rangeOf, report, reportArgs, topOf, type UsageGroup } from '../src/usage/report.js';
+import { choose, optionsOf } from '../../chat-ui/test/choose.js';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); forgetAnswers(); vi.restoreAllMocks(); });
 
 const setting = (domain: 'curator' | 'engine' | 'vault' | 'chat', key: string): SettingDescriptor => descriptorsFor(domain).find((descriptor) => descriptor.key === key)!;
 
@@ -44,6 +45,7 @@ describe('changes', () => {
     ['create-schema', 'create-schema: recipe', 'Added the type recipe'],
     ['update-schema', 'update-schema: recipe (+1/-0/~0 claims)', 'Changed the type recipe'],
     ['rename-global-field', 'rename-global-field: due -> due date', 'Renamed the field due to due date'],
+    ['rename-global-field', 'rename-global-field: attendees merged into people involved', 'Merged the field attendees into people involved'],
     ['recover-dates', 'recover-dates: up to 12 notes (date)', 'Filled in missing dates'],
     ['archive-source', 'archive-source: Recordings/2026-12-01 call.md', 'Archived the recording 2026-12-01 call'],
     ['archive-source', 'archive-source: Recordings/2026-12-01 call.md (purge)', 'Deleted the recording 2026-12-01 call'],
@@ -55,6 +57,11 @@ describe('changes', () => {
   it('leaves out a node\'s name on its own page', () => {
     expect([said('update-node', "update-node: 2 fields on 'Bean stew'", 'Bean stew'), said('merge-nodes', "merge-nodes: 1 note into 'Bean stew'", 'Soup')]).toEqual(['Changed 2 fields', 'Merged 1 node into Bean stew']);
   });
+
+  it.each([
+    ['web app', 'You'], ['web app chat', 'Chat'], ['Obsidian', 'You, in Obsidian'], ['Obsidian chat', 'Chat in Obsidian'], ['Curator', 'Curator'],
+    ['client 1a2b3c4d "Claude"', 'Claude'], ['client 1a2b3c4d', 'Client 1a2b3c4d'], ['a local client', 'A local client'], [null, null], [undefined, null],
+  ])('says who made it: %s', (made_by, words) => expect(whoMade({ made_by })).toBe(words));
 
   it('knows the Curator\'s journal from a node about it', () => {
     const at = (description: string) => isJournal({ source_tool: 'update-node', description } as UndoOperation);
@@ -235,11 +242,11 @@ describe('the settings page', () => {
   it('saves a chosen model as a link, and none as the model it falls back on', async () => {
     const patches = open({ journalModel: '[[Model A]]' }, 'curator');
     within(<Setting descriptor={setting('curator', 'journalModel')} />);
-    const select = await screen.findByLabelText('Model') as HTMLSelectElement;
+    const select = await screen.findByLabelText('Model') as HTMLButtonElement;
     await waitFor(() => expect(select.value).toBe('Model A'));
-    fireEvent.change(select, { target: { value: 'Model B' } });
+    choose(select, 'Model B');
     await waitFor(() => expect(patches).toEqual([{ domain: 'curator', patch: { journalModel: '[[Model B]]' } }]));
-    expect(screen.getByText('Same as the main model')).toBeTruthy();
+    expect(optionsOf(select)[0]!.text).toBe('Same as the main model');
   });
 
   it('writes the vault map’s default out, since nothing there means none', async () => {
@@ -329,7 +336,7 @@ describe('the settings page', () => {
     const patches = open({}, 'curator');
     const feature = { feature: 'journal', domain: 'curator', label: 'Journal', section: 'general', state: { id: 'on', label: 'On' }, states: [{ id: 'off', label: 'Off', settable: true }, { id: 'on', label: 'On', settable: true }], summary: 'an entry after every run', keys: ['journalEnabled'] } as FeatureRow;
     within(<Feature feature={feature} />);
-    fireEvent.change(screen.getByLabelText('Journal'), { target: { value: 'off' } });
+    choose(screen.getByLabelText('Journal'), 'off');
     await waitFor(() => expect(patches).toEqual([{ domain: 'curator', feature: { id: 'journal', state: 'off' } }]));
   });
 });

@@ -3,6 +3,7 @@ import type VaultEnginePlugin from './main.js';
 import { connectEngine } from './engine/transport.js';
 import { makeEngineClient } from './engine/client.js';
 import { SEARCH_MODES, type SearchMode } from './search/search.js';
+import { menuCharacter } from './tasks/type-menu.js';
 
 export class VaultSettingTab extends PluginSettingTab {
   constructor(app: App, private readonly plugin: VaultEnginePlugin) {
@@ -159,6 +160,19 @@ export class VaultSettingTab extends PluginSettingTab {
           this.plugin.settings.taskChipDetails = v;
           await this.plugin.saveSettings();
           this.plugin.redrawNoteChips();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName('Character that gives a line a type')
+      .setDesc('Type it in a note to pick one of your types: the line becomes a node of that type, with the bullets under it as its text, and a link stays in its place. With #, your types come up where Obsidian suggests tags; a word that is no type stays a tag. Leave it empty for no menu. The command "Turn line into a node…" works either way, and can have a hotkey.')
+      .addText((t) =>
+        t.setPlaceholder('None').setValue(this.plugin.settings.typeCharacter).onChange(async (v) => {
+          const character = menuCharacter(v);
+          if (character !== v) t.setValue(character);
+          this.plugin.settings.typeCharacter = character;
+          await this.plugin.saveSettings();
+          this.plugin.refreshNoteTypes();
         }),
       );
 

@@ -11,8 +11,8 @@ const ROWS = [
 ];
 const STATUS = { name: 'status', type: 'enum', required: true, default_value: 'open', enum_values: ['open', 'done'], ui: null, required_override: true, global_field: { required: false } };
 const DESCRIBED: Record<string, unknown> = {
-  person: { name: 'person', metadata: null, fields: [] },
-  project: { name: 'project', metadata: null, fields: [STATUS, { name: 'shape', type: 'hologram' }] },
+  person: { name: 'person', metadata: null, default_directory: 'People', filename_template: null, fields: [] },
+  project: { name: 'project', metadata: null, filename_template: '{title} {status}', fields: [STATUS, { name: 'shape', type: 'hologram' }] },
   wiki: { name: 'wiki', metadata: { engine_managed: true }, fields: [{ name: 'wiki_status', type: 'enum', enum_values: ['current'] }] },
 };
 const STATUS_FIELD: DefinedField = {
@@ -32,11 +32,11 @@ describe("the vault's types (#869)", () => {
   it('are the rows with a schema, each with its fields, named by their display name or their own', async () => {
     const call = engine(ROWS);
     expect(await readNoteTypes(call)).toEqual([
-      { name: 'person', label: 'Person', icon: '👤', managed: false, fields: [] },
+      { name: 'person', label: 'Person', icon: '👤', managed: false, fields: [], newNotes: { directory: 'People', filenameTemplate: null } },
       // A field of a kind the plugin doesn't know is left out.
-      { name: 'project', label: 'project', icon: null, managed: false, fields: [STATUS_FIELD] },
+      { name: 'project', label: 'project', icon: null, managed: false, fields: [STATUS_FIELD], newNotes: { directory: null, filenameTemplate: '{title} {status}' } },
       // A type whose notes Engine writes is known as such, and its fields are nobody's to edit.
-      { name: 'wiki', label: 'Wiki', icon: null, managed: true, fields: [] },
+      { name: 'wiki', label: 'Wiki', icon: null, managed: true, fields: [], newNotes: { directory: null, filenameTemplate: null } },
     ]);
     expect(call.mock.calls.slice(1).map(([tool]) => tool.arguments)).toEqual(['person', 'project', 'wiki'].map(name => ({ name, include: ['overrides'] })));
   });
@@ -58,6 +58,9 @@ describe("the vault's types (#869)", () => {
 
   it('come back from the stored copy as they were, and not at all from anything else', () => {
     expect(storedNoteTypes(JSON.parse(JSON.stringify(TYPES)))).toEqual(TYPES);
+    // A copy kept before the plugin read where a type's nodes go still names the types, and says it doesn't know (#1030).
+    const older = TYPES.map(({ newNotes: _newNotes, ...type }) => type);
+    expect(storedNoteTypes(JSON.parse(JSON.stringify(older)))).toEqual(older);
     for (const bad of [undefined, null, {}, [null], [{ icon: '👤' }], [{ name: 'person', label: 'Person', icon: null }]]) expect(storedNoteTypes(bad)).toBeNull();
   });
 

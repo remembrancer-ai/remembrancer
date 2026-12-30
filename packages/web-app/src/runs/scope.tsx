@@ -2,6 +2,7 @@ import { useTool } from '../lib/data.js';
 import { count } from '../lib/format.js';
 import { engine } from '../lib/server.js';
 import type { VaultStats } from '../lib/types.js';
+import { none, Pick } from '../ui/pick.js';
 
 export interface Chosen { kind: string; folder: string }
 export const EVERY_NOTE: Chosen = { kind: '', folder: '' };
@@ -20,10 +21,8 @@ export function ChooseNotes({ value, onChange, withKind = true }: { value: Chose
     <>
       {withKind && (
         <label><span>Type</span>
-          <select className="wa-select" value={value.kind} onChange={(event) => onChange({ ...value, kind: event.target.value })}>
-            <option value="">Any type</option>
-            {(stats.data?.type_counts ?? []).map(({ type, count: total }) => <option key={type} value={type}>{type} ({count(total)})</option>)}
-          </select>
+          <Pick label="Type" value={value.kind} onChange={(kind) => onChange({ ...value, kind })}
+            options={[none('Any type'), ...(stats.data?.type_counts ?? []).map(({ type, count: total }) => ({ value: type, label: `${type} (${count(total)})` }))]} />
         </label>
       )}
       <label><span>Folder</span><input className="wa-input" list="wa-run-folders" value={value.folder} onChange={(event) => onChange({ ...value, folder: event.target.value })} placeholder="The whole vault" />

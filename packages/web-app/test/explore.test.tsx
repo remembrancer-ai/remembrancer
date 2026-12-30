@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_VIEW_VOCABULARY } from '@vault/viz-ui';
-import { neighbours } from '../src/note/panels.js';
+import { neighbours } from '../src/note/links.js';
 import { engine } from '../src/lib/server.js';
 import { VaultProvider } from '../src/lib/vault.js';
 import Explore, { queryText, viewFromAddress } from '../src/pages/explore.js';
 import { useBoardPicker } from '../src/ui/board-picker.js';
+import { choose } from '../../chat-ui/test/choose.js';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -29,13 +30,20 @@ it("asks for the vault's own fields, as the view does", () => {
   expect(queryText(calendar, { ...DEFAULT_VIEW_VOCABULARY, dueField: 'deadline' })).toContain('"deadline"');
 });
 
-it('lists a note linked several ways once', () => {
+it('lists a note linked several ways, or both ways, once', () => {
   expect(neighbours({
-    'wiki-link': [{ target_id: 'a', target_title: 'Acme', context: 'met [[Acme]]' }, { target_id: null, target_title: 'Not yet' }],
-    company: [{ target_id: 'a', target_title: 'Acme' }],
-  }, 'target')).toEqual([
-    { id: 'a', title: 'Acme', relations: ['company'], context: 'met [[Acme]]' },
-    { id: null, title: 'Not yet', relations: [], context: '' },
+    incoming: {
+      'wiki-link': [{ source_id: 'a', source_title: 'Acme', context: 'with [[Dana Whitfield]]' }, { source_id: 'b', source_title: 'Northwind', context: 'asked [[Dana Whitfield]]' }],
+      contact: [{ source_id: 'b', source_title: 'Northwind' }],
+    },
+    outgoing: {
+      'wiki-link': [{ target_id: 'a', target_title: 'Clients/Acme', context: 'met [[Acme]]' }, { target_id: null, target_title: 'Not yet' }],
+      company: [{ target_id: 'a', target_title: 'Acme' }],
+    },
+  })).toEqual([
+    { id: 'a', title: 'Acme', from: [], to: ['company'], context: 'with [[Dana Whitfield]]' },
+    { id: 'b', title: 'Northwind', from: ['contact'], to: null, context: 'asked [[Dana Whitfield]]' },
+    { id: null, title: 'Not yet', from: null, to: [], context: '' },
   ]);
 });
 
@@ -89,9 +97,9 @@ it('makes a node that belongs in the view it was made from', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'New task' }));
   expect(await screen.findByText('From this view’s filters: status open')).toBeTruthy();
   // Another type may have no such field.
-  fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'event' } });
+  choose(screen.getByLabelText('Type'), 'event');
   expect(screen.queryByText(/From this view/)).toBeNull();
-  fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'task' } });
+  choose(screen.getByLabelText('Type'), 'task');
   fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Call Dana' } });
   fireEvent.click(screen.getByText('Create node'));
   await waitFor(() => expect(made).toEqual([{ title: 'Call Dana', types: ['task'], fields: { status: 'open' }, dry_run: false }]));

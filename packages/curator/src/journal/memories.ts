@@ -88,7 +88,7 @@ export async function memoryChanges(db: Database.Database, engine: Engine, event
     const before = (runs.get(ref)?.items.filter(({ state }) => state === 'done').length ?? here) - here;
     return `${ref}${before > 0 ? ` (with it ${before} told in an earlier entry)` : ''}`;
   });
-  const undo = refs.length === 0 ? [] : ['>', `> To take one back, ask a chat for check-memories, action undo, memory_ids with its number. To take all of them back: action undo, run_id ${refs.join(' or ')}.`];
+  const undo = refs.length === 0 ? [] : ['>', `> To take one back, ask a chat for check-memories, action undo, memory_ids with its number: it is back as it was, and counts as your word. To take all of them back: action undo, run_id ${refs.join(' or ')}.`];
   const shown = rest.slice(0, FOLDED);
   if (rest.length > shown.length) shown.push(`- ${rest.length - shown.length} more; check-memories, action status, lists them all`);
   return {

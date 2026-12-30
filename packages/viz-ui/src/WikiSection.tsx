@@ -16,11 +16,21 @@ export type WikiLive = {
   setPaused: (paused: boolean) => Promise<void>;
 };
 
+/** How often the panel reads a wiki's build in flight again, until it ends. */
+export const WIKI_POLL_MS = 5000;
+
+/**
+ * The wiki's status from Curator, read again every few seconds while a build is in flight (#85). When one
+ * the panel saw running ends, `onFinished` is called, so the panel can read the pages it wrote. A scheduled
+ * sweep's build shows only on the home (`wiki_status: building`): then `onChanged` is called at each turn
+ * too, so the home is read again until its status moves on.
+ */
 export function useWikiStatus(
   api: WikiControlApi | undefined,
   wiki: PageWiki | null,
   refreshKey = 0,
   onChanged?: () => void,
+  onFinished?: () => void,
 ): WikiLive {
   const [status, setStatus] = useState<WikiRebuildStatus | null>(null);
   const [loading, setLoading] = useState(false);
@@ -28,28 +38,63 @@ export function useWikiStatus(
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const epoch = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** A build was seen running, and its end not yet. */
+  const running = useRef(false);
+  /** The Curator has answered for this read. */
+  const answered = useRef(false);
+  const homeBuilding = wiki?.homeStatus === 'building';
   const name = wiki?.name ?? null;
+  const host = useRef({ onChanged, onFinished, homeBuilding: false });
+  host.current = { onChanged, onFinished, homeBuilding };
+
+  /** Read again later, for as long as this read isn't replaced. */
+  const later = (turn: number, ms: number): void => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      if (turn !== epoch.current) return;
+      if (host.current.homeBuilding) host.current.onChanged?.();
+      read(turn);
+    }, ms);
+  };
+  const show = (turn: number, next: WikiRebuildStatus): void => {
+    setStatus(next); setLoading(false); setError(null); answered.current = true;
+    if (next.in_progress || host.current.homeBuilding) { running.current = true; later(turn, WIKI_POLL_MS); return; }
+    if (running.current) { running.current = false; host.current.onFinished?.(); }
+  };
+  const read = (turn: number): void => {
+    void api!.status(name!).then(next => { if (turn === epoch.current) show(turn, next); }, () => {
+      if (turn !== epoch.current) return;
+      setLoading(false);
+      // A build in flight keeps its last status and is read again later; a first read that fails says so.
+      if (running.current) { later(turn, WIKI_POLL_MS * 3); return; }
+      setStatus(null);
+      setError('Couldn\'t read this wiki\'s status from Curator. Check the Curator connection, token scopes and version.');
+    });
+  };
 
   useEffect(() => {
     const turn = ++epoch.current;
+    running.current = false; answered.current = false;
     // A pause or resume still in flight belongs to the read this replaces: its finally won't clear busy.
     setStatus(null); setNotice(null); setError(null); setBusy(false);
     if (!api || !name) { setLoading(false); return; }
     setLoading(true);
-    void api.status(name).then(next => {
-      if (turn !== epoch.current) return;
-      setStatus(next); setLoading(false);
-    }, () => {
-      if (turn !== epoch.current) return;
-      setStatus(null); setLoading(false);
-      setError('Couldn\'t read this wiki\'s status from Curator. Check the Curator connection, token scopes and version.');
-    });
-    return () => { epoch.current++; };
+    read(turn);
+    return () => { epoch.current++; clearTimeout(timer.current); };
   }, [api, name, refreshKey]);
+
+  // The home can say a build runs only after the Curator, asked at the same time, said that none does.
+  useEffect(() => {
+    if (!homeBuilding || !answered.current || running.current) return;
+    running.current = true;
+    later(epoch.current, WIKI_POLL_MS);
+  }, [homeBuilding]);
 
   const setPaused = async (pause: boolean): Promise<void> => {
     if (!api || !name || !status || busy) return;
     const turn = ++epoch.current;
+    clearTimeout(timer.current);
     setBusy(true); setError(null); setNotice(null);
     try {
       const result = await api.setPaused(name, pause);
@@ -59,12 +104,15 @@ export function useWikiStatus(
       onChanged?.();
       // The rest of the status may have moved too; a failed re-read keeps the answer above.
       const next = await api.status(name).catch(() => null);
-      if (next && turn === epoch.current) setStatus(next);
+      if (turn !== epoch.current) return;
+      if (next) show(turn, next);
+      else if (running.current) later(turn, WIKI_POLL_MS * 3);
     } catch {
-      if (turn === epoch.current)
-        setError(pause
-          ? 'Scheduled builds couldn\'t be turned off. Check the Curator connection, and that its token has the curate:trigger scope.'
-          : 'Scheduled builds couldn\'t be turned on. Check the Curator connection, and that its token has the curate:trigger scope.');
+      if (turn !== epoch.current) return;
+      setError(pause
+        ? 'Scheduled builds couldn\'t be turned off. Check the Curator connection, and that its token has the curate:trigger scope.'
+        : 'Scheduled builds couldn\'t be turned on. Check the Curator connection, and that its token has the curate:trigger scope.');
+      if (running.current) later(turn, WIKI_POLL_MS);
     } finally {
       if (turn === epoch.current) setBusy(false);
     }

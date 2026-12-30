@@ -114,7 +114,7 @@ describe("the related-notes panel: a note's tasks beside the note (#814)", () =>
     for (const path of ['Projects/Project Alpha.md', 'Tasks/Plan the launch.md', 'Notes/Empty.md', null]) {
       rerender(panel(path));
       expect(first().textContent).toBe('Related notes');
-      expect(container.querySelector('.vt-panel')!.firstElementChild).toBe(first());
+      expect(container.querySelector('.vt-panel')!.firstElementChild!.firstElementChild).toBe(first());
     }
   });
 

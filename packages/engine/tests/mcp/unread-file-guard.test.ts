@@ -231,6 +231,13 @@ describe('a tool write does not replace a save the Engine has not read (#852)', 
       fullIndex(vaultPath, db);
       save('Plan.md', linking(TYPED));
     }
+    const expectLinkRefused = (answer: Answer) => {
+      expect(answer.ok, JSON.stringify(answer)).toBe(false);
+      expect(answer.error!.code).toBe('CONTENT_HASH_MISMATCH');
+      expect(answer.error!.message).toContain('"Launch" was not renamed or moved, and nothing was written. '
+        + 'A node that links to it holds a change the Engine has not read yet: "Plan" (Plan.md).');
+      expect(answer.error!.details).toMatchObject({ unread_file_change: true, file_path: 'Plan.md', current_content_hash: sha256(read('Plan.md')) });
+    };
     const untouched = () => {
       expect(read('Plan.md')).toBe(linking(TYPED));
       expect(read('Projects/Launch.md')).toBe(PROJECT);
@@ -244,8 +251,8 @@ describe('a tool write does not replace a save the Engine has not read (#852)', 
     ])('%s is refused, preview and write, while a linking note holds an unread save, and goes through once it is read', async (_what, change, newPath, link) => {
       unreadSaveInLinkingNote();
       const before = held();
-      expectRefused(await call('update-node', { file_path: 'Projects/Launch.md', ...change, dry_run: true }), 'Plan.md');
-      expectRefused(await call('update-node', { file_path: 'Projects/Launch.md', ...change }), 'Plan.md');
+      expectLinkRefused(await call('update-node', { file_path: 'Projects/Launch.md', ...change, dry_run: true }));
+      expectLinkRefused(await call('update-node', { file_path: 'Projects/Launch.md', ...change }));
       untouched();
       expect(held()).toEqual(before);
 
@@ -261,8 +268,8 @@ describe('a tool write does not replace a save the Engine has not read (#852)', 
       unreadSaveInLinkingNote();
       const before = held();
       const move = { query: { title_eq: 'Launch' }, set_directory: 'Archive' };
-      expectRefused(await call('update-node', move), 'Plan.md');
-      expectRefused(await call('update-node', { ...move, dry_run: false }), 'Plan.md');
+      expectLinkRefused(await call('update-node', move));
+      expectLinkRefused(await call('update-node', { ...move, dry_run: false }));
       untouched();
       expect(held()).toEqual(before);
 
@@ -277,8 +284,8 @@ describe('a tool write does not replace a save the Engine has not read (#852)', 
       unreadSaveInLinkingNote();
       const before = held();
       const rename = [{ op: 'update', params: { file_path: 'Projects/Launch.md', set_title: 'Party' } }];
-      expectRefused(await call('batch-mutate', { operations: rename, dry_run: true }), 'Plan.md');
-      expectRefused(await call('batch-mutate', { operations: rename }), 'Plan.md');
+      expectLinkRefused(await call('batch-mutate', { operations: rename, dry_run: true }));
+      expectLinkRefused(await call('batch-mutate', { operations: rename }));
       untouched();
       expect(held()).toEqual(before);
 

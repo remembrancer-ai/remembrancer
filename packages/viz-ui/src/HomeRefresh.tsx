@@ -16,9 +16,10 @@ export function HomeRefresh(props: HomeRefreshProps) {
   const { preview, status } = state;
   const isPage = preview?.target_kind === 'page';
   const title = preview ? (isPage ? preview.page_title : preview.home_title) : null;
+  const sent = props.resume?.title ? `Rebuild of “${props.resume.title}”` : null;
   const ready = !status && preview?.eligible && preview.model;
   return <section className="vp-dialog" aria-label={isPage || !preview ? 'Rebuild this page' : 'Rebuild the wiki home'}>
-    <h2 ref={heading} tabIndex={-1}>{title ? `Rebuild “${title}”?` : 'Rebuild this page'}</h2>
+    <h2 ref={heading} tabIndex={-1}>{title ? `Rebuild “${title}”?` : sent ?? 'Rebuild this page'}</h2>
     {!status && <p className="vp-lede">
       Curator writes its sections of this page again from your notes as they are now.
     </p>}

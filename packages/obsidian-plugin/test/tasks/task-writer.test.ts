@@ -3,20 +3,27 @@ import type { VaultSettings } from '@vault/settings-registry';
 import { NotEditable, sameFieldValue, StaleEdit, taskKind, TaskWriter, writeNoteFields, writeTaskFields } from '../../src/tasks/task-writer.js';
 import type { TaskSchema } from '../../src/engine/task-schema.js';
 import { fakeVault, frontmatterOf } from './fake-vault.js';
-import { definedFields, PROJECT, TASK_SCHEMA, TYPES, VAULT } from './fixtures.js';
+import { definedFields, MEETING, PROJECT, TASK_SCHEMA, TYPES, VAULT } from './fixtures.js';
+import type { DefinedType, FieldRule } from '../../src/engine/note-types.js';
 
-function writerFor(vault: ReturnType<typeof fakeVault>, options: { schema?: TaskSchema | null; settings?: VaultSettings; typeKey?: string; ready?: boolean } = {}) {
+function writerFor(vault: ReturnType<typeof fakeVault>, options: { schema?: TaskSchema | null; settings?: VaultSettings; typeKey?: string; ready?: boolean; types?: readonly DefinedType[] | null } = {}) {
   const notify = vi.fn();
   const writer = new TaskWriter(vault.app as never, {
     ready: () => options.ready ?? true,
     vault: () => ({ vault: options.settings ?? VAULT, timeZone: 'UTC' }),
     typeKey: () => options.typeKey ?? 'types',
     schema: () => options.schema === undefined ? TASK_SCHEMA : options.schema,
+    rule: (): FieldRule | null => options.types === null ? null
+      : { types: new Map((options.types ?? TYPES).map(type => [type.name, type])), wikiType: 'wiki', typeKey: options.typeKey ?? 'types' },
     now: () => new Date('2026-12-13T09:05:07Z'),
     notify,
   });
   return { writer, notify };
 }
+
+const TASK: DefinedType = {
+  name: 'task', label: 'Task', icon: null, managed: false, fields: definedFields(TASK_SCHEMA.fields), newNotes: { directory: 'Tasks', filenameTemplate: null },
+};
 
 describe('TaskWriter.unavailable: why a task cannot be made (#814)', () => {
   it('says nothing when the vault has a task type with a known schema and no template', () => {
@@ -515,5 +522,100 @@ describe('writeNoteFields: the fields of a note that is no task (#869)', () => {
     const { write, now } = setup(NOTE.replace('  - project', '  - task'));
     await write({ status: 'done' }, { status: 'open' });
     expect(frontmatterOf(now())).toMatchObject({ status: 'done', completedDate: '2026-12-13' });
+  });
+});
+
+describe('TaskWriter.createNode: a node of any type the vault defines (#1030)', () => {
+  it("makes it in the type's folder, with the type's defaults and the given fields", async () => {
+    const vault = fakeVault();
+    const { writer, notify } = writerFor(vault, { typeKey: 'kind' });
+    const created = await writer.createNode('meeting', { title: 'Kickoff', fields: { project: ['[[Project Alpha]]'] }, body: path => `From ${path}` });
+    expect(created?.file.path).toBe('Meetings/Kickoff.md');
+    const text = vault.notes.get('Meetings/Kickoff.md')!;
+    expect(frontmatterOf(text)).toEqual({ kind: ['meeting'], project: ['[[Project Alpha]]'], date: '[[2026-12-13]]' });
+    expect(text.endsWith('---\n\nFrom Meetings/Kickoff.md\n')).toBe(true);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('makes a task with all a task gets, the completed day among it', async () => {
+    const vault = fakeVault();
+    const { writer } = writerFor(vault, { types: [...TYPES, TASK] });
+    await writer.createNode('task', { title: 'Order paint', fields: { status: 'done' } });
+    expect(frontmatterOf(vault.notes.get('Tasks/Order paint.md')!)).toMatchObject({ types: ['task'], status: 'done', completedDate: '2026-12-13', priority: 'normal' });
+  });
+
+  it("names it by the type's rule, and says what the rule needs", async () => {
+    const vault = fakeVault();
+    const { writer, notify } = writerFor(vault, { types: [{ ...PROJECT, newNotes: { directory: null, filenameTemplate: '{title} ({size})' } }] });
+    expect(await writer.createNode('project', { title: 'Shop', fields: {} })).toBeNull();
+    expect(notify).toHaveBeenCalledWith('Nodes of the type “Project” are named by “{title} ({size})”, which needs size. Fill it in first.');
+    expect((await writer.createNode('project', { title: 'Shop', fields: { size: 'small' } }))?.file.path).toBe('Shop (small).md');
+  });
+
+  it('makes nothing of a type it does not know, that Engine writes, or with a field the type has not', async () => {
+    const vault = fakeVault();
+    const cases: Array<[Parameters<typeof writerFor>[1], string, Record<string, unknown>, string]> = [
+      [{ types: null }, 'meeting', {}, 'This needs one connection to Engine first, to learn your types.'],
+      [{ ready: false }, 'meeting', {}, 'This needs one connection to Engine first, to learn your types.'],
+      // The copy an earlier version of the plugin kept: it doesn't say where the nodes go.
+      [{ types: [{ ...MEETING, newNotes: undefined }] }, 'meeting', {}, 'This needs one connection to Engine first, to learn your types.'],
+      [{}, 'recipe', {}, 'There is no type “recipe” in your vault any more.'],
+      [{}, 'wiki', {}, "Remembrancer writes the nodes of the type “Wiki” itself, so you can't make one here."],
+      [{}, 'meeting', { colour: 'blue' }, 'Couldn\'t make “Kickoff”: its type has no field “colour”'],
+    ];
+    for (const [options, type, fields, message] of cases) {
+      const { writer, notify } = writerFor(vault, options);
+      expect(await writer.createNode(type, { title: 'Kickoff', fields })).toBeNull();
+      expect(notify).toHaveBeenCalledExactlyOnceWith(message);
+    }
+    expect(vault.app.vault.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('TaskWriter.giveType: one more type for a note that is there (#1030)', () => {
+  const NOTE = '---\ntypes: person\nphone: "12"\n---\n\nText stays.\n';
+
+  it('adds the type to those it has, with the fields given and the defaults the type requires', async () => {
+    const vault = fakeVault({ 'People/Avery.md': NOTE });
+    const { writer } = writerFor(vault);
+    expect(await writer.giveType(vault.app.vault.getAbstractFileByPath('People/Avery.md') as never, 'meeting', { project: ['[[Project Alpha]]'] }, frontmatterOf(NOTE))).toBe(true);
+    const text = vault.notes.get('People/Avery.md')!;
+    expect(frontmatterOf(text)).toEqual({ types: ['person', 'meeting'], phone: '12', project: ['[[Project Alpha]]'], date: '[[2026-12-13]]' });
+    expect(text.endsWith('\nText stays.\n')).toBe(true);
+  });
+
+  it('gives a note with no properties its first type', async () => {
+    const vault = fakeVault({ 'Notes/Fern.md': 'Water it.\n' });
+    const { writer } = writerFor(vault);
+    expect(await writer.giveType(vault.app.vault.getAbstractFileByPath('Notes/Fern.md') as never, 'person', {}, {})).toBe(true);
+    expect(frontmatterOf(vault.notes.get('Notes/Fern.md')!)).toEqual({ types: ['person'] });
+  });
+
+  it('writes nothing when a field the type requires stays empty, and names it', async () => {
+    const vault = fakeVault({ 'People/Avery.md': NOTE });
+    const strict = { ...MEETING, fields: MEETING.fields.map(field => field.name === 'project' ? { ...field, required: true, requiredOverride: true } : field) };
+    const { writer, notify } = writerFor(vault, { types: [...TYPES.filter(type => type.name !== 'meeting'), strict] });
+    const file = vault.app.vault.getAbstractFileByPath('People/Avery.md') as never;
+    expect(await writer.giveType(file, 'meeting', {}, frontmatterOf(NOTE))).toBe(false);
+    expect(notify).toHaveBeenCalledExactlyOnceWith('Couldn\'t save “Avery”: the type needs project');
+    expect(vault.notes.get('People/Avery.md')).toBe(NOTE);
+    expect(await writer.giveType(file, 'meeting', { project: ['[[Project Alpha]]'] }, frontmatterOf(NOTE))).toBe(true);
+  });
+
+  it('writes nothing over a value it did not see, on a page Engine writes, or a field the types have not', async () => {
+    const wiki = '---\ntypes: [wiki]\n---\n';
+    const changed = NOTE.replace('phone: "12"', 'project: ["[[Project Beta]]"]');
+    const cases: Array<[string, Record<string, unknown>, string]> = [
+      [changed, { project: ['[[Project Alpha]]'] }, '“Avery” changed elsewhere: project is now “[[Project Beta]]”. Nothing was saved.'],
+      [wiki, {}, 'Remembrancer writes the page “Avery” itself, so its type can\'t be changed.'],
+      [NOTE, { colour: 'blue' }, 'Couldn\'t save “Avery”: its type has no field “colour”'],
+    ];
+    for (const [text, fields, message] of cases) {
+      const vault = fakeVault({ 'People/Avery.md': text });
+      const { writer, notify } = writerFor(vault);
+      expect(await writer.giveType(vault.app.vault.getAbstractFileByPath('People/Avery.md') as never, 'meeting', fields, {})).toBe(false);
+      expect(notify).toHaveBeenCalledExactlyOnceWith(message);
+      expect(vault.notes.get('People/Avery.md')).toBe(text);
+    }
   });
 });

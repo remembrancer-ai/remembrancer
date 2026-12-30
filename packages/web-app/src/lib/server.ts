@@ -43,7 +43,14 @@ export class Server {
     }
   }
 
-  readonly call: MetaCallFn = (call) => this.onSession((connection) => connection.call(call));
+  /** Told of each call that was answered, whoever made it: a page, a board, a chat. */
+  readonly answered = new Set<(tool: string, args: Record<string, unknown>) => void>();
+
+  readonly call: MetaCallFn = async (call) => {
+    const reply = await this.onSession((connection) => connection.call(call));
+    for (const listener of [...this.answered]) listener(call.name, call.arguments ?? {});
+    return reply;
+  };
 
   listTools(): Promise<McpToolInfo[]> { return this.onSession((connection) => connection.listTools()); }
 

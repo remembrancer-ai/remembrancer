@@ -3,6 +3,7 @@ import { descriptorsFor, type FeatureRow, type SettingDescriptor } from '@vault/
 import { useAction } from '../lib/data.js';
 import { wrote } from '../lib/toasts.js';
 import { Button, Trouble } from '../ui/parts.js';
+import { Pick } from '../ui/pick.js';
 import { Setting } from './setting.js';
 import { movedWords, plain, setFeature } from './settings.js';
 
@@ -19,7 +20,7 @@ export function Feature({ feature }: { feature: FeatureRow }) {
   return (
     <section className="wa-card wa-feature">
       <header className="wa-card-head">{feature.state && <span className={`wa-dot is-${TONE[feature.state.id] ?? 'todo'}`} />}<h2>{feature.label}</h2>
-        {feature.states && <select className="wa-select" aria-label={feature.label} disabled={busy} value={feature.state?.id ?? ''} onChange={(event) => set(event.target.value)}>{feature.states.map((state) => <option key={state.id} value={state.id} disabled={!state.settable}>{state.label}</option>)}</select>}
+        {feature.states && <Pick label={feature.label} disabled={busy} value={feature.state?.id ?? ''} onChange={(id) => set(id)} options={feature.states.map((state) => ({ value: state.id, label: state.label, disabled: !state.settable }))} />}
         {behind.length > 0 && <Button pressed={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Settings'}</Button>}</header>
       <p className="wa-lede">{summary.charAt(0).toUpperCase() + summary.slice(1)}.</p>
       {(feature.notices ?? []).map((notice) => <Trouble key={notice}>{plain(notice)}</Trouble>)}

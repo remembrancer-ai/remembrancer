@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { MayDo } from '../src/chat/may-do.js';
 import { currentPermissions, setPermission } from '../src/lib/chat.js';
+import { choose } from '../../chat-ui/test/choose.js';
 
 beforeEach(() => { setPermission('changes', 'ask'); setPermission('curator', 'ask'); setPermission('web', 'on'); });
 afterEach(cleanup);
@@ -15,8 +16,8 @@ it('is one button that says how things stand, and opens to change them', () => {
   expect(screen.queryByRole('combobox')).toBeNull();
   fireEvent.click(button());
   expect(screen.getAllByRole('combobox')).toHaveLength(3);
-  fireEvent.change(screen.getByLabelText('Changing the vault'), { target: { value: 'on' } });
-  fireEvent.change(screen.getByLabelText('Starting paid work'), { target: { value: 'off' } });
+  choose(screen.getByLabelText('Changing the vault'), 'on');
+  choose(screen.getByLabelText('Starting paid work'), 'off');
   expect(currentPermissions()).toEqual({ changes: 'on', curator: 'off', web: 'on' });
   expect(button().textContent).toBe('Makes changes without asking');
   expect(container.textContent).toContain('Can’t start paid work. Can use the web.');

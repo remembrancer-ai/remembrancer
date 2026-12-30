@@ -79,7 +79,7 @@ function List() {
   const having = useMemo(() => new Set((status.data?.project_wikis ?? []).flatMap((wiki) => (wiki.root_node_id ? [wiki.root_node_id] : []))), [status.data]);
   const mode = status.data?.server.wiki_reconciliation_mode;
   return (
-    <div className="wa-page">
+    <div className="wa-page" data-list>
       <Head title="Wikis" note="Pages written from your notes and kept up to date" actions={phone ? [] : [
         { label: 'Project wiki…', icon: 'plus', look: 'outline', run: () => setDialog('project-wiki') }, { label: 'Topic wiki…', icon: 'plus', look: 'outline', run: () => setDialog('topic') }, { label: 'Dossier…', icon: 'user', look: 'outline', run: () => setDialog('dossier') },
       ]}>

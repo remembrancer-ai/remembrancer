@@ -12,6 +12,7 @@ import type { Memory } from './types.js';
  * A project build takes its evidence memories most specific first (#551). A summary note filed
  * under a dozen projects lends its memories to every one of them, and newest first let those fill
  * the limit ahead of memories from the project's own meetings.
+ * An ended fact brings the memory that replaced it (#908), so the page can say what holds now.
  * A memory change never triggers a rebuild; the next build simply sees it.
  * Rules on what may be said (category `rule`, #626) come first among the subject's memories, and
  * the build's notes are asked for theirs on their own, so newer memories can't push a rule out
@@ -143,10 +144,66 @@ export async function selectWikiMemories(
     for (const memory of listed.memories) if (memory.category === RULE_CATEGORY) take(memory);
   }
   for (const listed of [...listings, related]) for (const memory of listed.memories) take(memory);
-  const kept = subjectMemories.slice(0, SUBJECT_MEMORY_LIMIT);
-  const omitted = leftOut(owner) + (subjectMemories.length - kept.length)
+  const kept = withinLimit(await withReplacements(list, subjectMemories.slice(0, SUBJECT_MEMORY_LIMIT), owner.memories));
+  const shown = new Set(kept.map(memory => memory.id));
+  const omitted = leftOut(owner) + subjectMemories.filter(memory => !shown.has(memory.id)).length
     + [...listings, rules, related].reduce((sum, listed) => sum + leftOut(listed), 0);
   return { memories: [...owner.memories, ...kept], omitted, commonNames };
+}
+
+/** At most `SUBJECT_MEMORY_LIMIT` of them, in their order. What replaced an ended fact never takes the
+ *  place of a rule that holds: facts go first, the last ones first, then rules that ended. */
+function withinLimit(memories: readonly Memory[]): Memory[] {
+  const worth = (memory: Memory): number => (memory.category !== RULE_CATEGORY ? 0 : endedAt(memory) !== null ? 1 : 2);
+  const out = new Set(memories.map((memory, at) => ({ memory, at }))
+    .sort((a, b) => worth(a.memory) - worth(b.memory) || b.at - a.at)
+    .slice(0, Math.max(0, memories.length - SUBJECT_MEMORY_LIMIT)).map(({ memory }) => memory));
+  return memories.filter(memory => !out.has(memory));
+}
+
+/** A memory that was itself replaced this many times is followed no further. */
+const CHAIN_LIMIT = 10;
+
+/**
+ * The memories with what replaced each ended one (#908) right after it, where the build has that not yet;
+ * the ended one's `superseded_by` names it. The replacement may have been reworded, merged or ended
+ * since, so its chain is followed to the memory that holds now. Where none does, or it can't be read,
+ * the ended fact stands alone, as before.
+ */
+async function withReplacements(list: (filters: Parameters<MemoryLister['listMemoriesWithTotal']>[0]) => Promise<Listed>,
+  memories: readonly Memory[], owners: readonly Memory[]): Promise<Memory[]> {
+  const ended = memories.filter(memory => endedAt(memory) !== null && memory.superseded_by);
+  const known = new Map([...owners, ...memories].map(memory => [memory.id, memory]));
+  /** The memory that holds now, or the id of the next one to read. */
+  const follow = (from: Memory): Memory | number | null => {
+    let id = from.superseded_by;
+    for (let step = 0; id && step < CHAIN_LIMIT; step++) {
+      const next = known.get(id);
+      if (!next) return id;
+      if (!next.expired_at && endedAt(next) === null) return next;
+      id = next.superseded_by;
+    }
+    return null;
+  };
+  const asked = new Set<number>();
+  try {
+    for (;;) {
+      const ids = [...new Set(ended.map(follow).filter(next => typeof next === 'number'))].filter(id => !asked.has(id));
+      if (ids.length === 0) break;
+      for (const id of ids) asked.add(id);
+      for (const memory of (await list({ ids, include_superseded: true, limit: ids.length })).memories) known.set(memory.id, memory);
+    }
+  } catch (error) {
+    console.warn(`[curator] what replaced ended memories is unavailable: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const has = new Set([...owners, ...memories].map(memory => memory.id));
+  return memories.flatMap(memory => {
+    const now = ended.includes(memory) ? follow(memory) : null;
+    if (now === null || typeof now === 'number') return [memory];
+    const isNew = !has.has(now.id);
+    has.add(now.id);
+    return [{ ...memory, superseded_by: now.id }, ...(isNew ? [now] : [])];
+  });
 }
 
 export interface RenderedMemoryLine {
@@ -162,20 +219,27 @@ function memoryLine(memory: Memory, content: string): string {
   return `- ${memory.category ? `[${memory.category}] ` : ''}${memory.source_label ? `${memory.source_label}: ` : ''}${content}`;
 }
 
+/** How much of the memory that holds now an ended one's line repeats: that memory has its own line too. */
+const NOW_CHARS = 200;
+
 /**
  * Where each of a wiki build's memories came from and when (#474 idea 4): "noted 2026-11-03, from
  * "Kickoff call"", "from a chat", "from a wiki build". A memory dated by a time its source states
  * (#773) shows that time as written and the day it was noted: "early 2018 (as the source gives it),
  * noted 2026-08-18, from …". A note's title is known when the build's evidence names it; otherwise
- * it is "from a note".
+ * it is "from a note". An ended fact says until when it was true and, where the build has the memory
+ * that holds now (`withReplacements`), what that says: "true until 2026-06-08 (now: "…")".
  */
 export function withSourceLabels(memories: readonly Memory[], titles: ReadonlyMap<string, string>, day: (iso: string) => string,
   options: { readonly showEnd?: boolean } = {}): Memory[] {
+  const byId = new Map(memories.map(memory => [memory.id, memory]));
   return memories.map(memory => {
     // An ended fact (#903) says so on every memory, the owner's included: "true until <day>". A
     // dossier's past facts say when they ended in their own words (`showEnd: false`).
     const end = options.showEnd === false ? null : endedAt(memory);
-    const until = end ? `true until ${day(end)}` : null;
+    const next = end && memory.superseded_by ? byId.get(memory.superseded_by) : undefined;
+    const now = next && !next.expired_at && endedAt(next) === null ? ` (now: "${cutShort(next.content, NOW_CHARS).replace(/"/g, "'")}")` : '';
+    const until = end ? `true until ${day(end)}${now}` : null;
     if (memory.source === 'owner') return until ? { ...memory, source_label: until } : memory;
     const stated = statedTime(memory);
     const when = stated?.notedOn ?? memory.valid_at ?? memory.created_at;
@@ -215,9 +279,9 @@ export interface MemoryConflict { readonly memory: Memory; readonly says: string
 /** Conflicts shown in one wiki prompt. */
 export const CONFLICT_LIMIT = 10;
 
-const cutShort = (value: string): string => {
+const cutShort = (value: string, most = MEMORY_CHAR_CAP): string => {
   const text = value.replace(/\s+/g, ' ').trim();
-  return text.length > MEMORY_CHAR_CAP ? `${text.slice(0, MEMORY_CHAR_CAP).trimEnd()}… (cut)` : text;
+  return text.length > most ? `${text.slice(0, most).trimEnd()}… (cut)` : text;
 };
 
 const side = (text: string, memory?: Memory): string => `"${cutShort(text)}"${memory?.source_label ? ` (${memory.source_label})` : ''}`;

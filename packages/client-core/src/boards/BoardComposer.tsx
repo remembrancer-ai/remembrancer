@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Select } from '@vault/chat-ui/select';
 import type { BoardContextCard } from '@vault/chat-core';
 import type { BoardCardSpec } from '@vault/viz-ui';
 import type { ResolvedOp } from './board-ops.js';
@@ -125,17 +126,14 @@ export function BoardComposer({ interpret, scope, onClearScope, onCreate, onTwea
   return (
     <div className="vb-composer">
       <div className="vb-composer-row">
-        <select
-          className="dropdown vb-composer-tool"
-          aria-label="composer tool"
+        <Select<ComposerTool | ''>
+          className="vb-composer-tool"
+          label="composer tool"
           value={effectiveTool ?? ''}
           disabled={!!scope || busy}
-          onChange={(e) => { setTool(e.target.value as ComposerTool); setError(null); setStatus(null); }}
-        >
-          {COMPOSER_TOOLS.map((t) => (
-            <option key={t.tool} value={t.tool}>{t.label}</option>
-          ))}
-        </select>
+          options={COMPOSER_TOOLS.map((t) => ({ value: t.tool, label: t.label }))}
+          onChange={(next) => { setTool(next as ComposerTool); setError(null); setStatus(null); }}
+        />
         {scope && (
           <span className="vb-composer-scope" title={`tweaking “${scope.title}”`}>
             ⊞ {scope.title}

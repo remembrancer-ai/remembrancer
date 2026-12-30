@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { render, fireEvent, screen, waitFor, cleanup } from '@testing-library/react';
 import { ContextChipsBar, type ContextChips } from '../src/context/ContextChipsBar.js';
+import { choose } from './choose.js';
 
 const CHIPS: ContextChips = { doc: true, board: true, nodes: [{ id: 'n1', title: 'Alpha', type: 'note' }] };
 
@@ -23,7 +24,7 @@ describe('ContextChipsBar', () => {
   it('says in one line what the chat reads, each with a way out', () => {
     const p = setup();
     // The node's NAME (basename, no .md), so it is clear what joins the context.
-    expect(document.querySelector('.ctx-bar')!.textContent).toBe('DocNo boardBoard 1Alpha');
+    expect(document.querySelector('.ctx-bar')!.textContent).toBe('DocBoard 1Alpha');
     fireEvent.click(screen.getByRole('button', { name: 'Stop sharing Doc with the chat' }));
     expect(p.onToggleDoc).toHaveBeenCalled();
     expect(screen.getByLabelText('Board the chat reads')).toBeTruthy();
@@ -40,7 +41,7 @@ describe('ContextChipsBar', () => {
   });
   it('names the board the chat reads when no node is open', () => {
     setup({ docPath: null });
-    expect((screen.getByLabelText('Board the chat reads') as HTMLSelectElement).value).toBe('b1');
+    expect((screen.getByLabelText('Board the chat reads') as HTMLButtonElement).value).toBe('b1');
   });
   it('× removes a node chip', () => {
     const p = setup();
@@ -49,7 +50,7 @@ describe('ContextChipsBar', () => {
   });
   it('empty board select value fires onSelectBoard(null)', () => {
     const p = setup();
-    fireEvent.change(screen.getByLabelText('Board the chat reads'), { target: { value: '' } });
+    choose(screen.getByLabelText('Board the chat reads'), '');
     expect(p.onSelectBoard).toHaveBeenCalledWith(null);
   });
   it('adding=true shows the picker and a pick calls onAddPick', async () => {

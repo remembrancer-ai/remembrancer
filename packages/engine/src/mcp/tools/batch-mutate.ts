@@ -12,7 +12,7 @@ import { existsSync, unlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { safeVaultPath } from '../../pipeline/safe-path.js';
 import { resolveDirectory, resolveFilename } from '../../schema/paths.js';
-import { ok, fail, adaptIssue, type Issue } from './errors.js';
+import { ok, fail, adaptIssue, describePipelineError, linkingNodeWarnings, type Issue } from './errors.js';
 import { checkTitleSafety, checkBodyFrontmatter, sanitizeFilename } from './title-warnings.js';
 import { titleFromFilename } from '../../parser/parse.js';
 import { memoryNoteEditRefusal, resolveNodeIdentity, settingsNoteEditRefusal } from './resolve-identity.js';
@@ -26,6 +26,7 @@ import {
   StaleNodeError,
 } from '../../pipeline/execute.js';
 import { PipelineError } from '../../pipeline/types.js';
+import { LinkingNodesInvalidError } from '../../pipeline/link-rewrite.js';
 import { reconstructValue } from '../../pipeline/classify-value.js';
 import { backupFile, restoreFile, cleanupBackups } from '../../pipeline/file-writer.js';
 import { executeDeletion } from '../../pipeline/delete.js';
@@ -512,6 +513,7 @@ export function registerBatchMutate(
                   if (!referenceSources.has(changedId)) referenceSources.set(changedId, i);
                 }
                 addInbound(renamed.inboundDiagnostics, node.node_id, i);
+                for (const issue of linkingNodeWarnings(renamed.linkingNodeIssues)) addOpWarning(issue, i);
                 result.file_path = renamedFilePath ?? node.file_path;
               }
               // A title that sanitizes to the current filename changes nothing:
@@ -645,6 +647,8 @@ export function registerBatchMutate(
                 const fixable = buildFixable(err.validation.issues, err.validation.effective_fields);
                 if (fixable.length > 0) details.fixable = fixable;
               }
+              // Which nodes stopped a rename (#1009), each with its own issues.
+              if (err instanceof LinkingNodesInvalidError) details.linking_nodes = describePipelineError(err)!.details.linking_nodes;
               batchError = { failed_at: i, op, message: err.message, details };
             } else {
               batchError = { failed_at: i, op, message: err instanceof Error ? err.message : String(err), details: {} };
@@ -709,6 +713,7 @@ export function registerBatchMutate(
                 failed_at: batchError.failed_at,
                 op: batchError.op,
                 message: batchError.message,
+                ...(batchError.details.linking_nodes === undefined ? {} : { details: { linking_nodes: batchError.details.linking_nodes } }),
                 would_apply,
               }, responseWarnings());
             }

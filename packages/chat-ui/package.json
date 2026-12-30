@@ -8,6 +8,8 @@
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
     "./markdown": { "types": "./dist/markdown.d.ts", "import": "./dist/markdown.js" },
+    "./select": { "types": "./dist/select/index.d.ts", "import": "./dist/select/index.js" },
+    "./select.css": "./select.css",
     "./styles.css": "./styles.css"
   },
   "scripts": {

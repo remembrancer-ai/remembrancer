@@ -34,6 +34,15 @@ export class SuggestModal<T> {
   }
 }
 
+/** A menu under the cursor: what a subclass overrides, and the place it was last asked about. */
+export class EditorSuggest<T> {
+  context: { editor: unknown; file: unknown; start: unknown; end: unknown; query: string } | null = null;
+  closed = 0;
+  constructor(public app: unknown) {}
+  close(): void { this.closed++; this.context = null; }
+  renderSuggestion(_item: T, _el: HTMLElement): void {}
+}
+
 /** Built as Obsidian 1.15 builds a modal: a container holding the dimmed background and the dialog,
  *  whose × closes it. Off macOS a click on the background goes to `onClickOutside`, which closes it
  *  (on macOS the background's own click handler closes it); Escape is Obsidian's keymap, not modelled. */
@@ -100,6 +109,9 @@ export class ItemView {
 
 /** Whether a click's keys ask for another tab. */
 export const Keymap = { isModEvent: (event: MouseEvent | KeyboardEvent): boolean => event.ctrlKey || event.metaKey };
+
+/** The keys of a dialog, or of whatever is in front. */
+export class Scope {}
 
 /** Obsidian's link text to path: the part before `#heading` or `^block`. */
 export const getLinkpath = (linktext: string): string => linktext.replace(/#.*$/, '');

@@ -1015,6 +1015,95 @@ describe('what a verdict must not do', () => {
   });
 });
 
+describe('a change the user turned down', () => {
+  const word = (t: Awaited<ReturnType<typeof moved>>, id: number) => ownerWordOf(t.row(id));
+
+  it('makes the memory their word before it is made, so that only what comes later asks about it', async () => {
+    const t = await moved();
+    const proposal = await t.verdict(t.id, 'part_changed', { on: 'reports to Lee', now_reads: 'Dana Whitfield reports to Lee' });
+    expect(await t.apply([proposal], 'r1', true)).toMatchObject([{ outcome: 'changed' }]);
+    const left: CheckVerdict = { memory_id: t.id, read: proposal.read, verdict: 'cannot_tell', source_says: 'fully', turned_down: true };
+    expect(await t.apply([left], 'r1', true)).toMatchObject([{ outcome: 'stands' }]);
+    expect(word(t, t.id)).toBeNull();
+    await aMoment();
+    expect(await t.apply([left])).toMatchObject([{ outcome: 'stands' }]);
+    expect(word(t, t.id)).toMatchObject({ act: 'confirmed', via: 'memory check' });
+    expect(memoryHistory(t.db, t.id)).toMatchObject([{ change: 'owner' }]);
+    // The answer was lost, and the Curator sends it again.
+    expect(await t.apply([left])).toMatchObject([{ outcome: 'stands' }]);
+    expect(memoryHistory(t.db, t.id)).toHaveLength(1);
+    // The next night reads the same note.
+    const again = async () => t.verdict(t.id, 'part_changed', { on: 'reports to Lee', now_reads: 'Dana Whitfield reports to Lee', ask: 'Sam or Lee?' });
+    expect(await t.apply([await again()], 'r2')).toMatchObject([{ outcome: 'stands' }]);
+    expect(t.row(t.id)).toMatchObject({ content: 'Dana Whitfield reports to Sam', expired_at: null, open_question_json: null });
+    t.note('Next year', '- Dana Whitfield reports to Pat now', { day: '2999-01-04' });
+    expect(await t.apply([await t.verdict(t.id, 'part_changed', { on: 'reports to Pat', now_reads: 'Dana Whitfield reports to Pat', ask: 'Sam or Pat?' })], 'r3')).toMatchObject([{ outcome: 'asked' }]);
+    expect(t.row(t.id).content).toBe('Dana Whitfield reports to Sam');
+  });
+
+  it('says nothing of a memory that reads differently by then, or is gone', async () => {
+    const t = await moved();
+    const { read } = await t.verdict(t.id, 'stands');
+    const left: CheckVerdict = { memory_id: t.id, read, verdict: 'cannot_tell', source_says: 'fully', turned_down: true };
+    t.db.prepare("UPDATE memories SET updated_at = '2027-01-01T00:00:00.000Z' WHERE id = ?").run(t.id);
+    expect(await t.apply([left])).toMatchObject([{ outcome: 'skipped', why: 'changed since it was read' }]);
+    expect(word(t, t.id)).toBeNull();
+    await t.call('expire-memory', { id: t.id, reason: 'gone' });
+    expect(await t.apply([left])).toMatchObject([{ outcome: 'skipped', why: 'no longer live' }]);
+  });
+
+  it('makes it their word once it is made and taken back by number, but not with its whole run', async () => {
+    for (const [verdict, extra] of [['part_changed', { on: 'reports to Lee', now_reads: 'Dana Whitfield reports to Lee' }], ['ended', { on: 'reports to Lee' }], ['never_right', { source_says: 'no' }]] as const) {
+      const t = await moved();
+      const [made] = await t.apply([await t.verdict(t.id, verdict, extra)]);
+      await aMoment();
+      expect((await t.pass<{ results: unknown[] }>('undo', { ids: [t.id], turned_down: true, dry_run: true })).results).toMatchObject([{ undone: true }]);
+      expect(t.row(t.id)).toMatchObject({ owner_word_json: null });
+      expect((await t.pass<{ results: unknown[] }>('undo', { ids: [made!.now_id ?? t.id], turned_down: true })).results).toMatchObject([{ memory_id: t.id, undone: true }]);
+      expect(t.row(t.id)).toMatchObject({ content: 'Dana Whitfield reports to Sam', expired_at: null, invalid_at: null });
+      expect(word(t, t.id)).toMatchObject({ act: 'brought_back', via: 'memory check' });
+      expect(await t.apply([await t.verdict(t.id, verdict, extra)], 'r2')).toMatchObject([{ outcome: 'stands' }]);
+      t.db.close();
+    }
+    const t = await moved();
+    await t.apply([await t.verdict(t.id, 'ended', { on: 'reports to Lee' })]);
+    await t.pass('undo', { run: 'r1' });
+    expect(word(t, t.id)).toBeNull();
+    // Named by then, it is.
+    expect((await t.pass<{ results: unknown[] }>('undo', { ids: [t.id], turned_down: true })).results).toMatchObject([{ undone: true }]);
+    expect(word(t, t.id)).toMatchObject({ act: 'brought_back' });
+    expect(await t.call('memory-check-pass', { action: 'undo', run: 'r1', turned_down: true })).toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+  });
+
+  it('settles nothing when it was only a question', async () => {
+    const t = await moved();
+    expect(await t.apply([await t.verdict(t.id, 'cannot_tell', { ask: 'Sam or Lee?' })])).toMatchObject([{ outcome: 'asked' }]);
+    expect((await t.pass<{ results: unknown[] }>('undo', { ids: [t.id], turned_down: true })).results).toMatchObject([{ undone: true }]);
+    expect(t.row(t.id)).toMatchObject({ owner_word_json: null, open_question_json: null });
+  });
+
+  it('of two changes to one memory, holds up neither when both are named, nor breaks the undo of the first', async () => {
+    const twice = async () => {
+      const t = await moved();
+      const [one] = await t.apply([await t.verdict(t.id, 'part_changed', { on: 'reports to Lee', now_reads: 'Dana Whitfield reports to Lee' })], 'a');
+      t.note('Farewell', '- Dana Whitfield reports to Lee no more', { day: '2026-07-01' });
+      await aMoment();
+      await t.apply([await t.verdict(one!.now_id!, 'ended', { on: 'no more', day: '2026-07-01' })], 'b');
+      await aMoment();
+      return { ...t, one: one!.now_id! };
+    };
+    const both = await twice();
+    expect((await both.pass<{ results: unknown[] }>('undo', { ids: [both.id, both.one], turned_down: true })).results).toMatchObject([{ memory_id: both.one, undone: true }, { memory_id: both.id, undone: true }]);
+    expect([both.id, both.one].map((id) => [both.row(id).expired_at === null, word(both, id)?.act])).toEqual([[true, 'brought_back'], [false, undefined]]);
+    both.db.close();
+    const t = await twice();
+    await t.pass('undo', { ids: [t.one], turned_down: true });
+    expect(word(t, t.one)).toMatchObject({ act: 'brought_back' });
+    expect((await t.pass<{ results: unknown[] }>('undo', { run: 'a' })).results).toMatchObject([{ memory_id: t.id, undone: false, why: 'changed again since' }]);
+    expect(t.row(t.one).expired_at).toBeNull();
+  });
+});
+
 describe('what an undo puts back', () => {
   const everything = (t: { db: Database.Database }, ids: number[]) => ids.map((id) => ({
     row: { ...getMemoryRow(t.db, id)! },
@@ -1259,6 +1348,28 @@ describe('what an undo puts back', () => {
     expect(everything(t, [t.id, repeat])).toEqual(before);
   });
 
+  it('two runs, whichever is undone first (#938)', async () => {
+    const t = await moved();
+    t.note('Lee', '', { type: getVaultSettings(t.db).personType! });
+    t.note('Other', '- Dana Whitfield again', { day: '2026-03-05' });
+    const repeat = await t.save('Lee is whom Dana Whitfield reports to', 'Other', { subjects: ['Dana Whitfield', 'Lee'] });
+    const before = everything(t, [t.id, repeat]);
+    await aMoment();
+    const [made] = await t.apply([await t.verdict(t.id, 'part_changed', { on: 'reports to Lee', now_reads: 'Dana Whitfield reports to Lee' })], 'r1');
+    const present = made!.now_id!;
+    await aMoment();
+    expect(await t.apply([await t.verdict(repeat, 'same_as', { same_as: present })], 'r1')).toMatchObject([{ outcome: 'repeat', now_id: present }]);
+    await aMoment();
+    t.note('Later', '- Dana Whitfield reports to Pat from today, no longer to Lee', { day: '2026-07-01', type: getVaultSettings(t.db).meetingType! });
+    await t.apply([await t.verdict(present, 'ended', { on: 'reports to Pat', now_reads: 'Dana Whitfield reports to Pat' })], 'r2');
+    const undo = async (run: string) => (await t.pass<{ results: Array<{ memory_id: number; undone: boolean }> }>('undo', { run })).results.map(({ memory_id, undone }) => [memory_id, undone]);
+    expect(await undo('r1')).toEqual([[repeat, true], [t.id, false]]);
+    expect(await undo('r2')).toEqual([[present, true]]);
+    expect(await undo('r1')).toEqual([[repeat, true], [t.id, true]]);
+    expect(everything(t, [t.id, repeat])).toEqual(before);
+    expect(t.row(present).expire_reason).toBe('check-undone');
+  });
+
   it('not a replacement that something else it ended still names', async () => {
     const t = await moved();
     const second = await t.save('Sam is the one Dana Whitfield reports to every day', 'Kickoff', { subjects: ['Dana Whitfield'] });
@@ -1280,6 +1391,123 @@ describe('what an undo puts back', () => {
     t.db.prepare("UPDATE memories SET owner_word_json = ? WHERE id = ?").run(JSON.stringify({ act: 'retired', at: '2026-12-01T00:00:00.000Z', via: 'x' }), t.id);
     expect((await t.pass<{ results: unknown[] }>('undo', { run: 'r1' })).results).toMatchObject([{ undone: false, why: 'changed again since' }]);
     expect(t.row(done!.now_id!).expired_at).toBeNull();
+  });
+
+  describe('where memories were tidied since (#1021)', () => {
+    /** A memory whose companies have no notes yet, so that tidying gives it subjects later, and a year. */
+    const untidy = async () => {
+      const t = setup();
+      const meeting = getVaultSettings(t.db).meetingType!;
+      t.note('Kickoff', '- Acme Corp has paid monthly since 2019, and the pilot runs', { day: '2026-03-02', type: meeting });
+      const id = await t.save('Acme Corp has paid monthly since 2019', 'Kickoff');
+      t.note('Review', '- Acme Corp and Globex Corp pay for each quarter from now on', { day: '2026-06-08', type: meeting });
+      const company = (name: string) => t.note(name, '', { type: getVaultSettings(t.db).companyType! });
+      const tidy = async (args: Record<string, unknown> = {}) => { await aMoment(); const { data } = await t.call('tidy-memories', args); await aMoment(); return data; };
+      const about = (memory: number): string[] => (subjectsOf(t.db, [memory]).get(memory) ?? []).map((s) => s.name).sort();
+      const undo = async (args: Record<string, unknown>) => (await t.pass<{ results: Array<Record<string, unknown>> }>('undo', args)).results;
+      return { ...t, id, company, tidy, about, undo };
+    };
+
+    it('a rewording, with the date and subjects that fit the first wording', async () => {
+      const t = await untidy();
+      const before = t.row(t.id);
+      const [made] = await t.apply([await t.verdict(t.id, 'never_right', { on: 'the pilot runs', now_reads: 'Acme Corp and Globex Corp have paid monthly since 2019' })]);
+      t.company('Acme Corp'); t.company('Globex Corp');
+      const { run } = await t.tidy();
+      expect(t.about(made!.now_id!)).toEqual(['Acme Corp', 'Globex Corp']);
+      expect(t.row(made!.now_id!).valid_at).toBe('2019-01-01T00:00:00.000Z');
+      expect(await t.undo({ run: 'r1' })).toEqual([{ memory_id: t.id, run: 'r1', undone: true, content: before.content }]);
+      expect(t.row(t.id)).toMatchObject({ content: before.content, expired_at: null, superseded_by: null, valid_at: '2019-01-01T00:00:00.000Z' });
+      expect(t.about(t.id)).toEqual(['Acme Corp']);
+      expect(t.row(made!.now_id!).expire_reason).toBe('check-undone');
+      // What the memory note showed at its old time had neither.
+      expect(t.row(t.id).updated_at > before.updated_at).toBe(true);
+      expect(memoryHistory(t.db, t.id).at(-1)).toMatchObject({ change: 'edited', reason: 'tidied-again', previous: { was: before.updated_at, valid_at: before.valid_at, subjects: [] } });
+      // It is no run of tidying.
+      expect((await t.tidy({ dry_run: true })).runs).toMatchObject([{ run, memories: 1, can_undo: 0 }]);
+    });
+
+    it('a rewording whose tidying was taken back, as it was before both', async () => {
+      const t = await untidy();
+      const before = everything(t, [t.id]);
+      await t.apply([await t.verdict(t.id, 'never_right', { on: 'the pilot runs', now_reads: 'Acme Corp has paid each month since 2019' })]);
+      t.company('Acme Corp');
+      const { run } = await t.tidy();
+      await t.tidy({ undo: run });
+      expect(await t.undo({ run: 'r1' })).toMatchObject([{ memory_id: t.id, undone: true }]);
+      expect(everything(t, [t.id])).toEqual(before);
+    });
+
+    it('two changes with tidying before, between and after them', async () => {
+      const t = await untidy();
+      const first = t.row(t.id).content;
+      await t.tidy({ groups: ['dates'] });
+      const [one] = await t.apply([await t.verdict(t.id, 'never_right', { on: 'the pilot runs', now_reads: 'Acme Corp has paid each month since 2019' })], 'a');
+      t.company('Acme Corp');
+      await t.tidy({ groups: ['subjects'] });
+      const [two] = await t.apply([await t.verdict(one!.now_id!, 'ended', { on: 'each quarter', now_reads: 'Acme Corp pays each quarter' })], 'b');
+      expect(two).toMatchObject({ outcome: 'ended' });
+      await aMoment();
+      expect(await t.undo({ run: 'b' })).toEqual([{ memory_id: one!.now_id, run: 'b', undone: true, content: 'Acme Corp has paid each month since 2019' }]);
+      expect(await t.undo({ run: 'a' })).toEqual([{ memory_id: t.id, run: 'a', undone: true, content: first }]);
+      expect(t.row(t.id)).toMatchObject({ expired_at: null, invalid_at: null, valid_at: '2019-01-01T00:00:00.000Z' });
+      expect(t.about(t.id)).toEqual(['Acme Corp']);
+      expect(t.db.prepare('SELECT id FROM memories WHERE expired_at IS NULL').pluck().all()).toEqual([t.id]);
+    });
+
+    it('an ending, and the memory written in its place goes', async () => {
+      const t = await untidy();
+      const [made] = await t.apply([await t.verdict(t.id, 'ended', { on: 'each quarter', now_reads: 'Acme Corp pays each quarter' })]);
+      t.company('Acme Corp');
+      await t.tidy();
+      expect([t.about(t.id), t.about(made!.now_id!)]).toEqual([['Acme Corp'], ['Acme Corp']]);
+      expect(await t.undo({ run: 'r1' })).toEqual([{ memory_id: t.id, run: 'r1', undone: true, content: 'Acme Corp has paid monthly since 2019' }]);
+      expect(t.row(t.id)).toMatchObject({ expired_at: null, invalid_at: null, superseded_by: null, valid_at: '2019-01-01T00:00:00.000Z' });
+      expect(t.about(t.id)).toEqual(['Acme Corp']);
+      expect(t.row(made!.now_id!).expire_reason).toBe('check-undone');
+    });
+
+    it('what a repeat gave the memory that stays, which keeps its own tidying', async () => {
+      const t = await untidy();
+      t.note('Other', '- Acme Corp again', { day: '2026-03-05' });
+      const repeat = await t.save('Since 2019 the one that has paid monthly is Acme Corp', 'Other');
+      const sources = sourcesOf(t.db, t.row(t.id)).map((s) => s.node_id);
+      await aMoment();
+      expect(await t.apply([await t.verdict(repeat, 'same_as', { same_as: t.id })])).toMatchObject([{ outcome: 'repeat' }]);
+      expect(sourcesOf(t.db, t.row(t.id)).map((s) => s.node_id)).toContain('Other');
+      t.company('Acme Corp');
+      await t.tidy();
+      expect(await t.undo({ run: 'r1' })).toMatchObject([{ memory_id: repeat, undone: true }]);
+      expect(sourcesOf(t.db, t.row(t.id)).map((s) => s.node_id)).toEqual(sources);
+      expect(t.about(t.id)).toEqual(['Acme Corp']);
+    });
+
+    it('but nothing someone else has changed too', async () => {
+      const t = await untidy();
+      const [made] = await t.apply([await t.verdict(t.id, 'never_right', { on: 'the pilot runs', now_reads: 'Acme Corp has paid each month since 2019' })]);
+      t.company('Acme Corp');
+      await t.tidy();
+      expect((await t.call('update-memory', { id: made!.now_id, category: 'preference' })).ok).toBe(true);
+      expect(await t.undo({ run: 'r1' })).toMatchObject([{ memory_id: t.id, undone: false, why: 'changed again since' }]);
+      expect(t.row(made!.now_id!).expired_at).toBeNull();
+    });
+  });
+
+  it('and names the memory written in its place, where that has to stay', async () => {
+    const t = await moved();
+    const [made] = await t.apply([await t.verdict(t.id, 'ended', { on: 'reports to Lee', now_reads: 'Dana Whitfield reports to Lee' })]);
+    await aMoment();
+    expect((await t.call('update-memory', { id: made!.now_id, category: 'preference' })).ok).toBe(true);
+    const undo = async (args: Record<string, unknown>) => (await t.pass<{ results: unknown[] }>('undo', args)).results;
+    const both = [{ memory_id: t.id, run: 'r1', undone: true, content: 'Dana Whitfield reports to Sam', replacement_stays: { memory_id: made!.now_id, content: 'Dana Whitfield reports to Lee' } }];
+    expect(await undo({ run: 'r1', dry_run: true })).toEqual(both);
+    expect(await undo({ run: 'r1' })).toEqual(both);
+    expect(t.row(made!.now_id!).expired_at).toBeNull();
+    // Reworded since, it is named as it reads now; retired, it is not.
+    const reworded = await t.call('update-memory', { id: made!.now_id, content: 'Dana Whitfield now reports to Lee', evidence: { kind: 'conversation', ref: 'c#1' } });
+    expect(await undo({ run: 'r1' })).toMatchObject([{ replacement_stays: { memory_id: reworded.data.id, content: 'Dana Whitfield now reports to Lee' } }]);
+    expect((await t.call('expire-memory', { id: reworded.data.id, reason: 'wrong' })).ok).toBe(true);
+    expect((await undo({ run: 'r1' }))[0]).not.toHaveProperty('replacement_stays');
   });
 
   it('the questions it closed, on the memory and on others', async () => {

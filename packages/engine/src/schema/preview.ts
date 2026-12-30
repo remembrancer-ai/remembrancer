@@ -21,6 +21,7 @@ import {
 import { diffClaims, propagateSchemaChange } from './propagate.js';
 import { readCurrentClaims } from './claims.js';
 import { SchemaValidationError, type ValidationGroup } from './errors.js';
+import { addFixedChoices, type NewChoices, type ValueFix } from './value-fixes.js';
 import type { WriteLockManager } from '../sync/write-lock.js';
 
 export interface SchemaPreviewBaseFields {
@@ -34,6 +35,8 @@ export interface SchemaPreviewBaseFields {
     nodes_rerendered: number;
     defaults_populated: number;
     fields_orphaned: number;
+    /** Stored values the call's `value_fixes` change or remove (#1011). */
+    values_fixed?: number;
     /** Notes the change would leave as they are: their file holds a save not read yet (#855). */
     skipped_unread?: Array<{ node_id: string; file_path: string }>;
   };
@@ -48,6 +51,7 @@ interface PreviewMutationPlan {
   proposedViews?: unknown;
   replacementClaims?: ClaimInput[];
   patch?: PatchSchemaInput;
+  valueFixes: readonly ValueFix[];
   apply: () => void;
 }
 
@@ -57,11 +61,13 @@ export function previewSchemaChange(
   vaultPath: string,
   schemaName: string,
   proposedUpdate: UpdateSchemaInput,
+  valueFixes: readonly ValueFix[] = [],
 ): SchemaPreviewResult {
   return previewSchemaMutation(db, writeLock, vaultPath, schemaName, {
     hasClaimMutation: proposedUpdate.field_claims !== undefined,
     proposedViews: proposedUpdate.relationship_views,
     replacementClaims: proposedUpdate.field_claims,
+    valueFixes,
     apply: () => { updateSchemaDefinition(db, schemaName, proposedUpdate); },
   });
 }
@@ -72,6 +78,7 @@ export function previewSchemaPatch(
   vaultPath: string,
   schemaName: string,
   patch: PatchSchemaInput,
+  valueFixes: readonly ValueFix[] = [],
 ): SchemaPreviewResult {
   const hasClaimMutation =
     patch.add_field_claims !== undefined ||
@@ -81,6 +88,7 @@ export function previewSchemaPatch(
     hasClaimMutation,
     proposedViews: patch.relationship_views,
     patch,
+    valueFixes,
     apply: () => { patchSchemaDefinition(db, schemaName, patch); },
   });
 }
@@ -141,9 +149,11 @@ function previewSchemaMutation(
   // actual post-write diff before propagation and response construction.
   db.prepare('SAVEPOINT preview_schema_change').run();
   let result: SchemaPreviewResult;
+  let newChoices: NewChoices;
   try {
     try {
       plan.apply();
+      newChoices = addFixedChoices(db, schemaName, plan.valueFixes);
     } catch (err) {
       if (err instanceof SchemaValidationError) {
         result = { ok: false, groups: err.groups, ...base };
@@ -158,18 +168,19 @@ function previewSchemaMutation(
 
     if (plan.proposedViews !== undefined) base.relationship_views = relationshipViewsDiff(namespace(existing.metadata), namespace(getSchemaDefinition(db, schemaName)!.metadata));
     let propagationGroups: ValidationGroup[] = [];
-    if (plan.hasClaimMutation) {
+    if (plan.hasClaimMutation || plan.valueFixes.length > 0) {
       const newClaims = readCurrentClaims(db, schemaName);
       const diff = diffClaims(oldClaims, newClaims);
       base.claims_added = diff.added;
       base.claims_removed = diff.removed;
       base.claims_modified = diff.changed;
-      const prop = propagateSchemaChange(db, writeLock, vaultPath, schemaName, diff, undefined, { preview: true });
+      const prop = propagateSchemaChange(db, writeLock, vaultPath, schemaName, diff, undefined, { preview: true, valueFixes: plan.valueFixes, newChoices });
       base.propagation = {
         nodes_affected: prop.nodes_affected,
         nodes_rerendered: prop.nodes_rerendered,
         defaults_populated: prop.defaults_populated,
         fields_orphaned: prop.fields_orphaned,
+        ...(prop.values_fixed !== undefined ? { values_fixed: prop.values_fixed } : {}),
         ...(prop.skipped_unread.length > 0 ? { skipped_unread: prop.skipped_unread } : {}),
       };
       base.orphaned_field_names = prop.orphaned_field_names ?? [];

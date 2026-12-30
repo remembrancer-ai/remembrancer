@@ -26,7 +26,8 @@ import type { WriteLockManager } from '../../sync/write-lock.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
 import type { SyncLogger } from '../../sync/sync-logger.js';
 import type { ExtractorRegistry } from '../../extraction/registry.js';
-import { describePipelineError, ok, fail, type Issue, type ErrorCode } from './errors.js';
+import { describePipelineError, linkingNodeWarnings, ok, fail, type Issue, type ErrorCode } from './errors.js';
+import type { LinkingNodeIssues } from '../../pipeline/link-rewrite.js';
 import { ContentHashMismatchError } from '../../pipeline/execute.js';
 import { describeContentHashMismatch } from './content-hash-helpers.js';
 
@@ -179,10 +180,14 @@ function liveMaterializedNodeId(db: Database.Database, rows: TranscriptRow[]): s
   return null;
 }
 
+/** Nodes whose embeds are repointed and that already had problems, each once however many recordings it embeds (#1027). */
+type LinkingNodes = Map<string, LinkingNodeIssues>;
+
 function preflightArchiveMaterialization(
   deps: ArchiveDeps,
   source: VerifiedSource,
   materialize: boolean,
+  linkingNodes: LinkingNodes,
 ):
   | { ok: true; wouldMaterialize: boolean }
   | { ok: false; code: ErrorCode; message: string; details?: Record<string, unknown> } {
@@ -208,6 +213,7 @@ function preflightArchiveMaterialization(
       ...(preview.details === undefined ? {} : { details: preview.details }),
     };
   }
+  for (const node of preview.linkingNodeIssues) linkingNodes.set(node.node_id, node);
   return { ok: true, wouldMaterialize: true };
 }
 
@@ -235,6 +241,7 @@ function executeArchiveItem(
   source: VerifiedSource,
   opts: { materialize: boolean; purge: boolean },
   operation_id: string,
+  linkingNodes: LinkingNodes,
 ): ArchiveItemResult {
   const { db, writeLock, vaultPath, transcriptStore, syncLogger } = deps;
   const fsUndos: Array<() => void> = [];
@@ -245,6 +252,7 @@ function executeArchiveItem(
   let repointedNodeIds: string[] = [];
   let schemaCreated: string | null = null; // the transcript kind whose schema the materialize created
   let destRel: string | null = null;
+  let linkingNodeIssues: readonly LinkingNodeIssues[] = [];
 
   try {
     const txn = db.transaction(() => {
@@ -260,6 +268,7 @@ function executeArchiveItem(
           matNodeId = mat.data.node_id as string;
           repointed = mat.data.references_repointed as number;
           repointedNodeIds = (mat.data.repointed_node_ids as string[] | undefined) ?? [];
+          linkingNodeIssues = mat.linkingNodeIssues;
           if (mat.data.schema_created === true) schemaCreated = (mat.data.types as string[])[0] ?? null;
         }
       }
@@ -298,6 +307,8 @@ function executeArchiveItem(
     }
     throw err;
   }
+
+  for (const node of linkingNodeIssues) linkingNodes.set(node.node_id, node);
 
   if (schemaCreated !== null) {
     try {
@@ -416,9 +427,10 @@ export async function archiveSource(deps: ArchiveDeps, params: ArchiveParams): P
 
   const warnings: Issue[] = [];
   if (!v.source.embeddingsVerified) warnings.push(embeddingsWarning(relPath));
+  const linkingNodes: LinkingNodes = new Map();
 
   if (dryRun) {
-    const materialization = preflightArchiveMaterialization(deps, v.source, materialize);
+    const materialization = preflightArchiveMaterialization(deps, v.source, materialize, linkingNodes);
     if (!materialization.ok) return materialization;
     return {
       ok: true,
@@ -433,7 +445,7 @@ export async function archiveSource(deps: ArchiveDeps, params: ArchiveParams): P
         referencing_notes: v.source.referencingNotes,
         would_materialize: materialization.wouldMaterialize,
       },
-      warnings,
+      warnings: [...warnings, ...linkingNodeWarnings([...linkingNodes.values()])],
     };
   }
 
@@ -443,12 +455,12 @@ export async function archiveSource(deps: ArchiveDeps, params: ArchiveParams): P
     description: `archive-source: ${relPath}${purge ? ' (purge)' : ''}`,
   });
   try {
-    const r = executeArchiveItem(deps, archiveLog, v.source, { materialize, purge }, operation_id);
-    return { ok: true, data: { archived: r }, warnings };
+    const r = executeArchiveItem(deps, archiveLog, v.source, { materialize, purge }, operation_id, linkingNodes);
+    return { ok: true, data: { archived: r }, warnings: [...warnings, ...linkingNodeWarnings([...linkingNodes.values()])] };
   } catch (err) {
     if (err instanceof ArchiveAbort) return { ok: false, ...err.outcome };
-    // A note the repoint would rewrite holds a save the Engine has not read yet (#855).
-    if (err instanceof ContentHashMismatchError && err.currentHash !== null) return { ok: false, code: 'CONTENT_HASH_MISMATCH', ...describeContentHashMismatch(deps.db, err) };
+    // Notes the repoint would rewrite hold a save the Engine has not read yet (#855), or have no file.
+    if (err instanceof ContentHashMismatchError) return { ok: false, code: 'CONTENT_HASH_MISMATCH', ...describeContentHashMismatch(deps.db, err) };
     const described = describePipelineError(err);
     if (described) return { ok: false, code: described.code, message: described.message, details: described.details };
     return { ok: false, code: 'INTERNAL_ERROR', message: err instanceof Error ? err.message : String(err) };
@@ -526,8 +538,10 @@ function runSweep(
 
   const skipped: Array<{ vault_path: string; reason: string }> = [];
   const errors: Array<{ vault_path: string; error: string }> = [];
+  const linkingNodes: LinkingNodes = new Map();
   let embUnverified = 0;
-  const aggregateEmbWarning = (): void => {
+  const aggregateWarnings = (): void => {
+    warnings.push(...linkingNodeWarnings([...linkingNodes.values()]));
     if (embUnverified > 0) {
       warnings.push({
         code: 'EMBEDDINGS_UNVERIFIED',
@@ -549,7 +563,7 @@ function runSweep(
       }
       const s = item.source;
       if (!s.embeddingsVerified) embUnverified += 1;
-      const materialization = preflightArchiveMaterialization(deps, s, opts.materialize);
+      const materialization = preflightArchiveMaterialization(deps, s, opts.materialize, linkingNodes);
       if (!materialization.ok) {
         errors.push({ vault_path: s.relPath, error: materialization.message });
         continue;
@@ -564,7 +578,7 @@ function runSweep(
         embeddings_verified: s.embeddingsVerified,
       });
     }
-    aggregateEmbWarning();
+    aggregateWarnings();
     return {
       ok: true,
       data: {
@@ -595,11 +609,11 @@ function runSweep(
       }
       if (!item.source.embeddingsVerified) embUnverified += 1;
       try {
-        archived.push(executeArchiveItem(deps, archiveLog, item.source, { materialize: opts.materialize, purge: opts.purge }, operation_id));
+        archived.push(executeArchiveItem(deps, archiveLog, item.source, { materialize: opts.materialize, purge: opts.purge }, operation_id, linkingNodes));
       } catch (err) {
         const message = err instanceof ArchiveAbort
           ? err.outcome.message
-          : err instanceof ContentHashMismatchError && err.currentHash !== null
+          : err instanceof ContentHashMismatchError
             ? describeContentHashMismatch(db, err).message
             : (describePipelineError(err)?.message ?? (err instanceof Error ? err.message : String(err)));
         errors.push({ vault_path: c.vault_path, error: message });
@@ -608,7 +622,7 @@ function runSweep(
   } finally {
     finalizeOperation(db, operation_id);
   }
-  aggregateEmbWarning();
+  aggregateWarnings();
   return {
     ok: true,
     data: {

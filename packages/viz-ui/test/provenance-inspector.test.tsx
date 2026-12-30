@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   act,
   cleanup,
@@ -17,6 +17,7 @@ import type {
   WikiRebuildStatus,
 } from '@vault/query-core';
 import { VizClientProvider } from '../src/viz-client-context.js';
+import { WIKI_POLL_MS } from '../src/WikiSection.js';
 import {
   ProvenanceInspector,
   type ProvenanceInspectorProps,
@@ -146,6 +147,14 @@ const memoryText = (id: string) =>
     ],
     next_cursor: null,
   });
+
+it('starts with its name, then its buttons', async () => {
+  renderInspector(async () => { throw new Error('nothing to read'); }, { target: null });
+  await settle();
+  const top = screen.getByRole('toolbar', { name: 'Wiki panel actions' });
+  expect(top.firstElementChild!.outerHTML).toBe('<h3 class="vp-name">Wiki</h3>');
+  expect(top.parentElement!.firstElementChild).toBe(top);
+});
 
 it('groups sources by how they were used and keeps exact metadata in technical details', async () => {
   renderInspector((req) => {
@@ -596,6 +605,120 @@ describe('the wiki card on a project wiki page (#545)', () => {
     await act(async () => pending.resolve({ paused: true }));
     expect((await scheduled(again)).getAttribute('aria-checked')).toBe('true');
     expect((await scheduled(again)).hasAttribute('disabled')).toBe(false);
+  });
+
+  describe('while a build runs (#85)', () => {
+    const target = { nodeId: 'home', title: 'Project Alpha Wiki', path: 'Project Alpha Wiki.md' };
+    const running = (over: Partial<WikiRebuildStatus> = {}) => curatorStatus('Project Alpha', {
+      in_progress: { since: '2026-11-16T10:00:00Z' }, queue: { running: true, depth: 1, current: 'Project Alpha' }, ...over });
+    const at = (status: string) => [wikiNode('home', 'Project Alpha Wiki', { wikiFor: 'alpha', status }), wikiNode('alpha', 'Project Alpha')];
+    const turn = (ms = WIKI_POLL_MS) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    /** The Engine as it stands at each call, and how many times the page's builds were read. */
+    const counted = (now: () => ReturnType<typeof wikiNode>[]) => {
+      const read = { builds: 0 };
+      const call: CallFn = (req) => { if (req.arguments.select === 'node') read.builds++; return wikiEngine(now(), true)(req); };
+      return { call, read };
+    };
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+    afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+    it('reads its status again until it ends, then the page it wrote', async () => {
+      let nodes = at('behind');
+      const api = controlApi(curatorStatus('Project Alpha'));
+      api.status.mockResolvedValue(running());
+      const { call, read } = counted(() => nodes);
+      renderInspector(call, { target, onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: api });
+      expect(await within(await findStatusRow('Wiki')).findByText('Building now')).toBeTruthy();
+      await turn();
+      expect(api.status).toHaveBeenCalledTimes(2);
+      expect(read.builds).toBe(1);
+      nodes = at('current');
+      api.status.mockResolvedValue(curatorStatus('Project Alpha'));
+      await turn();
+      await waitFor(() => expect(within(statusRow('Wiki')).getByText('Up to date')).toBeTruthy());
+      expect(read.builds).toBe(2);
+      // Nothing is running now, so nothing more is asked.
+      await turn(WIKI_POLL_MS * 5);
+      expect(api.status).toHaveBeenCalledTimes(3);
+    });
+
+    it('follows a scheduled build, which only the home tells of', async () => {
+      let nodes = at('building');
+      const api = controlApi(curatorStatus('Project Alpha'));
+      const { call, read } = counted(() => nodes);
+      renderInspector(call, { target, onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: api });
+      expect(await within(await findStatusRow('Wiki')).findByText('Building now')).toBeTruthy();
+      await turn();
+      expect(within(statusRow('Wiki')).getByText('Building now')).toBeTruthy();
+      expect(read.builds).toBe(1);
+      nodes = at('current');
+      await turn();
+      await turn();
+      await waitFor(() => expect(within(statusRow('Wiki')).getByText('Up to date')).toBeTruthy());
+      expect(read.builds).toBe(2);
+    });
+
+    it('follows a scheduled build that the home tells of only after the Curator has answered (Codex, #1024)', async () => {
+      let nodes = at('current');
+      let hold: Promise<void> | null = null;
+      const api = controlApi(curatorStatus('Project Alpha'));
+      const { call, read } = counted(() => nodes);
+      renderInspector(async (req) => { if (hold && req.name === 'get-node') await hold; return call(req); },
+        { target, onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: api });
+      expect(await within(await findStatusRow('Wiki')).findByText('Up to date')).toBeTruthy();
+      nodes = at('building');
+      const engine = deferred<void>();
+      hold = engine.promise;
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+      await waitFor(() => expect(api.status).toHaveBeenCalledTimes(2));
+      await act(async () => { hold = null; engine.resolve(); });
+      await waitFor(() => expect(within(statusRow('Wiki')).getByText('Building now')).toBeTruthy());
+      const before = read.builds;
+      nodes = at('current');
+      await turn();
+      await turn();
+      await waitFor(() => expect(within(statusRow('Wiki')).getByText('Up to date')).toBeTruthy());
+      expect(read.builds).toBe(before + 1);
+    });
+
+    it('keeps the last word when a read fails, and goes on asking', async () => {
+      const api = controlApi(curatorStatus('Project Alpha'));
+      api.status.mockResolvedValue(running());
+      renderInspector(wikiEngine(at('behind'), true), { target, onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: api });
+      expect(await within(await findStatusRow('Wiki')).findByText('Building now')).toBeTruthy();
+      api.status.mockRejectedValueOnce(new Error('offline'));
+      await turn();
+      expect(within(statusRow('Wiki')).getByText('Building now')).toBeTruthy();
+      expect(screen.queryByText(/Couldn't read this wiki's status/)).toBeNull();
+      api.status.mockResolvedValue(curatorStatus('Project Alpha'));
+      await turn(WIKI_POLL_MS * 3);
+      await waitFor(() => expect(within(statusRow('Wiki')).queryByText('Building now')).toBeNull());
+    });
+
+    it.each([['taken', true], ['refused', false]] as const)('goes on following it after a pause that is %s', async (_, taken) => {
+      const api = controlApi(curatorStatus('Project Alpha'));
+      api.status.mockResolvedValue(running());
+      if (!taken) api.setPaused.mockRejectedValue(new Error('offline'));
+      const { call, read } = counted(() => at('behind'));
+      renderInspector(call, { target, onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: api });
+      expect(await within(await findStatusRow('Wiki')).findByText('Building now')).toBeTruthy();
+      await act(async () => { fireEvent.click(await scheduled(within(await card()))); });
+      expect(api.setPaused).toHaveBeenCalledWith('Project Alpha', true);
+      expect(read.builds).toBe(1);
+      api.status.mockResolvedValue(curatorStatus('Project Alpha'));
+      await turn();
+      await waitFor(() => expect(read.builds).toBe(2));
+    });
+
+    it('stops asking once the panel is gone', async () => {
+      const api = controlApi(curatorStatus('Project Alpha'));
+      api.status.mockResolvedValue(running());
+      renderInspector(wikiEngine(at('behind'), true), { target, onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: api });
+      expect(await within(await findStatusRow('Wiki')).findByText('Building now')).toBeTruthy();
+      cleanup();
+      await turn(WIKI_POLL_MS * 5);
+      expect(api.status).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('shows a running build and a failed one from the Curator\'s status', async () => {

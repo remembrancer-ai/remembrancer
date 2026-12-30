@@ -215,7 +215,7 @@ describe('writeJournalEntry', () => {
       const folded = text.slice(text.indexOf('> [!note]-'));
       expect(folded).toContain('> [!note]- 5 more memory changes');
       for (const id of [4, 5, 6, 7, 10]) expect(folded).toContain(`> - memory ${id} line`);
-      expect(folded).toContain('memory_ids with its number. To take all of them back: action undo, run_id night-1.');
+      expect(folded).toContain('memory_ids with its number: it is back as it was, and counts as your word. To take all of them back: action undo, run_id night-1.');
       expect(folded.trimEnd().split('\n').every(line => line.startsWith('>'))).toBe(true);
       expect(text.match(/memory 4 line/g)).toHaveLength(1);
       expect(seen[0]).toContain('**What changed**');

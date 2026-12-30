@@ -5,6 +5,7 @@ import { engine } from '../lib/server.js';
 import { wrote } from '../lib/toasts.js';
 import { useVault } from '../lib/vault.js';
 import { Button, Switch, Trouble } from '../ui/parts.js';
+import { byName, Pick } from '../ui/pick.js';
 import { useTypes } from '../note/types.js';
 import { fromText, inheritedModel, keyLabel, movedWords, plain, same, save, toText } from './settings.js';
 
@@ -40,12 +41,17 @@ export function Setting({ descriptor, names: namesOf = null, label }: { descript
 
   let control: ReactNode;
   if (type.kind === 'bool') control = <Switch on={value === true} label={label ?? keyLabel(key)} disabled={waiting} onChange={store} />;
-  else if (type.kind === 'enum') control = <select id={id} className="wa-select" disabled={waiting} value={String(value ?? '')} onChange={(event) => store(event.target.value)}>{type.values.map((option) => <option key={option} value={option}>{option.replaceAll('-', ' ')}</option>)}</select>;
+  else if (type.kind === 'enum') control = <Pick id={id} label={label ?? keyLabel(key)} disabled={waiting} value={String(value ?? '')} onChange={store} options={type.values.map((option) => ({ value: option, label: option.replaceAll('-', ' ') }))} />;
   else if (type.kind === 'model-ref') {
     const catalog = settings.data?.domains.models?.catalog ?? [];
     const now = value === null || value === undefined ? NONE : normalizeModelRef(value);
-    control = <select id={id} className="wa-select" disabled={waiting} value={now} onChange={(event) => store(event.target.value === NONE ? null : `[[${event.target.value}]]`)}>{type.nullable && <option value={NONE}>{descriptor.inheritsFrom ? `Same as ${inheritedModel(descriptor.inheritsFrom)}` : 'None'}</option>}{now !== NONE && !catalog.some((model) => model.title === now) && <option>{now}</option>}{catalog.map((model) => <option key={model.title} value={model.title} disabled={!model.enabled}>{model.title}{!model.enabled && ' (off)'}</option>)}</select>;
-  } else if (names) control = <select id={id} className="wa-select" disabled={waiting} value={value === null || value === undefined || value === '' ? NONE : String(value)} onChange={(event) => store(event.target.value === NONE ? null : event.target.value)}><option value={NONE}>None</option>{typeof value === 'string' && value !== '' && !names.includes(value) && <option>{value}</option>}{names.map((name) => <option key={name}>{name}</option>)}</select>;
+    control = <Pick id={id} label={label ?? keyLabel(key)} disabled={waiting} value={now} onChange={(title) => store(title === NONE ? null : `[[${title}]]`)} options={[
+      ...(type.nullable ? [{ value: NONE, label: descriptor.inheritsFrom ? `Same as ${inheritedModel(descriptor.inheritsFrom)}` : 'None' }] : []),
+      ...(now !== NONE && !catalog.some((model) => model.title === now) ? byName([now]) : []),
+      ...catalog.map((model) => ({ value: model.title, label: `${model.title}${model.enabled ? '' : ' (off)'}`, disabled: !model.enabled })),
+    ]} />;
+  } else if (names) control = <Pick id={id} label={label ?? keyLabel(key)} disabled={waiting} value={value === null || value === undefined || value === '' ? NONE : String(value)} onChange={(name) => store(name === NONE ? null : name)}
+    options={[{ value: NONE, label: 'None' }, ...(typeof value === 'string' && value !== '' && !names.includes(value) ? byName([value]) : []), ...byName(names)]} />;
   else {
     const long = type.kind === 'text' || type.kind === 'string-list';
     // Where a list can be left unset, an empty box means that, so "none at all" is a choice of its own.

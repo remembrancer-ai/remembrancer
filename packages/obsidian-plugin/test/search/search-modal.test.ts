@@ -4,7 +4,7 @@ import type { Searcher } from '../../src/search/searcher.js';
 import type { SearchHit, SearchResult } from '../../src/search/search.js';
 
 const APP = {} as never;
-const hit = (title: string): SearchHit => ({ file_path: `${title}.md`, title, type: 'note', snippet: '', score: 1 });
+const hit = (title: string): SearchHit => ({ file_path: `${title}.md`, title, type: 'note', snippet: '' });
 
 function modal(search: (q: string) => Promise<SearchResult>) {
   const searcher: Searcher = { search: vi.fn(search), close: vi.fn(async () => {}) };
@@ -101,19 +101,18 @@ describe('VaultSearchModal.getSuggestions', () => {
 });
 
 describe('VaultSearchModal.renderSuggestion', () => {
-  it('labels ranking as relevance instead of exposing the RRF algorithm name', () => {
+  it('shows the title and the type, and no number for how well it matches', () => {
     const { m } = modal(async () => ({ ok: true, hits: [] }));
     const el = augment(document.createElement('div'));
     m.renderSuggestion(hit('A'), el);
-    expect(el.querySelector('.ve-search-score')?.textContent).toBe('Relevance 1.00');
-    expect(el.textContent).not.toContain('rrf');
+    expect(el.textContent).toBe('Anote');
   });
 
   it('renders snippet <mark> as inert text, not injected HTML (XSS-safe)', () => {
     const { m } = modal(async () => ({ ok: true, hits: [] }));
     const el = augment(document.createElement('div'));
     const malicious: SearchHit = {
-      file_path: 'x.md', title: 'X', type: 'note', score: 1,
+      file_path: 'x.md', title: 'X', type: 'note',
       snippet: 'a <mark><img src=x onerror=alert(1)></mark> b',
     };
     m.renderSuggestion(malicious, el);

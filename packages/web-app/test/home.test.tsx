@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, cleanup, render, screen, within } from '@testing-library/react';
 import { engine } from '../src/lib/server.js';
+import { viewFromAddress } from '../src/pages/explore.js';
 import { VaultProvider } from '../src/lib/vault.js';
 import Home from '../src/pages/home.js';
 
 beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-23T15:00:00'), toFake: ['Date'] }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
-const SETTINGS = { domains: { vault: { effective: { taskType: 'task', dueField: 'due', taskStatusField: 'status', taskActiveStatuses: ['todo', 'doing'], taskBlockedStatuses: ['blocked'] }, stored: {}, version: 1, issues: [] } } };
+const SETTINGS = { domains: { vault: { effective: { taskType: 'task', dueField: 'due', taskStatusField: 'status', priorityField: 'priority', taskActiveStatuses: ['todo', 'doing'], taskBlockedStatuses: ['blocked'] }, stored: {}, version: 1, issues: [] } } };
 const task = (title: string, due: string, status = 'todo') => ({ id: title, title, file_path: `${title}.md`, types: ['task'], fields: { due, status, project: '[[Boat]]' } });
 
 /** Each tool's answer, or what makes it from the arguments. */
@@ -51,4 +52,15 @@ it('lists the memories that wait for an answer, and a backup used in the last we
   expect(screen.getByText('1 fallback needs your attention')).toBeTruthy();
   expect(screen.getByText('Search used its backup.')).toBeTruthy();
   expect(screen.getByText('$8.94').closest('a')!.getAttribute('href')).toBe('/app/usage');
+});
+
+it('opens in Explore the very tasks the Due card lists, the most overdue first (#987)', async () => {
+  answers({ 'get-settings': SETTINGS, 'query-nodes': { nodes: [task('Buy paint', '2026-12-24')], total: 1 } });
+  home();
+  const link = await screen.findByRole('link', { name: 'Open in Explore' });
+  const view = viewFromAddress(new URL(link.getAttribute('href')!, 'http://x').searchParams.get('view'))!;
+  const asked = vi.mocked(engine.run).mock.calls.map(([name, args]) => (name === 'query-nodes' ? args as { fields?: Record<string, unknown>; types?: string[] } : {})).find(({ fields }) => fields?.due)!;
+  expect(view.query).toEqual({ types: asked.types, fields: asked.fields, sort_by: 'due', sort_order: 'asc', limit: 50 });
+  expect(view.query.fields).toEqual({ due: { lte: '$today+7d' }, status: { one_of: ['todo', 'doing', 'blocked'] } });
+  expect(view.display_fields).toEqual(['status', 'priority', 'due', 'project']);
 });

@@ -13,7 +13,15 @@ export function hasBlockingErrors(
   issues: ValidationIssue[],
   toleratedExplicitNullFields: ReadonlySet<string> = new Set(),
 ): boolean {
-  return issues.some(i =>
+  return blockingErrors(issues, toleratedExplicitNullFields).length > 0;
+}
+
+/** The issues that block a tool-path write, by the same rule. */
+export function blockingErrors(
+  issues: ValidationIssue[],
+  toleratedExplicitNullFields: ReadonlySet<string> = new Set(),
+): ValidationIssue[] {
+  return issues.filter(i =>
     i.severity === 'error'
     && i.code !== 'MERGE_CONFLICT'
     // A field named like the type key blocks even as an explicit null (#445, #480).

@@ -285,7 +285,7 @@ it('reads what a dossier\'s dry run says of the web, and asks for it with the bu
       with_web: { estimated_usd: 0.008, worst_case_usd: 0.09, fits: true, refusal: null }, note: 'Off.' } }
     : { ok: true, dry_run: false, status: 'queued', subject: dossierPreview.subject, page: { title: 'Dana Whitfield Dossier' },
       queued_at: 'now', detail: 'Queued.', follow: { tool: 'curator-status', arguments: { project: 'Dana Whitfield Dossier' } } }));
-  expect((await dossier.check('dana') as { web: unknown }).web).toEqual({ on: false, can_search: true, why_not: null, query: 'Dana Whitfield Northwind',
+  expect((await dossier.check('dana') as { web: unknown }).web).toEqual({ on: false, can_search: true, needs_detail: false, detail: null, why_not: null, query: 'Dana Whitfield Northwind',
     with_web: { estimated_usd: 0.008, worst_case_usd: 0.09, fits: true, refusal: null }, without_web: null });
   await dossier.start('dana', undefined, true);
   await dossier.start('dana', 'on-change', false);
@@ -295,8 +295,14 @@ it('reads what a dossier\'s dry run says of the web, and asks for it with the bu
   ]);
   const refused = client(async () => reply({ ...dossierPreview, web: { current: 'on', searches: false, can_search: false,
     why_not: 'A person is searched for only with the company their note links them to.', note: '' } }));
-  expect((await refused.dossier.check('dana') as { web: unknown }).web).toEqual({ on: true, can_search: false,
+  expect((await refused.dossier.check('dana') as { web: unknown }).web).toEqual({ on: true, can_search: false, needs_detail: false, detail: null,
     why_not: 'A person is searched for only with the company their note links them to.', query: null, with_web: null, without_web: null });
+  // A person with no company: what else identifies them goes with the build (#991).
+  const asks = client(async req => reply(req.arguments.dry_run ? { ...dossierPreview, web: { current: 'on', searches: true, can_search: true, needs_detail: true, detail: 'cellist', note: '' } }
+    : { ok: true, dry_run: false, status: 'queued', page: { title: 'Dana Whitfield Dossier' } }));
+  expect((await asks.dossier.check('dana') as { web: unknown }).web).toMatchObject({ needs_detail: true, detail: 'cellist' });
+  await asks.dossier.start('dana', undefined, true, 'cellist, Lisbon');
+  expect(asks.conn.call.mock.calls.at(-1)![0].arguments).toEqual({ node_id: 'dana', dry_run: false, web: true, web_detail: 'cellist, Lisbon' });
 });
 
 it('reads a dossier rebuild that does not fit the cap, an answer given at once, and a refusal (#715)', async () => {

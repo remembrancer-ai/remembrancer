@@ -1,4 +1,4 @@
-import type { SchemaField } from "@vault/query-core";
+import type { RefCandidate, SchemaField } from "@vault/query-core";
 
 /**
  * CellEditorProps — shared interface implemented by all per-widget cell editors.
@@ -16,6 +16,10 @@ export interface CellEditorProps {
    */
   onSubmit: (raw: unknown, meta?: { via?: "enter" }) => void;
   onCancel: () => void;
+  /** For a link: the node to list first, before anything is typed. */
+  offer?: RefCandidate;
+  /** Why the last value sent was refused, while the editor stays open for another try. */
+  error?: unknown;
   /**
    * Stage the value WITHOUT committing it, when the host cell supports staging.
    * Only the draft row does: its cells live in local draft state until the single

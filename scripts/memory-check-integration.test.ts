@@ -77,7 +77,7 @@ function fixture(says: Record<string, Say>) {
   const running: Array<Promise<unknown>> = [];
   const deps: CoreDeps = { engine, llm, config, db: curatorDb, queue: new CurationQueue(), recorder: new ActionRecorder(curatorDb), builds: new BackgroundBuilds(work => { running.push(work); }),
     runBudget: run => createRunBudget({ llm, policy: dailyBudgetPolicy(config), engine, limitUsd: run.limitUsd, runRef: run.runRef, budgets: new Set<DailyBudget>() }) };
-  const row = (id: number) => db.prepare('SELECT * FROM memories WHERE id=?').get(id) as { content: string; valid_at: string | null; expired_at: string | null; superseded_by: number | null };
+  const row = (id: number) => db.prepare('SELECT * FROM memories WHERE id=?').get(id) as { content: string; valid_at: string | null; expired_at: string | null; superseded_by: number | null; owner_word_json: string | null };
   return { db, deps, curatorDb, requests, write, remember, row, done: () => Promise.all(running), close: () => { curatorDb.close(); db.close(); vault.cleanup(); } };
 }
 
@@ -138,7 +138,19 @@ test('a preview changes nothing until its changes are taken, less the ones left 
     assert.deepEqual([decided.applied.map(({ result }) => result.memory_id), decided.declined], [[one], [two]]);
     assert.notEqual(f.row(one).expired_at, null);
     assert.equal(f.row(two).expired_at, null);
+    assert.match(f.row(two).owner_word_json ?? '', /"act":"confirmed"/);
     await undoMemoryCheck(f.deps, { run: run_ref }, false);
     assert.equal(f.row(one).expired_at, null);
+    assert.equal(f.row(one).owner_word_json, null); // a whole run taken back says nothing about each
+
+    // Checked again, the one they turned down stands, and the other one taken back by number does from then on.
+    for (const [now, over] of [[1, true], [0, false]] as const) {
+      const { run_ref: again } = startMemoryCheck(f.deps, { mode: 'run', limitUsd: 0.3, changes: 10, ids: [one, two] });
+      await f.done();
+      assert.equal(viewMemoryCheck(f.deps, again).changed, now);
+      assert.deepEqual([f.row(one).expired_at !== null, f.row(two).expired_at], [over, null]);
+      if (over) await undoMemoryCheck(f.deps, { ids: [one] }, false);
+      assert.match(f.row(one).owner_word_json ?? '', /"act":"brought_back"/);
+    }
   } finally { f.close(); }
 });

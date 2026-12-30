@@ -18,7 +18,7 @@ import { computeFieldOrdering, frontmatterKeyOrder } from '../renderer/field-ord
 import { sha256 } from '../indexer/hash.js';
 import type { WriteLockManager } from '../sync/write-lock.js';
 import type { SyncLogger } from '../sync/sync-logger.js';
-import { loadSchemaContext } from './schema-context.js';
+import { loadReferenceDefinitions, loadSchemaContext } from './schema-context.js';
 import { classifyValue, reconstructValue } from './classify-value.js';
 import { UNRENDERED_FIELDS } from '../fields/unrendered.js';
 import { deriveReferenceContexts } from './relationships.js';
@@ -51,6 +51,7 @@ import { nearMissLinkSources } from '../resolver/near-miss.js';
 import { canonicalizeBodyLinks, canonicalizeExplicitFieldLinks, canonicalizeReferenceFields } from './canonical-links.js';
 import { carriedRawText } from './carried-raw-text.js';
 import { loadNodeState } from './node-state.js';
+import { linkRewriteIssues } from './link-rewrite.js';
 import { captureFileOnlyFields, saveFileOnlyFields } from '../undo/file-only-fields.js';
 import { keptFileFields, readFileFields, type FileField, type KeepRule } from './kept-file-fields.js';
 import { fileFieldValues } from './rejected-values.js';
@@ -578,7 +579,9 @@ function runMutation(
       mutation.source === 'tool' ? mutation.touchedFields : [],
       mutation.authoredNullFields ?? [],
     );
-    const skipDefaults = mutation.source === 'normalizer'
+    const isLinkRewrite = mutation.linkRewrite === true && mutation.source === 'tool' && mutation.node_id !== null;
+    const skipDefaults = isLinkRewrite
+      || mutation.source === 'normalizer'
       || mutation.source === 'propagation'
       || mutation.source === 'undo'
       || mutation.fieldGuessGuard !== undefined;
@@ -633,7 +636,13 @@ function runMutation(
       const keptUndoFields = new Set(mutation.source === 'undo'
         ? rejectedValueFields(validation, explicitNullOverlay.fields)
         : []);
-      if (validation.issues.some(i => {
+      // A write that only changes a node's links is refused only for a problem the new link
+      // causes, and keeps a value that already failed (#1009).
+      const linkRewrite = isLinkRewrite
+        ? linkRewriteIssues(db, mutation.node_id!, mutation.types, validation, explicitNullOverlay.explicitNullFields,
+            { claimsByType, globalFields }, fileCtx)
+        : null;
+      if (linkRewrite !== null ? linkRewrite.added.length > 0 : validation.issues.some(i => {
         if (i.severity !== 'error' || toleratedCodes.has(i.code)) return false;
         if (keptUndoFields.has(i.field)) return false;
         if (fieldGuessBaseline !== null) {
@@ -657,6 +666,11 @@ function runMutation(
         const value = explicitNullOverlay.fields[fieldName];
         finalFields[fieldName] = value;
         retainedValues[fieldName] = { retained_value: value, rejected_value: value };
+      }
+      if (linkRewrite !== null) {
+        for (const fieldName of rejectedValueFields(validation, explicitNullOverlay.fields)) {
+          finalFields[fieldName] = explicitNullOverlay.fields[fieldName];
+        }
       }
       if (fieldGuessBaseline !== null) {
         const baselineIssueKeys = new Set(
@@ -770,14 +784,7 @@ function runMutation(
     // Claims determine validation and ordering. All globally defined fields
     // present on the node determine v2 reference rendering and resolution.
     const policyVersion = readReferencePolicyVersion(db);
-    const referenceDefinitions = new Map(globalFields);
-    if (policyVersion === 2) {
-      for (const fieldName of Object.keys(finalFields)) {
-        if (referenceDefinitions.has(fieldName)) continue;
-        const definition = getGlobalField(db, fieldName);
-        if (definition) referenceDefinitions.set(fieldName, definition);
-      }
-    }
+    const referenceDefinitions = loadReferenceDefinitions(db, globalFields, Object.keys(finalFields));
 
     const referenceFields = new Set<string>();
     const listReferenceFields = new Set<string>();
@@ -891,7 +898,8 @@ function runMutation(
         edits_logged: 0,
         file_written: false,
         referenceDiagnostics: collectReferenceDiagnostics(db, mutation.node_id, finalFields, mutation.body,
-          { ...mutation.raw_field_texts, ...orphanRawValues }, { file_path: mutation.file_path, title: mutation.title, types: mutation.types }),
+          { ...mutation.raw_field_texts, ...orphanRawValues }, { file_path: mutation.file_path, title: mutation.title, types: mutation.types },
+          mutation.referenceCatalog),
         _noop: true,
       } as PipelineResult & { _noop: boolean };
     }
@@ -947,18 +955,7 @@ function runMutation(
         } else {
           atomicWriteFile(absPath, fileContent, tmpDir);
         }
-        fsRollback?.push(() => {
-          const currentContent = readFileOrNull(absPath);
-          if (currentContent === null || sha256(currentContent) !== renderedHash) {
-            return;
-          }
-
-          if (existingContent === null) {
-            unlinkSync(absPath);
-          } else {
-            atomicWriteFile(absPath, existingContent, tmpDir);
-          }
-        });
+        fsRollback?.push(putFileBack(absPath, renderedHash, existingContent, tmpDir));
         syncLogger?.fileWritten(mutation.file_path, mutation.source, renderedHash);
       }
 
@@ -1110,8 +1107,8 @@ function runMutation(
       const unbound = isCreate
         ? refreshOnCreate(db, nodeId)
         : isRename
-          ? refreshOnRename(db, nodeId, referenceBefore)
-          : refreshTypedReferences(db, { kind: 'node', before: referenceBefore, after: readNodeResolutionIdentity(db, nodeId) }).unbound ?? [];
+          ? refreshOnRename(db, nodeId, referenceBefore, { catalog: mutation.referenceCatalog, lookup: mutation.targetLookup })
+          : refreshTypedReferences(db, { kind: 'node', before: referenceBefore, after: readNodeResolutionIdentity(db, nodeId) }, mutation.referenceCatalog).unbound ?? [];
       // Other nodes' typed references this write left unresolved (#112). This node's own
       // were diagnosed when its relationships were rebuilt above.
       referenceDiagnostics.push(...unbound.filter(diagnostic => diagnostic.sourceId !== nodeId));
@@ -1308,6 +1305,21 @@ function canonicalLinkResave(
       ...(indexed.content_hash !== null ? { expectedDiskContentHash: indexed.content_hash } : {}),
       ...(linkCanonicalizer ? { linkCanonicalizer } : {}),
     },
+  };
+}
+
+/**
+ * Puts a file back as it was before a write, unless it changed since. Made here rather than where
+ * the file is written: a closure keeps everything its scope holds, and there that is the write's
+ * whole state, with the catalogs of the vault it built. A bulk update keeps one of these for each
+ * node until it commits, so 476 nodes took 3 GB and more nodes ended the process (#1062).
+ */
+function putFileBack(absPath: string, writtenHash: string, before: string | null, tmpDir: string): () => void {
+  return () => {
+    const current = readFileOrNull(absPath);
+    if (current === null || sha256(current) !== writtenHash) return;
+    if (before === null) unlinkSync(absPath);
+    else atomicWriteFile(absPath, before, tmpDir);
   };
 }
 

@@ -1,3 +1,4 @@
+import { choose } from '../../chat-ui/test/choose.js';
 // @vitest-environment jsdom
 import { expect, test, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -13,6 +14,6 @@ test('Settings Sort control emits the chosen option', () => {
     />,
   );
   fireEvent.click(screen.getByLabelText('Table settings'));
-  fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'title:asc' } });
+  choose(screen.getByLabelText('Sort'), 'title:asc');
   expect(onSortChange).toHaveBeenCalledWith(expect.objectContaining({ sort_by: 'title', sort_order: 'asc' }));
 });

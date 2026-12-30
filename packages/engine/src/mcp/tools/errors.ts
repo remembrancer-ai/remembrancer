@@ -1,6 +1,7 @@
 import type { ValidationIssue, ValidationIssueCode } from '../../validation/types.js';
 import type { ToolIssue, ToolIssueCode } from './title-warnings.js';
 import { PipelineError } from '../../pipeline/types.js';
+import { byPath, describeLinkingNodes, LinkingNodesInvalidError, type LinkingNodeIssues } from '../../pipeline/link-rewrite.js';
 import { buildFixable } from '../../validation/fixable.js';
 
 export type ErrorCode =
@@ -39,6 +40,7 @@ export type IssueCode =
   | 'FTS_QUERY_INVALID'
   | 'SORT_FIELD_UNKNOWN'
   | 'LAST_TYPE_REMOVAL'
+  | 'LINKING_NODE_INVALID'
   | 'MEMORY_CONSOLIDATION_FAILED'
   | 'MEMORY_DEDUP_DEGRADED'
   | 'MEMORY_SUBJECT_UNRESOLVED'
@@ -141,10 +143,43 @@ export interface DescribedPipelineError {
   code: 'VALIDATION_FAILED';
   message: string;
   details: {
-    issues: Issue[];
+    /** The written node's own issues; absent when `linking_nodes` says which nodes have them. */
+    issues?: Issue[];
     fixable?: ReturnType<typeof buildFixable>;
     node_file_path?: string;
+    linking_nodes?: LinkingNodeDetails[];
   };
+}
+
+/** A node whose links a change rewrites, with its own issues (#1009). */
+export interface LinkingNodeDetails { node_id: string; title: string; file_path: string; issues: Issue[] }
+
+const linkingNodeDetails = (nodes: readonly LinkingNodeIssues[]): LinkingNodeDetails[] =>
+  nodes.map(node => ({ ...node, issues: node.issues.map(adaptIssue) }));
+
+/** How many nodes a warning's details list; a refusal's list them all. */
+const MAX_WARNED_NODES = 50;
+
+/**
+ * A change updates links in nodes that already had problems (#1009). One warning for all of
+ * them, the same in a preview and a write. Each node's issues are inside its own entry, so they
+ * aren't read as those of the node the call names.
+ */
+export function linkingNodeWarnings(found: readonly LinkingNodeIssues[]): Issue[] {
+  if (found.length === 0) return [];
+  const nodes = byPath(found);
+  const one = nodes.length === 1;
+  return [{
+    code: 'LINKING_NODE_INVALID',
+    severity: 'warning',
+    message: `This updates links in ${one ? 'a node that already has a problem' : `${nodes.length} nodes that already have problems`}, `
+      + `and leaves the problem${one ? '' : 's'} as ${one ? 'it is' : 'they are'}: ${describeLinkingNodes(nodes)}.`,
+    details: {
+      total: nodes.length,
+      linking_nodes: linkingNodeDetails(nodes.slice(0, MAX_WARNED_NODES)),
+      ...(nodes.length > MAX_WARNED_NODES ? { truncated: true } : {}),
+    },
+  }];
 }
 
 /**
@@ -157,6 +192,9 @@ export interface DescribedPipelineError {
  */
 export function describePipelineError(err: unknown): DescribedPipelineError | null {
   if (!(err instanceof PipelineError)) return null;
+  if (err instanceof LinkingNodesInvalidError) {
+    return { code: 'VALIDATION_FAILED', message: err.message, details: { linking_nodes: linkingNodeDetails(err.linkingNodes) } };
+  }
   const nodePath = (err as PipelineErrorWithNode).node_file_path;
   const prefix = nodePath ? `Re-rendering referencing note "${nodePath}" failed: ` : '';
 

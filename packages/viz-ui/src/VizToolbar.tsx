@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Select } from '@vault/chat-ui/select';
 import type { LinkCountKind, LinkCountOp, LinkCountRule, Schema, SchemaField, StripState } from '@vault/query-core';
 import { LINK_COUNT_HINT, LINK_COUNT_KINDS, LINK_COUNT_OPS, LINK_COUNT_OP_SYMBOL, isServerSortBy, linkCountRuleCount, summarizeFragment, withLinkCountRule } from '@vault/query-core';
 import { Icon, type IconName } from './icon.js';
@@ -70,6 +71,9 @@ const BUILTIN_MENU_LABEL: Record<BuiltinFilter, string> = {
 };
 const isBuiltinFilter = (key: string): key is BuiltinFilter => (BUILTIN_FILTERS as readonly string[]).includes(key);
 
+/** A filter to open the Filter menu at: one of a field, or a built-in one. Asked for again, it is another object. */
+export type FilterAsk = { field: string } | { row: 'title' | LinkCountKind };
+
 /** The strip with its folder set; none is no key at all, as a view saved without one has. */
 function withFolder(strip: StripState, folder: string): StripState {
   const { path_prefix: _was, ...rest } = strip;
@@ -97,18 +101,13 @@ function LinkCountFilterRow({ kind, rule, onChange, onRemove, autoFocus }: {
   return (
     <div className="viz-filter-row">
       <span className="viz-filter-prop" title={LINK_COUNT_HINT[kind]}>{label}</span>
-      <select
-        aria-label={`${label} comparison`}
+      <Select<LinkCountOp | ''>
+        label={`${label} comparison`}
         autoFocus={autoFocus}
         value={rule?.op ?? ''}
-        onChange={(e) => {
-          const op = e.target.value as LinkCountOp | '';
-          onChange(op === '' ? undefined : { op, value: rule?.value ?? FIRST_COUNT[op] });
-        }}
-      >
-        <option value="">any</option>
-        {LINK_COUNT_OPS.map((op) => <option key={op} value={op}>{LINK_COUNT_OP_SYMBOL[op]}</option>)}
-      </select>
+        options={[{ value: '', label: 'any' }, ...LINK_COUNT_OPS.map((op) => ({ value: op, label: LINK_COUNT_OP_SYMBOL[op] }))]}
+        onChange={(op) => onChange(op === '' ? undefined : { op, value: rule?.value ?? FIRST_COUNT[op] })}
+      />
       {rule && (
         <input
           aria-label={`${label} count`}
@@ -136,7 +135,7 @@ function LinkCountFilterRow({ kind, rule, onChange, onRemove, autoFocus }: {
  * Properties / New into a ⋯ menu, then the results count too (see useToolbarFit). An overflowed
  * control's popover still opens from its own wrap; CSS anchors it to the toolbar instead.
  */
-export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, query, onNew, newLabel, actions, layoutTabs, phone }: {
+export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, query, onNew, newLabel, actions, layoutTabs, phone, filterAsk }: {
   kind: VizKind;
   onKind: (kind: VizKind) => void;
   shown: number;
@@ -153,6 +152,7 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
   layoutTabs?: boolean;
   /** A phone's toolbar: the layout, search, sort, properties and filter, each opening a sheet. The page has New. */
   phone?: boolean;
+  filterAsk?: FilterAsk | null;
 }) {
   const [pop, setPop] = useState<Pop | null>(null);
   const [searchOpen, setSearchOpen] = useState(() => !phone && !!query?.vm.strip.query);
@@ -188,6 +188,29 @@ export function VizToolbar({ kind, onKind, shown, total, loading, onRefresh, que
     !!vm && (row === 'title' ? vm.strip.title_contains !== '' : row === 'folder' ? !!vm.strip.path_prefix : !!vm.strip.link_counts?.[row]);
   const shownRows = new Set(BUILTIN_FILTERS.filter((r) => builtinOffered(r) && (keptRows.has(r) || builtinSet(r))));
   const addRow = (row: BuiltinFilter) => { keepRow(row); setFocusRow(row); };
+  // A field's filter that was asked for has the focus once its row is there, as a built-in one has.
+  const focusField = useRef<string | null>(null);
+  // One from before the toolbar was here (the card was folded shut in between) has been answered.
+  const answered = useRef(filterAsk);
+  useEffect(() => {
+    if (!filterAsk || !vm || answered.current === filterAsk) return;
+    answered.current = filterAsk;
+    if ('row' in filterAsk) addRow(filterAsk.row);
+    else {
+      focusField.current = filterAsk.field;
+      if (!vm.chips.some((chip) => chip.field === filterAsk.field)) vm.addChip(filterAsk.field);
+    }
+    setPop('filter');
+    // Once for each time it is asked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterAsk]);
+  useEffect(() => {
+    if (focusField.current === null || pop !== 'filter') return;
+    const row = [...(filterRef.current?.querySelectorAll<HTMLElement>('.fchip[data-field]') ?? [])].find((one) => one.dataset['field'] === focusField.current);
+    if (!row) return;
+    focusField.current = null;
+    (row.querySelector<HTMLElement>('input') ?? row.querySelector<HTMLElement>('button'))?.focus();
+  });
   const removeRow = (row: BuiltinFilter) => {
     setKeptRows((cur) => { const next = new Set(cur); next.delete(row); return next; });
     if (!vm || !builtinSet(row)) return;

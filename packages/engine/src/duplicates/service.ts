@@ -1,3 +1,4 @@
+import { DuplicateMarks } from './marks.js';
 import type Database from 'better-sqlite3';
 import { LIKE_ESCAPE, literalPrefixPattern } from '../db/like-pattern.js';
 import { readLinkCounts } from '../mcp/link-counts.js';
@@ -53,6 +54,8 @@ export interface DuplicateRequest {
   min_similarity?: number;
   /** Exact copies only: skip the search for near ones. */
   exact_only?: boolean;
+  /** Only the groups the user marked as not duplicates, which are otherwise left out. */
+  marked?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -100,6 +103,8 @@ export interface DuplicateResult {
   /** Groups found, and the notes in them. */
   total_groups: number;
   total_notes: number;
+  /** Groups the user marked as not duplicates: left out here, or, with `marked`, the ones listed. */
+  marked_groups: number;
   offset: number;
   /** Exact groups first, then near groups, the most alike first. */
   groups: DuplicateGroup[];
@@ -390,7 +395,8 @@ export function exactDuplicateIds(db: Database.Database, settingsDir: string | u
     const length = lengthOf(normalized);
     if (length !== 'none') notes.push({ id: row.id, title: row.title ?? '', modified: row.modified ?? 0, hash: bodyHash(normalized), length });
   }
-  return textsOf(notes).filter(group => group.length >= 2).flat().map(index => notes[index]!)
+  const marks = new DuplicateMarks(db);
+  return textsOf(notes).filter(group => group.length >= 2 && !marks.covers(group.map(index => notes[index]!.id))).flat().map(index => notes[index]!)
     .sort((a, b) => b.modified - a.modified || a.id.localeCompare(b.id)).map(note => note.id);
 }
 
@@ -426,15 +432,19 @@ export function findDuplicates(
     else families.set(root, [entry.text]);
   });
   const grouped = new Set<number>();
-  const found: Array<{ kind: 'exact' | 'near'; similarity: number; notes: number[] }> = [];
+  const all: Array<{ kind: 'exact' | 'near'; similarity: number; notes: number[] }> = [];
   for (const [root, texts] of families) {
     if (texts.length < 2) continue;
     for (const text of texts) grouped.add(text);
-    found.push({ kind: 'near', similarity: Math.round(sets.weakestOf(root) * 100) / 100, notes: texts.flatMap(text => members[text]!) });
+    all.push({ kind: 'near', similarity: Math.round(sets.weakestOf(root) * 100) / 100, notes: texts.flatMap(text => members[text]!) });
   }
   members.forEach((group, text) => {
-    if (group.length >= 2 && !grouped.has(text)) found.push({ kind: 'exact', similarity: 1, notes: group });
+    if (group.length >= 2 && !grouped.has(text)) all.push({ kind: 'exact', similarity: 1, notes: group });
   });
+  const marks = new DuplicateMarks(db);
+  const marked = all.filter(group => marks.covers(group.notes.map(index => notes[index]!.id)));
+  const settled = new Set(marked);
+  const found = request.marked === true ? marked : all.filter(group => !settled.has(group));
   // Exact groups first, then the most alike; the larger group, then the lowest note id, settle a tie.
   const firstId = (group: { notes: number[] }): string => group.notes.map(index => notes[index]!.id).sort()[0]!;
   found.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'exact' ? -1 : 1)
@@ -465,6 +475,7 @@ export function findDuplicates(
     min_similarity: threshold,
     total_groups: found.length,
     total_notes: found.reduce((sum, group) => sum + group.notes.length, 0),
+    marked_groups: marked.length,
     offset,
     groups: page.map(group => ({
       kind: group.kind,

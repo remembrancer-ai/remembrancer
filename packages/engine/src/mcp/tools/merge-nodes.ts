@@ -2,10 +2,12 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import {
-  MERGED_HEADING, MERGE_LIMITS, MergeError, assertFilesAsIndexed, filesUsed, planMerge, removeMergedFiles, runMerge,
+  MERGED_HEADING, MERGE_LIMITS, MergeError, assertFilesAsIndexed, planMerge, removeMergedFiles, runMerge,
   type MergeDeps, type MergePlan,
 } from '../../merge/service.js';
 import { ContentHashMismatchError, StaleNodeError, repairInboundLinks } from '../../pipeline/execute.js';
+import { LinkingNodesInvalidError } from '../../pipeline/link-rewrite.js';
+import { LinkingFilesError } from '../../pipeline/linking-files.js';
 import { PipelineError } from '../../pipeline/types.js';
 import { buildReferenceWarnings } from '../../resolver/diagnostics.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
@@ -13,9 +15,9 @@ import type { SyncLogger } from '../../sync/sync-logger.js';
 import type { WriteLockManager } from '../../sync/write-lock.js';
 import { createOperation, discardOperation, finalizeOperation } from '../../undo/operation.js';
 import { buildFixable } from '../../validation/fixable.js';
-import { buildContentHashMismatchDetails, buildContentHashMismatchEnvelope } from './content-hash-helpers.js';
+import { buildContentHashMismatchDetails, buildContentHashMismatchEnvelope, describeContentHashMismatch } from './content-hash-helpers.js';
 import { fieldRecordSchema } from '../field-record-schema.js';
-import { adaptIssue, fail, ok, type Issue } from './errors.js';
+import { adaptIssue, describePipelineError, fail, linkingNodeWarnings, ok, type Issue } from './errors.js';
 import { buildStaleNodeEnvelope } from './stale-helpers.js';
 
 export const mergeNodesRequestSchema = z.strictObject({
@@ -35,7 +37,7 @@ const DESCRIPTION =
   'Merge notes: keep one note and fold one or more others into it. The others are removed, and every link to them, in a note\'s text or in a field, is rewritten to name the kept note. '
   + 'Use it for two notes about the same person or company, or for the copies find-duplicate-nodes lists. Previews by default: pass dry_run: false to merge. Show the user the preview and merge only after they say yes. '
   + 'Fields: the kept note keeps its own values. A field only a merged note holds is carried over (fields.carried), and list fields are combined (fields.combined). Where both hold different values the kept note\'s stays, and fields.conflicts shows both: pass set_fields to choose another value, and where the other value has written, pass that, or its link is saved as plain text. '
-  + `Text: each merged note's text is added to the kept note under a "## ${MERGED_HEADING} <title>" heading, unless it is the same text or empty; pass body to supply the merged text yourself. `
+  + `Text: what a merged note's text has that the kept note's does not is added under a "## ${MERGED_HEADING} <title>" heading, whole paragraphs, bulleted items, numbered lists, tables and code blocks at a time; body.added gives the lines, and body.same_text the notes with nothing new. To write it otherwise, pass body with the whole merged text. `
   + 'Types: the merged note has every type its notes had (types_added). '
   + 'Names: each merged note\'s title is added to the kept note\'s aliases, so the old name still finds it; keep_titles_as_aliases: false leaves them out. '
   + 'Links: links.notes is how many other notes are rewritten, and links.written_as how the kept note is named in them: its title, or its vault path when another note shares the title. A link to a heading keeps its heading, and a field value is rewritten only where it is a link. files_kept lists a merged note\'s file that was saved while the merge ran and was therefore not removed, and links.fields_left_alone a linking note\'s field that was not rewritten because its file holds text the Engine did not take. '
@@ -43,7 +45,8 @@ const DESCRIPTION =
   + 'Also moved to the kept note (moved): memories drawn from or scoped to a merged note, and boards, conversations and transcripts linked to one. '
   + 'The whole merge is one undo: the result\'s operation_id goes to undo-operations, which restores the removed notes, the kept note and every rewritten link. Undo does not move memories, boards, conversations or transcripts back. '
   + 'Refused: a wiki page, a settings note, the memory note or the journal as either side; a merged note whose file holds a value the Engine did not take because it fails its field\'s rules (correct or clear it first); and any merge while one of its notes, or a note that links to them, has an edit the Engine has not read yet or has lost its file (CONTENT_HASH_MISMATCH: try again in a few seconds). '
-  + 'A merge that a field value would make invalid is refused whole with VALIDATION_FAILED, naming the note and the field; nothing is changed.';
+  + 'A merge is refused whole with VALIDATION_FAILED, and nothing is changed, when it would leave the kept note invalid or when the new link does not fit a note that links to a merged one; the error names each note and field. '
+  + 'A problem a linking note already had doesn\'t stop the merge: its links are updated, the rest of it stays as it is, and a LINKING_NODE_INVALID warning names it.';
 
 interface MergeToolDeps extends MergeDeps {
   settingsDir?: string;
@@ -54,6 +57,10 @@ interface MergeToolDeps extends MergeDeps {
 function refusal(db: Database.Database, error: unknown) {
   if (error instanceof ContentHashMismatchError) return buildContentHashMismatchEnvelope(db, error);
   if (error instanceof StaleNodeError) return buildStaleNodeEnvelope(db, error);
+  if (error instanceof LinkingNodesInvalidError) {
+    const { code, message, details } = describePipelineError(error)!;
+    return fail(code, message, { details });
+  }
   if (error instanceof PipelineError) {
     const note = (error as PipelineError & { node_file_path?: string }).node_file_path;
     if (!error.validation) return fail('VALIDATION_FAILED', error.message, note === undefined ? {} : { details: { node_file_path: note } });
@@ -132,22 +139,24 @@ export function registerMergeNodes(
         return refusal(db, error);
       }
       try {
-        assertFilesAsIndexed(vaultPath, plan);
+        assertFilesAsIndexed(db, vaultPath, plan);
       } catch (error) {
-        if (!(error instanceof ContentHashMismatchError)) return refusal(db, error);
-        const path = filesUsed(plan).find(note => note.id === error.nodeId)?.file_path ?? error.nodeId;
-        const what = error.currentHash === null
-          ? `The file of "${path}" is missing. A merge works from what the Engine has read, and will not go on without the file. If the note was deleted, try again in a few seconds; if not, put its file back.`
-          : `"${path}" has an edit the Engine has not read yet. A merge works from what the Engine has read, so that text would be lost. Try again in a few seconds.`;
-        return fail('CONTENT_HASH_MISMATCH', what, {
-          details: { node_file_path: path, ...buildContentHashMismatchDetails(db, error) },
+        if (!(error instanceof LinkingFilesError)) return refusal(db, error);
+        // Without `unread_file_change`, on which the suite's clients send a call again by
+        // themselves: a person said yes to a preview, and the file holds text it did not show.
+        return fail('CONTENT_HASH_MISMATCH', describeContentHashMismatch(db, error).message, {
+          details: {
+            node_file_path: error.linkingFiles.find(node => node.node_id === error.nodeId)!.file_path,
+            files: error.linkingFiles,
+            ...buildContentHashMismatchDetails(db, error),
+          },
         });
       }
 
       if (dryRun) {
         try {
           const run = runMerge(deps, plan, { dryRun: true });
-          return ok({ dry_run: true, ...plan.report }, [...conflictWarnings(plan), ...buildReferenceWarnings(run.referenceDiagnostics)]);
+          return ok({ dry_run: true, ...plan.report }, [...conflictWarnings(plan), ...linkingNodeWarnings(run.linkingNodeIssues), ...buildReferenceWarnings(run.referenceDiagnostics)]);
         } catch (error) {
           return refusal(db, error);
         }
@@ -162,7 +171,7 @@ export function registerMergeNodes(
       try {
         const run = runMerge(deps, plan, { dryRun: false, operationId, fsRollback: { push: undo => fsUndos.push(undo) } });
         committed = true;
-        const warnings: Issue[] = [...conflictWarnings(plan), ...buildReferenceWarnings(run.referenceDiagnostics)];
+        const warnings: Issue[] = [...conflictWarnings(plan), ...linkingNodeWarnings(run.linkingNodeIssues), ...buildReferenceWarnings(run.referenceDiagnostics)];
         const keptFiles = removeMergedFiles(deps, plan);
         for (const file of keptFiles) {
           warnings.push({

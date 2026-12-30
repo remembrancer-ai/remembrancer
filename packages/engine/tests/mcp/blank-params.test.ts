@@ -86,7 +86,7 @@ describe('list-memories with blank filters', () => {
   it('ignores blank node_id and category instead of matching nothing', async () => {
     const all = await call('list-memories', {});
     expect(all.data.total).toBe(3);
-    const blanks = await call('list-memories', { node_id: '', category: '', source: '', evidence_ref: '', as_of: '' });
+    const blanks = await call('list-memories', { node_id: '', category: '', source: '', evidence_ref: '', as_of: '', true_on: '', recorded_from: '', ended_to: '' });
     expect(blanks.ok).toBe(true);
     expect(blanks.data.total).toBe(3);
   });

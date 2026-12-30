@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dueOf, markDue } from '../../src/memories/attention.js';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type Database from 'better-sqlite3';
@@ -44,7 +44,7 @@ interface Envelope {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data: any;
   error?: { code: string; message: string; details?: Record<string, unknown> };
-  warnings: Array<{ code: string; message: string }>;
+  warnings: Array<{ code: string; message: string; details?: Record<string, unknown> }>;
 }
 
 async function call(name: string, args: Record<string, unknown>): Promise<Envelope> {
@@ -107,7 +107,7 @@ describe('merge-nodes', () => {
       },
       types_added: [],
       aliases_added: ['Dana W'],
-      body: { supplied: false, joined: [other], same_text: [], empty: [] },
+      body: { supplied: false, joined: [other], added: [{ note: other, lines: 1, whole: true }], same_text: [], empty: [] },
       links: { notes: 1, examples: [{ id: meeting, title: 'Kickoff', path: 'Meetings/Kickoff.md' }], written_as: 'Dana Whitfield', fields_left_alone: [] },
     });
     expect(preview.data.operation_id).toBeUndefined();
@@ -317,6 +317,40 @@ describe('merge-nodes', () => {
     expect(after.slice(1).map((one) => JSON.stringify(one)).sort()).toEqual(before.map((one) => JSON.stringify(one)).sort());
   });
 
+  it('adds only what a near copy has of its own, says how much, and undoes it (#985)', async () => {
+    const text = '# Lentil soup\n\ntags: #soup\n\nSoften the onions.\n\n- lentils\n- stock\n';
+    const kept = note('Lentil soup.md', { body: text });
+    const near = note('Lentil soup 1.md', { body: text.replace('#soup', '#dinner') });
+    const shuffled = note('Lentil soup 2.md', { body: '# Lentil soup\n\n- stock\n- lentils\n\nSoften the onions.\n\ntags: #dinner\n' });
+    const before = file('Lentil soup.md');
+    const preview = await merge({ keep: kept, merge: [near, shuffled] });
+    expect(preview.data.body).toEqual({ supplied: false, joined: [near], added: [{ note: near, lines: 1, whole: false, text: 'tags: #dinner' }], same_text: [shuffled], empty: [] });
+    const done = await merge({ keep: kept, merge: [near, shuffled], dry_run: false });
+    expect(file('Lentil soup.md')!.endsWith(`${text}\n## Merged from Lentil soup 1\n\ntags: #dinner\n`)).toBe(true);
+    expect((await call('undo-operations', { operation_ids: [done.data.operation_id], dry_run: false })).ok).toBe(true);
+    expect(file('Lentil soup.md')).toBe(before);
+    expect(file('Lentil soup 1.md')).toContain('#dinner');
+  });
+
+  it('gives a reason back to the merged note, not to a third one that raised the same (#926)', async () => {
+    const kept = note('Kickoff.md');
+    const third = note('Agenda.md');
+    const other = note('Kickoff copy.md');
+    const id = Number(db.prepare(
+      `INSERT INTO memories (source, scope, content, created_at, updated_at, valid_at, evidence_kind, evidence_ref)
+       VALUES ('chat', 'vault', 'Lee runs the pilot', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', 'conversation', 'c#1')`,
+    ).run().lastInsertRowid);
+    for (const order of [[third, other], [other, third]]) {
+      db.prepare('DELETE FROM memory_attention').run();
+      markDue(db, order.map((note_id) => ({ memory_id: id, why: 'said twice', note_id })));
+      const before = dueOf(db, id).reasons;
+      const done = await merge({ keep: kept, merge: [other], dry_run: false });
+      expect(dueOf(db, id).reasons.map((one) => one.note_id).sort()).toEqual([kept, third].sort());
+      expect((await call('undo-operations', { operation_ids: [done.data.operation_id], dry_run: false })).ok).toBe(true);
+      expect(dueOf(db, id).reasons).toEqual(before);
+    }
+  });
+
   it('moves a subject that reached a merged note only by name, aliases or not (#554)', async () => {
     createSchemaDefinition(db, { name: 'person', field_claims: [] });
     const kept = note('People/Dana Whitfield.md', { types: ['person'] });
@@ -404,7 +438,7 @@ describe('merge-nodes', () => {
       ],
       set: ['role', 'fax', 'note'],
     });
-    expect(preview.data.body).toEqual({ supplied: true, joined: [], same_text: [], empty: [] });
+    expect(preview.data.body).toEqual({ supplied: true, joined: [], added: [], same_text: [], empty: [] });
 
     const done = await merge({ keep: kept, merge: [other], set_fields: { role: 'Head of buying', fax: null, note: 'merged by hand' }, body: 'One text.', dry_run: false });
     expect(done.ok).toBe(true);
@@ -561,7 +595,7 @@ describe('merge-nodes', () => {
     for (const dryRun of [true, false]) {
       const refused = await merge({ keep: kept, merge: [other], dry_run: dryRun });
       expect(refused).toMatchObject({ ok: false, error: { code: 'CONTENT_HASH_MISMATCH', details: { node_file_path: 'People/Dana W.md' } } });
-      expect(refused.error!.message).toContain('has an edit the Engine has not read yet');
+      expect(refused.error!.message).toContain('A node this merge uses holds a change the Engine has not read yet: "Dana W" (People/Dana W.md).');
     }
     expect(file('People/Dana W.md')).toBe('Prefers email. And a line typed a second ago.\n');
     expect(db.prepare('SELECT 1 AS found FROM nodes WHERE id = ?').get(other)).toEqual({ found: 1 });
@@ -582,28 +616,28 @@ describe('merge-nodes', () => {
   });
 
   it('puts every file back when a later write is refused', async () => {
-    createGlobalField(db, { name: 'status', field_type: 'enum', enum_values: ['open', 'done'], required: true });
-    createSchemaDefinition(db, { name: 'task', field_claims: [{ field: 'status' }] });
     const kept = note('People/Dana Whitfield.md', { body: 'Met at the trade fair.' });
     const other = note('People/Dana W.md', { fields: { phone: '555-0100' }, body: 'Prefers email.' });
-    // A task typed in Obsidian without its required status: the watcher takes it, a tool write does not.
-    const task = executeMutation(db, writeLock, vaultPath, {
-      source: 'watcher', node_id: null, file_path: 'Tasks/Call.md', title: 'Call', types: ['task'], fields: {}, body: 'Call [[Dana W]].',
-    }).node_id;
-    writeFileSync(join(vaultPath, 'Tasks/Call.md'), '---\ntypes:\n  - task\n---\nCall [[Dana W]].\n');
-    db.prepare('UPDATE nodes SET content_hash = NULL WHERE id = ?').run(task);
+    const task = note('Tasks/Call.md', { body: 'Call [[Dana W]].' });
     const paths = ['People/Dana Whitfield.md', 'People/Dana W.md', 'Tasks/Call.md'];
     const before = paths.map(file);
     const state = stored();
 
-    // The kept note is written first and the task's rewrite is refused after it.
+    // The kept note is written first and the task's rewrite fails after it.
+    const lock = writeLock.withLockSync.bind(writeLock);
+    const seen: string[] = [];
+    const failing = vi.spyOn(writeLock, 'withLockSync').mockImplementation((path, run) => {
+      seen.push(path);
+      if (path.endsWith('Tasks/Call.md')) throw new Error('disk full');
+      return lock(path, run);
+    });
     const refused = await merge({ keep: kept, merge: [other], dry_run: false });
-    expect(refused).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED', details: { node_file_path: 'Tasks/Call.md' } } });
+    failing.mockRestore();
+    expect(refused).toMatchObject({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'disk full' } });
+    expect(seen[0]).toContain('Dana Whitfield.md');
     expect(paths.map(file)).toEqual(before);
     expect(stored()).toEqual(state);
     expect(boundTo(task)).toEqual([{ target: 'Dana W', rel: 'wiki-link', to: other }]);
-    // The preview says so before anything is tried.
-    expect(await merge({ keep: kept, merge: [other] })).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
   });
 
   it('does not remove a note whose file holds text the Engine did not take', async () => {
@@ -714,7 +748,7 @@ describe('merge-nodes', () => {
     for (const dryRun of [true, false]) {
       const refused = await merge({ keep: kept, merge: [copy], dry_run: dryRun });
       expect(refused).toMatchObject({ ok: false, error: { code: 'CONTENT_HASH_MISMATCH', details: { node_file_path: 'People/Sam Ortiz.md' } } });
-      expect(refused.error!.message).toContain('is missing');
+      expect(refused.error!.message).toContain('A node this merge uses has no file on disk: "Sam Ortiz" (People/Sam Ortiz.md).');
     }
     expect(file('Sam Ortiz.md')).not.toBeNull();
     expect(db.prepare('SELECT 1 AS found FROM nodes WHERE id = ?').get(copy)).toEqual({ found: 1 });
@@ -969,5 +1003,108 @@ describe('merge-nodes', () => {
     expect(paths.map(file)).toEqual(before);
     expect(stored()).toEqual(state);
     expect(boundTo(linking)).toEqual([{ target: 'Send the quote', rel: 'wiki-link', to: other }]);
+  });
+});
+
+/** Notes that only link to a merged one have their links rewritten and nothing else (#1027), as after a rename (#1009). */
+describe('merge-nodes, notes that link to a merged one', () => {
+  const CALL = '---\ntypes:\n  - task\nperson: "[[Dana W]]"\n---\nCall [[Dana W]].\n';
+  const DRAFT = '---\ntypes:\n  - task\nperson: "[[Dana W]]"\ncontext: office\nstage: paused\n---\nNo link here.\n';
+  const PLAN = '---\ntypes:\n  - task\nperson: "[[Dana W]]"\ncontext: home\nstage: open\n---\nSee [[Dana W|Dana]].\n';
+
+  function people(): { kept: string; other: string } {
+    createGlobalField(db, { name: 'person', field_type: 'reference' });
+    createGlobalField(db, { name: 'context', field_type: 'string', required: true });
+    createGlobalField(db, { name: 'stage', field_type: 'enum', enum_values: ['open', 'done', 'paused'] });
+    createGlobalField(db, { name: 'contact', field_type: 'enum', enum_values: ['Dana W', '[[Dana W]]'] });
+    createSchemaDefinition(db, { name: 'task', field_claims: ['person', 'context', 'stage', 'contact'].map((name, i) => ({ field: name, sort_order: i })) });
+    return { kept: note('People/Dana Whitfield.md', { body: 'Buyer.' }), other: note('People/Dana W.md', { body: 'Prefers email.' }) };
+  }
+  /** One healthy task, one with no context and no stage, and one whose stage is no longer a choice. */
+  function tasks(): void {
+    for (const [path, content] of [['Plan.md', PLAN], ['Call.md', CALL], ['Draft.md', DRAFT]]) typed(path, content);
+    // The definition of stage moved on since: required now, with a default, and no longer "paused".
+    db.prepare("UPDATE global_fields SET required = 1, default_value = ?, enum_values = ? WHERE name = 'stage'")
+      .run(JSON.stringify('open'), JSON.stringify(['open', 'done']));
+  }
+  const invalid = (answer: Envelope) => answer.warnings.filter(warning => warning.code === 'LINKING_NODE_INVALID');
+
+  it('a problem such a note already had does not stop the merge: only its links change, and a warning names it', async () => {
+    const { kept, other } = people();
+    tasks();
+    const preview = await merge({ keep: kept, merge: [other] });
+    expect(preview.ok, JSON.stringify(preview.error)).toBe(true);
+    expect(file('Call.md')).toBe(CALL);
+
+    const done = await merge({ keep: kept, merge: [other], dry_run: false });
+    expect(done.ok, JSON.stringify(done.error)).toBe(true);
+    expect(done.data.links.notes).toBe(3);
+    // No default filled in, and the value the field no longer allows is still there.
+    expect(file('Plan.md')).toBe(PLAN.replaceAll('[[Dana W', '[[Dana Whitfield'));
+    expect(file('Call.md')).toBe(CALL.replaceAll('Dana W', 'Dana Whitfield'));
+    expect(file('Draft.md')).toBe(DRAFT.replaceAll('Dana W', 'Dana Whitfield'));
+
+    const [warning, ...more] = invalid(done);
+    expect(more).toEqual([]);
+    expect(invalid(preview)).toEqual([warning]);
+    expect(warning.message).toContain('"Call" (Call.md): Required field "context" is missing, Required field "stage" is missing');
+    expect(warning.details).toMatchObject({ total: 2, linking_nodes: [
+      { title: 'Call', issues: [{ code: 'REQUIRED_MISSING', field: 'context' }, { code: 'REQUIRED_MISSING', field: 'stage' }] },
+      { title: 'Draft', issues: [{ code: 'ENUM_MISMATCH', field: 'stage' }] },
+    ] });
+
+    const undone = await call('undo-operations', { operation_ids: [done.data.operation_id], dry_run: false });
+    expect(undone.ok, JSON.stringify(undone.error)).toBe(true);
+    expect([file('Plan.md'), file('Call.md'), file('Draft.md')]).toEqual([PLAN, CALL, DRAFT]);
+  });
+
+  it('one that can\'t take the new link refuses it, and the error names all of them, preview and merge alike', async () => {
+    // Under reference policy 2 a link written out in a choice field is a link, and is rewritten.
+    db.prepare("INSERT INTO meta (key, value) VALUES ('reference_resolution_policy_version', '2')").run();
+    const { kept, other } = people();
+    tasks();
+    for (const title of ['Invoice', 'Renewal']) note(`Tasks/${title}.md`, { types: ['task'], fields: { context: 'office', stage: 'open', contact: '[[Dana W]]' } });
+    const paths = ['People/Dana Whitfield.md', 'People/Dana W.md', 'Call.md', 'Tasks/Invoice.md', 'Tasks/Renewal.md'];
+    const before = paths.map(file);
+    const state = stored();
+
+    const preview = await merge({ keep: kept, merge: [other] });
+    const refused = await merge({ keep: kept, merge: [other], dry_run: false });
+    expect(refused.error!.code).toBe('VALIDATION_FAILED');
+    expect(refused.error!.message).toBe('Nothing was merged, because 2 nodes that link to a merged one can\'t be updated: '
+      + '"Invoice" (Tasks/Invoice.md): "[[Dana Whitfield]]" is not a valid enum value (field "contact"); '
+      + '"Renewal" (Tasks/Renewal.md): "[[Dana Whitfield]]" is not a valid enum value (field "contact").');
+    expect(refused.error!.details).toMatchObject({ linking_nodes: [{ title: 'Invoice' }, { title: 'Renewal' }] });
+    expect(preview.error).toEqual(refused.error);
+    expect(paths.map(file)).toEqual(before);
+    expect(stored()).toEqual(state);
+  });
+
+  it('the kept note is still checked in full', async () => {
+    const { other } = people();
+    typed('Kept.md', '---\ntypes:\n  - task\n---\nNo context.\n');
+    const kept = (db.prepare("SELECT id FROM nodes WHERE file_path = 'Kept.md'").get() as { id: string }).id;
+    for (const dryRun of [true, false]) {
+      expect(await merge({ keep: kept, merge: [other], dry_run: dryRun })).toMatchObject({
+        ok: false, error: { code: 'VALIDATION_FAILED', details: { node_file_path: 'Kept.md', issues: [{ code: 'REQUIRED_MISSING', field: 'context' }] } },
+      });
+    }
+  });
+
+  it('names every note with an unread save or no file, whatever its part in the merge', async () => {
+    const { kept, other } = people();
+    tasks();
+    writeFileSync(join(vaultPath, 'People/Dana W.md'), 'Prefers email. Typed since.\n');
+    writeFileSync(join(vaultPath, 'Call.md'), `${CALL}Typed since.\n`);
+    unlinkSync(join(vaultPath, 'Plan.md'));
+    const preview = await merge({ keep: kept, merge: [other] });
+    const refused = await merge({ keep: kept, merge: [other], dry_run: false });
+    expect(refused.error!.message).toContain('A node this merge uses has no file on disk: "Plan" (Plan.md).');
+    expect(refused.error!.message).toContain('2 nodes this merge uses hold a change the Engine has not read yet: "Call" (Call.md); "Dana W" (People/Dana W.md).');
+    expect(refused.error).toMatchObject({ code: 'CONTENT_HASH_MISMATCH', details: { node_file_path: 'Plan.md',
+      files: [{ title: 'Call', file: 'unread' }, { title: 'Dana W', file: 'unread' }, { title: 'Plan', file: 'missing' }] } });
+    // The suite's clients send a call again by themselves on this one, and a merge is confirmed on what its preview showed.
+    expect(refused.error!.details).not.toHaveProperty('unread_file_change');
+    expect(preview.error).toEqual(refused.error);
   });
 });

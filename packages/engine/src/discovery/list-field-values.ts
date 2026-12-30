@@ -6,7 +6,8 @@
 import type Database from 'better-sqlite3';
 
 export interface ListFieldValuesResult {
-  values: Array<{ value: unknown; count: number }>;
+  /** `item`: with `list_items`, a value that is an item of a list, which `includes` finds and `eq` does not. */
+  values: Array<{ value: unknown; count: number; item?: true }>;
   total_nodes: number;
   total_distinct: number;
 }
@@ -14,8 +15,9 @@ export interface ListFieldValuesResult {
 export function listFieldValues(
   db: Database.Database,
   fieldName: string,
-  options?: { types?: string[]; limit?: number },
+  options?: { types?: string[]; limit?: number; list_items?: boolean },
 ): ListFieldValuesResult {
+  if (options?.list_items) return listItemValues(db, fieldName, options);
   const limit = options?.limit ?? 50;
   const types = options?.types;
 
@@ -104,5 +106,50 @@ export function listFieldValues(
     values,
     total_nodes: totals.total_nodes,
     total_distinct: totals.total_distinct,
+  };
+}
+
+/**
+ * The same with each list taken apart: a count is how many nodes hold the item, however often one
+ * repeats it, so it equals what `includes` finds. Values that are not lists count as they are.
+ */
+function listItemValues(
+  db: Database.Database,
+  fieldName: string,
+  { types, limit = 50 }: { types?: string[]; limit?: number },
+): ListFieldValuesResult {
+  const ofTypes = types && types.length > 0
+    ? `AND nf.node_id IN (SELECT node_id FROM node_types WHERE schema_type IN (${types.map(() => '?').join(',')}))`
+    : '';
+  const isList = "(nf.value_json IS NOT NULL AND json_valid(nf.value_json) AND json_type(nf.value_json) = 'array')";
+  const from = `
+    WITH held AS (
+      SELECT nf.node_id, 1 AS item, je.type AS kind, je.value AS value
+      FROM node_fields nf, json_each(CASE WHEN ${isList} THEN nf.value_json ELSE '[]' END) je
+      WHERE nf.field_name = ? ${ofTypes} AND je.type <> 'null'
+      UNION ALL
+      SELECT nf.node_id, 0, CASE WHEN nf.value_number IS NOT NULL THEN 'number' WHEN nf.value_date IS NOT NULL THEN 'text' WHEN nf.value_json IS NOT NULL THEN 'json' ELSE 'text' END,
+        COALESCE(nf.value_number, nf.value_date, nf.value_json, nf.value_text)
+      FROM node_fields nf
+      WHERE nf.field_name = ? ${ofTypes} AND NOT ${isList}
+    )`;
+  const scope = [fieldName, ...(types ?? [])];
+  const params = [...scope, ...scope];
+  const rows = db.prepare(`${from}
+    SELECT item, kind, value, COUNT(DISTINCT node_id) AS cnt FROM held
+    GROUP BY item, kind, value ORDER BY cnt DESC, value LIMIT ?`)
+    .all(...params, limit) as Array<{ item: number; kind: string; value: unknown; cnt: number }>;
+  const totals = db.prepare(`${from}
+    SELECT (SELECT COUNT(DISTINCT node_id) FROM held) AS total_nodes,
+      (SELECT COUNT(*) FROM (SELECT 1 FROM held GROUP BY item, kind, value)) AS total_distinct`)
+    .get(...params) as { total_nodes: number; total_distinct: number };
+  const read = (kind: string, value: unknown): unknown => {
+    if (kind === 'true' || kind === 'false') return kind === 'true';
+    if (kind !== 'json' && kind !== 'object' && kind !== 'array') return value;
+    try { return JSON.parse(value as string); } catch { return value; }
+  };
+  return {
+    values: rows.map(({ item, kind, value, cnt }) => ({ value: read(kind, value), count: cnt, ...(item === 1 ? { item: true as const } : {}) })),
+    ...totals,
   };
 }

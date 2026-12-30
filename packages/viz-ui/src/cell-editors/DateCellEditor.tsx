@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { CellEditorProps } from "./types.js";
-import { useFloatingMenu } from "../use-floating-menu.js";
+import { useFloatingMenu } from "@vault/chat-ui/select";
 
 function toStr(v: unknown): string {
   if (v == null) return "";
@@ -19,7 +19,7 @@ type Mode = "picker" | "nl";
  * (date inputs silently ignore values that aren't valid YYYY-MM-DD, which is fine —
  * the NL value survives in nlVal and is submitted if the picker value stays empty).
  */
-export function DateCellEditor({ initial, field: _field, onSubmit, onCancel }: CellEditorProps) {
+export function DateCellEditor({ initial, field: _field, onSubmit, onCancel, error }: CellEditorProps) {
   const raw = toStr(initial);
   const withTime = raw.includes("T");
   const pickerValue = raw ? raw.slice(0, withTime ? 16 : 10) : "";
@@ -32,6 +32,9 @@ export function DateCellEditor({ initial, field: _field, onSubmit, onCancel }: C
   const wrapRef = useRef<HTMLSpanElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const done = useRef(false);
+  const sent = useRef<string | null>(null);
+  // Refused: another date can be sent, or the cell left.
+  useEffect(() => { if (error) done.current = false; }, [error]);
   useFloatingMenu(wrapRef, menuRef);
 
   // Autofocus whichever input is active
@@ -46,10 +49,14 @@ export function DateCellEditor({ initial, field: _field, onSubmit, onCancel }: C
   const submit = (v: string, via?: "enter") => {
     if (done.current) return;
     done.current = true;
+    sent.current = v;
     // Only pass meta when there is intent to report — every pre-existing
     // caller (blur, ✓, Tab-on-a-real-row) keeps its exact one-argument shape.
     if (via) onSubmit(v, { via }); else onSubmit(v);
   };
+
+  /** Leaving the box sends what is in it, but not the same thing again after a refusal. */
+  const leave = (v: string) => { if (v !== sent.current) submit(v); };
 
   const cancel = () => {
     if (done.current) return;
@@ -95,7 +102,7 @@ export function DateCellEditor({ initial, field: _field, onSubmit, onCancel }: C
             value={pickerVal}
             onChange={(e) => setPickerVal(e.target.value)}
             onKeyDown={handlePickerKey}
-            onBlur={() => submit(pickerVal)}
+            onBlur={() => leave(pickerVal)}
           />
         ) : (
           <input
@@ -106,7 +113,7 @@ export function DateCellEditor({ initial, field: _field, onSubmit, onCancel }: C
             value={nlVal}
             onChange={(e) => setNlVal(e.target.value)}
             onKeyDown={handleNlKey}
-            onBlur={() => submit(nlVal)}
+            onBlur={() => leave(nlVal)}
           />
         )}
         <div className="opt" onMouseDown={toggleMode}>

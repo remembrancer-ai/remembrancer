@@ -33,11 +33,12 @@ export type DossierBuildEnd =
   | { kind: 'answered'; outcome: string; detail: string };
 
 /** The cost the build would have with its web box as given (#745): the dry run's own, or its figures
- *  for the search turned the other way when the box differs from the note's setting (ticked: with
+ *  for the search turned the other way when the box differs from what the dry run counted (ticked: with
  *  the pages; cleared: without them, Codex on #765). */
 export function costWith(preview: DossierPreview, web: boolean | undefined): DossierCost {
   const w = preview.web;
-  const other = w === null || web === undefined || web === w.on ? null : web ? w.with_web : w.without_web;
+  // A note that asks for the web but lacks the detail a search needs is priced without one (#991).
+  const other = w === null || web === undefined || web === (w.on && w.can_search) ? null : web ? w.with_web : w.without_web;
   return other ?? { estimated_usd: preview.estimated_usd, worst_case_usd: preview.worst_case_usd, fits: preview.fits, refusal: preview.refusal };
 }
 
@@ -113,16 +114,18 @@ export function useDossierBuild(props: DossierBuildProps) {
 
   /** The paid build. `nightly` sets how the dossier is kept when it differs from the note's mode now: the
    *  Curator writes the note's `dossier` field before the build reads the note (#714). `web` does the
-   *  same with `dossier_web` (#745). */
-  const confirm = async (nightly?: boolean, web?: boolean): Promise<void> => {
+   *  same with `dossier_web` (#745), and `detail` with what else identifies the person (#991). */
+  const confirm = async (nightly?: boolean, web?: boolean, detail?: string): Promise<void> => {
     if (phase !== 'ready' || !nodeId.current || !preview || !fitsWith(preview, web)) return;
     const turn = epoch.current;
     const mode = nightly === undefined ? undefined : nightly ? 'on-change' as const : 'manual' as const;
     const rebuild = mode !== undefined && mode !== preview.rebuild ? mode : undefined;
     const search = web !== undefined && preview.web !== null && web !== preview.web.on ? web : undefined;
+    const about = detail !== undefined && preview.web?.needs_detail && detail !== (preview.web.detail ?? '') ? detail : undefined;
     setPhase('starting'); setError(null);
     try {
-      const started = search !== undefined ? await api.start(nodeId.current, rebuild, search)
+      const started = about !== undefined ? await api.start(nodeId.current, rebuild, search, about)
+        : search !== undefined ? await api.start(nodeId.current, rebuild, search)
         : rebuild !== undefined ? await api.start(nodeId.current, rebuild) : await api.start(nodeId.current);
       if (turn !== epoch.current) return;
       switch (started.status) {

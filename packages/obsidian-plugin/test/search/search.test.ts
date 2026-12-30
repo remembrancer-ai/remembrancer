@@ -30,22 +30,28 @@ describe('buildSearchArgs', () => {
 
 describe('toSearchHit', () => {
   it('maps fields and keeps a present title', () => {
-    const hit = toSearchHit(node({ file_path: 'd/Note.md', title: 'Real', types: ['task'], snippet: 's', score: 1.5 }));
-    expect(hit).toEqual({ file_path: 'd/Note.md', title: 'Real', type: 'task', snippet: 's', score: 1.5 });
+    const hit = toSearchHit(node({ file_path: 'd/Note.md', title: 'Real', types: ['task'], snippet: 's' }));
+    expect(hit).toEqual({ file_path: 'd/Note.md', title: 'Real', type: 'task', snippet: 's' });
   });
   it('falls back title to the basename without .md when title is null/blank', () => {
     expect(toSearchHit(node({ file_path: 'dir/My File.md', title: null })).title).toBe('My File');
     expect(toSearchHit(node({ file_path: 'X.md', title: '  ' })).title).toBe('X');
   });
-  it('falls back type to "node" and defaults snippet/score', () => {
-    const hit = toSearchHit(node({ types: [], snippet: undefined, score: undefined }));
+  it('falls back type to "node" and defaults the snippet', () => {
+    const hit = toSearchHit(node({ types: [], snippet: undefined }));
     expect(hit.type).toBe('node');
     expect(hit.snippet).toBe('');
-    expect(hit.score).toBe(0);
   });
 });
 
 describe('parseSnippet', () => {
+  it('shows a link as it reads in a note, also one the snippet is cut in', () => {
+    expect(parseSnippet('…Garden]] asks [[Mill Road|the shop]] and [[Harbor <mark>Pine</mark>]], see ![[Plan')).toEqual([
+      { text: '…Garden asks the shop and Harbor ', mark: false },
+      { text: 'Pine', mark: true },
+      { text: ', see Plan', mark: false },
+    ]);
+  });
   it('returns one plain segment when there is no mark', () => {
     expect(parseSnippet('hello world')).toEqual([{ text: 'hello world', mark: false }]);
   });
@@ -79,7 +85,7 @@ describe('searchVault', () => {
     }));
     const res = await searchVault({ queryNodes }, 'q', 'hybrid', 20);
     expect(queryNodes).toHaveBeenCalledWith({ query: 'q', search_mode: 'hybrid', limit: 20 });
-    expect(res).toEqual({ ok: true, hits: [{ file_path: 'a.md', title: 'Hit', type: 'note', snippet: '', score: 2 }] });
+    expect(res).toEqual({ ok: true, hits: [{ file_path: 'a.md', title: 'Hit', type: 'note', snippet: '' }] });
   });
   it('surfaces an engine error envelope as ok:false', async () => {
     const queryNodes = vi.fn(async () => ({ ok: false as const, error: { code: 'X', message: 'nope' }, warnings: [] }));

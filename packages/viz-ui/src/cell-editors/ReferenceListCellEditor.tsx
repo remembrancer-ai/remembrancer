@@ -7,6 +7,8 @@ export interface ReferenceListCellEditorProps {
   /** The cell's links, as stored. */
   values: readonly string[];
   field: SchemaField;
+  /** The node to list first, before anything is typed. */
+  offer?: RefCandidate;
   /** A change is in flight: further picks and removals are ignored. */
   busy?: boolean;
   onAdd: (candidate: RefCandidate) => void;
@@ -23,7 +25,7 @@ export interface ReferenceListCellEditorProps {
  * target by node id. The editor stays open between changes; Escape or a click
  * outside closes it.
  */
-export function ReferenceListCellEditor({ values, field, busy = false, onAdd, onRemove, onClose }: ReferenceListCellEditorProps) {
+export function ReferenceListCellEditor({ values, field, offer, busy = false, onAdd, onRemove, onClose }: ReferenceListCellEditorProps) {
   const ref = useRef<HTMLDivElement>(null);
   useDismissOnOutside(ref, true, onClose);
 
@@ -54,6 +56,7 @@ export function ReferenceListCellEditor({ values, field, busy = false, onAdd, on
       <ReferenceAutocomplete
         key={values.join("\u0000")}
         field={field}
+        offer={offer}
         requireCandidate
         onPick={(result) => {
           if (result.kind === "candidate" && !busy) onAdd(result.candidate);

@@ -392,7 +392,7 @@ export function showUndone({ db, recorder }: Pick<CheckDeps, 'db' | 'recorder'>,
   // An undo sent again tells what it did the first time, which may be on the list already.
   const undone = all.filter(one => one.undone && !shown(one));
   if (undone.length === 0) return;
-  pairsUnchecked(db, undone.map(({ memory_id }) => memory_id));
+  pairsUnchecked(db, undone.map(({ memory_id, run }) => ({ memory_id, since: run === null ? undefined : checkRun(db, run)?.started_at })));
   for (const ref of new Set(undone.flatMap(({ run }) => run ?? []))) {
     const items = new Map((checkRun(db, ref)?.items ?? []).map(item => [item.result.memory_id, item]));
     updateCheckItems(db, ref, new Map(undone.flatMap(({ memory_id, run }): Array<[number, CheckItem]> => {

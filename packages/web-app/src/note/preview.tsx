@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PreviewRef } from '@vault/viz-ui';
+import { chips } from '../lib/chips.js';
 import { setCurrentNote } from '../lib/current-note.js';
 import { useTool } from '../lib/data.js';
 import { href } from '../lib/router.js';
@@ -9,7 +10,8 @@ import { Icon } from '../ui/icon.js';
 import { Button, ButtonLink, Loading, Section, Trouble } from '../ui/parts.js';
 import { DeleteNote, RenameNote } from './dialogs.js';
 import { useNote, type FullNote } from './note.js';
-import { Kinds, Links, Memories, Properties, type OpenRef } from './panels.js';
+import { Links } from './links.js';
+import { Kinds, Memories, Properties, type OpenRef } from './panels.js';
 
 interface Validation { valid: boolean; issues?: Array<{ field?: string; code?: string; message?: string }> }
 
@@ -25,7 +27,8 @@ export function Validity({ note }: { note: FullNote }) {
 
 /** One note beside a view: its fields to change, what it is linked to, and the way to the whole note. */
 export function NotePreview({ target, onOpen, onClose }: { target: PreviewRef; onOpen: OpenRef; onClose: () => void }) {
-  const read = useNote('nodeId' in target ? { node_id: target.nodeId } : { title: target.title });
+  const asked = chips.opens(target);
+  const read = useNote('nodeId' in asked ? { node_id: asked.nodeId } : { title: asked.title });
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null);
   const note = read.data;
   useEffect(() => {

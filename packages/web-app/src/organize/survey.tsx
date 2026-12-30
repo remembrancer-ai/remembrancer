@@ -9,6 +9,7 @@ import { schemaTrouble } from '../schema/schema.js';
 import { TypeForm } from '../schema/type-dialogs.js';
 import { Link } from '../ui/link.js';
 import { Button, Dialog, Pager, Quiet, Row, Shown } from '../ui/parts.js';
+import { byName, none, Pick } from '../ui/pick.js';
 import { changeAll, failedWords } from './bulk.js';
 
 interface NoteRef { id: string; title: string; path: string }
@@ -83,7 +84,8 @@ export function SurveyUntyped() {
               <tr key={group.group}>
                 <td><button type="button" className="wa-link" onClick={() => setShown(group)}>{group.samples.slice(0, 3).map((note) => note.title).join(', ')}{group.notes > 3 && '…'}</button></td>
                 <td className="wa-dim">{sharedWords(group.shared) || '—'}</td><td className="is-num">{count(group.notes)}</td>
-                <td><select className="wa-select" aria-label={`Type for ${group.samples[0]?.title ?? 'this group'}`} value={given[group.group] ?? ''} onChange={(event) => { if (event.target.value === NEW) setMaking(group.group); else setGiven({ ...given, [group.group]: event.target.value }); }}><option value="">No change</option>{types.map((row) => <option key={row.name}>{row.name}</option>)}<option value={NEW}>A new type…</option></select></td>
+                <td><Pick label={`Type for ${group.samples[0]?.title ?? 'this group'}`} value={given[group.group] ?? ''} onChange={(type) => { if (type === NEW) setMaking(group.group); else setGiven({ ...given, [group.group]: type }); }}
+                  options={[none('No change'), ...byName(types.map((row) => row.name)), { value: NEW, label: 'A new type…' }]} /></td>
               </tr>
             ))}
           </tbody></table></div>

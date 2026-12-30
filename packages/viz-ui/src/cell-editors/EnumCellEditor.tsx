@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { CellEditorProps } from "./types.js";
 import { StatusPill } from "../StatusPill.js";
 import { useDismissOnOutside } from "../use-dismiss-on-outside.js";
-import { useFloatingMenu } from "../use-floating-menu.js";
+import { useFloatingMenu } from "@vault/chat-ui/select";
 import { useStatusScale } from "../viz-client-context.js";
 import { isStatus } from "../viz-state.js";
 

@@ -5,7 +5,7 @@ import { HomeRefreshNotSentError, makeClient, type HomeRefreshApi } from '@vault
 import {
   ProvenanceInspector,
   VizClientProvider,
-  HomeRefresh, WikiRebuild, DossierBuild,
+  HomeRefresh, PageRebuildNotice, WikiRebuild, DossierBuild,
   type HomeRefreshResume,
   type ImpactCandidate,
   type InspectorTarget,
@@ -52,7 +52,7 @@ export class ProvenanceView extends ItemView {
   private expectedNamespace: string | undefined;
   /** Changed to open "Pages built from this note" and bring it into view. */
   private focusImpact = 0;
-  /** Changed to read the wiki's Curator status again, as after a rebuild dialog closes. */
+  /** Changed to read the page and its wiki again, as after a rebuild dialog closes. */
   private statusKey = 0;
   /** The open rebuild dialog, if any. */
   private modal: RebuildModal | null = null;
@@ -60,10 +60,14 @@ export class ProvenanceView extends ItemView {
   private hasImpactTool = false;
   private refreshResume: (HomeRefreshResume & { curator_endpoint: string }) | null = null;
   private refreshPersistence: Promise<void> = Promise.resolve();
-  private refreshPanel: { outputId?: string; namespace: string } | null = null;
+  /** The page rebuild dialog. `resume` is the saved rebuild it was opened on: the dialog keeps showing it
+   *  once it has ended and is no longer saved. */
+  private refreshPanel: { outputId?: string; namespace: string; resume?: NonNullable<ProvenanceView['refreshResume']> } | null = null;
   private refreshClient: ReturnType<typeof makeHomeRefreshClient> | null = null;
   private refreshApi: HomeRefreshApi | null = null;
   private refreshApiPanel: ProvenanceView['refreshPanel'] = null;
+  /** Reads how the saved rebuild stands, for the notice above the panel (#85). */
+  private noticeClient: ReturnType<typeof makeHomeRefreshClient> | null = null;
   private wikiRebuildPanel: { project: string } | null = null;
   private wikiRebuildClient: ReturnType<typeof makeWikiRebuildClient> | null = null;
   private wikiRebuildClientPanel: ProvenanceView['wikiRebuildPanel'] = null;
@@ -103,7 +107,9 @@ export class ProvenanceView extends ItemView {
       && typeof saved.vault_namespace === 'string' && saved.vault_namespace.length > 0 && typeof saved.curator_endpoint === 'string') {
       try {
         this.refreshResume = { request_id: saved.request_id, vault_namespace: saved.vault_namespace,
-          curator_endpoint: normalizedCuratorEndpoint(saved.curator_endpoint) };
+          curator_endpoint: normalizedCuratorEndpoint(saved.curator_endpoint),
+          ...('title' in saved && typeof saved.title === 'string' ? { title: saved.title } : {}),
+          ...('node_id' in saved && typeof saved.node_id === 'string' ? { node_id: saved.node_id } : {}) };
       } catch { /* Reject invalid persisted connection identity. */ }
     }
     this.draw();
@@ -253,6 +259,7 @@ export class ProvenanceView extends ItemView {
     this.refreshClient = null;
     this.refreshApi = null;
     this.refreshPanel = null;
+    this.closeNoticeClient();
     this.selection++;
     this.conn = null;
     this.connecting = null;
@@ -338,7 +345,8 @@ export class ProvenanceView extends ItemView {
     this.refreshClient = null;
     this.refreshApi = null;
     this.refreshPanel = null;
-    // The rebuild client holds the old endpoint and token, so it must not outlive them.
+    // The rebuild clients hold the old endpoint and token, so they must not outlive them.
+    this.closeNoticeClient();
     void this.wikiRebuildClient?.close();
     this.wikiRebuildClient = null;
     this.wikiRebuildPanel = null;
@@ -360,6 +368,38 @@ export class ProvenanceView extends ItemView {
       if (!this.closed) await this.ensureConnection().catch(() => {});
     })();
   }
+  private closeNoticeClient(): void {
+    void this.noticeClient?.close();
+    this.noticeClient = null;
+  }
+  /** A saved rebuild can be read or sent only on the connections it started with: the same Curator, and an
+   *  Engine that serves the same vault. Settings can change while the Engine answers, so they are looked at
+   *  again then: a client made after that would send the new token to the old Curator. */
+  private async sameConnections(conn: EngineConnection, generation: number, endpoint: string, namespace: string): Promise<void> {
+    const unchanged = (): void => {
+      if (this.closed || this.generation !== generation || this.conn !== conn
+        || normalizedCuratorEndpoint(this.plugin.settings.curatorUrl) !== normalizedCuratorEndpoint(endpoint))
+        throw Error('Restore the original refresh connection.');
+    };
+    unchanged();
+    const status = await makeClient(conn.call).inspectProvenance({ select: 'status' });
+    unchanged();
+    if (!status.ok || status.data.select !== 'status' || status.data.vault_namespace !== namespace)
+      throw Error('Refresh vault identity changed.');
+  }
+  /** Forget the saved rebuild, but never a newer one. */
+  private forgetRebuild(requestId: string | undefined): boolean {
+    if (!requestId || this.refreshResume?.request_id !== requestId) return false;
+    this.refreshResume = null;
+    this.closeNoticeClient();
+    return true;
+  }
+  /** Save the view's state with the layout, unless the leaf has been closed or replaced. */
+  private async saveRebuild(generation: number): Promise<void> {
+    if (!this.closed && this.generation === generation)
+      await this.leaf.setViewState({ type: VIEW_TYPE_PROVENANCE, state: this.getState() });
+    await this.app.workspace.requestSaveLayout().run();
+  }
   private draw(): void {
     if (!this.root || this.closed) return;
     const conn = this.conn;
@@ -371,6 +411,7 @@ export class ProvenanceView extends ItemView {
         createElement(
           'section',
           { className: 'vp-inspector', 'aria-label': 'Wiki panel' },
+          createElement('div', { className: 'vp-nav' }, createElement('h3', { className: 'vp-name' }, 'Wiki')),
           createElement(
             'div',
             { className: 'vp-empty' },
@@ -487,18 +528,14 @@ export class ProvenanceView extends ItemView {
     }
     let refresh = null;
     if (panel) {
-      const endpoint = !panel.outputId && this.refreshResume ? this.refreshResume.curator_endpoint : this.plugin.settings.curatorUrl;
+      const endpoint = panel.resume?.curator_endpoint ?? this.plugin.settings.curatorUrl;
       if (!this.refreshApi) {
         this.refreshClient = makeHomeRefreshClient({ endpoint, token: this.plugin.settings.curatorToken });
         const raw = this.refreshClient.api;
         const check = async () => {
-          if (this.closed || this.generation !== generation || this.conn !== conn || this.refreshPanel !== panel
-            || normalizedCuratorEndpoint(this.plugin.settings.curatorUrl) !== normalizedCuratorEndpoint(endpoint))
-            throw Error('Restore the original refresh connection.');
-          const status = await makeClient(conn.call).inspectProvenance({ select: 'status' });
           if (this.refreshPanel !== panel) throw Error('Refresh panel changed.');
-          if (!status.ok || status.data.select !== 'status' || status.data.vault_namespace !== panel.namespace)
-            throw Error('Refresh vault identity changed.');
+          await this.sameConnections(conn, generation, endpoint, panel.namespace);
+          if (this.refreshPanel !== panel) throw Error('Refresh panel changed.');
         };
         this.refreshApi = {
           preview: async id => { await check(); return raw.preview(id); },
@@ -511,23 +548,19 @@ export class ProvenanceView extends ItemView {
       }
       refresh = createElement(HomeRefresh, { key: `${generation}:${selection}:${panel.outputId ?? 'resume'}`,
         api: this.refreshApi, outputRevisionId: panel.outputId, expectedNamespace: panel.namespace,
-        resume: panel.outputId ? undefined : this.refreshResume ?? undefined,
+        resume: panel.resume,
         onPersist: (resume, expectedRequestId) => {
           const saving = this.refreshPersistence.then(async () => {
             if (!resume) {
               // Old panels may finish saving after closure/replacement. Clear only
-              // their own unsent/rejected identity, never a newer panel's request.
-              if (!expectedRequestId || this.refreshResume?.request_id !== expectedRequestId) return;
-              this.refreshResume = null;
+              // their own unsent, rejected or ended identity, never a newer panel's request.
+              if (!this.forgetRebuild(expectedRequestId)) return;
             } else {
               if (this.closed || this.generation !== generation || this.refreshPanel !== panel)
                 throw Error('Refresh view changed.');
               this.refreshResume = { ...resume, curator_endpoint: normalizedCuratorEndpoint(endpoint) };
             }
-            // Do not restore a leaf that has already been closed/replaced.
-            if (!this.closed && this.generation === generation)
-              await this.leaf.setViewState({ type: VIEW_TYPE_PROVENANCE, state: this.getState() });
-            await this.app.workspace.requestSaveLayout().run();
+            await this.saveRebuild(generation);
           });
           this.refreshPersistence = saving.catch(() => {});
           return saving;
@@ -573,19 +606,32 @@ export class ProvenanceView extends ItemView {
         onOpenPage: title => { closeDossier(); this.plugin.openNoteTitled?.(title, this.shownPath ?? ''); },
       });
     }
-    // A page rebuild saved in the view's state, from before a reload or a closed dialog: offer its status.
-    const resume = !panel && this.refreshResume
-      ? createElement('div', { className: 'vp-banner', role: 'status' },
-        createElement('span', null, 'A page is being rebuilt.'),
-        createElement('button', { onClick: () => {
+    // A page rebuild saved in the view's state, from before a reload or a closed dialog: say how it stands.
+    const saved = panel ? null : this.refreshResume;
+    const notice = saved
+      ? createElement(PageRebuildNotice, { key: `${generation}:${saved.request_id}`, resume: saved,
+        readStatus: async id => {
+          await this.sameConnections(conn, generation, saved.curator_endpoint, saved.vault_namespace);
+          this.noticeClient ??= makeHomeRefreshClient({ endpoint: saved.curator_endpoint, token: this.plugin.settings.curatorToken });
+          return this.noticeClient.api.status(id);
+        },
+        onShow: () => {
           this.returnFocus = this.contentEl.ownerDocument.activeElement as HTMLElement | null;
           this.wikiRebuildPanel = null;
           this.dossierPanel = null;
-          this.refreshPanel = { namespace: this.refreshResume!.vault_namespace }; this.draw();
-        } }, 'Show status'))
+          this.refreshPanel = { namespace: saved.vault_namespace, resume: saved }; this.draw();
+        },
+        onOpenPage: id => onOpenNode(id),
+        onForget: id => {
+          if (!this.forgetRebuild(id)) return;
+          this.draw();
+          this.refreshPersistence = this.refreshPersistence.then(() => this.saveRebuild(generation)).catch(() => {});
+        },
+        onEnded: () => { this.statusKey += 1; this.draw(); },
+      })
       : null;
     this.root.render(
-      createElement(VizClientProvider, { call: conn.call, children: createElement('div', null, resume, content) }),
+      createElement(VizClientProvider, { call: conn.call, children: createElement('div', null, notice, content) }),
     );
     this.syncModal(refresh ?? wikiRebuild ?? dossierBuild);
   }
@@ -638,6 +684,7 @@ export class ProvenanceView extends ItemView {
     this.root?.unmount();
     this.root = null;
     this.refreshPanel = null;
+    this.closeNoticeClient();
     await this.refreshClient?.close();
     this.refreshClient = null;
     this.wikiRebuildPanel = null;

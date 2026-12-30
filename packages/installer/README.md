@@ -789,9 +789,6 @@ sh scripts/check-install.sh <that folder>             # only on a computer to th
 
 ### Publishing a release
 
-No release is published yet, so the one-line command and `update` find nothing to download yet
-(#534).
-
 The `release` workflow (`.github/workflows/release.yml`) is started by hand in the public
 repository. It makes the downloads, installs, updates and uninstalls each one on a fresh Linux and a
 fresh Mac runner, and with **draft** ticked puts them in a draft release. To publish one:

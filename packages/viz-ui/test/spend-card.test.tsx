@@ -5,6 +5,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { VizClientProvider } from '../src/viz-client-context.js';
 import { SpendCard, resolveSpendRange } from '../src/SpendCard.js';
 import type { SpendCardSpec } from '../src/board-card-spec.js';
+import { choose } from '../../chat-ui/test/choose.js';
 
 const env = (data: unknown, warnings: unknown[] = []): CallToolResult => ({
   content: [{ type: 'text', text: JSON.stringify({ ok: true, data, warnings }) }],
@@ -171,7 +172,7 @@ describe('SpendCard (#281)', () => {
     const onSpecChange = vi.fn();
     renderSpend(SPEC, engine(), onSpecChange);
     await waitFor(() => expect(screen.getByText('$3.50')).toBeTruthy());
-    fireEvent.change(screen.getByLabelText('date range'), { target: { value: '30d' } });
+    choose(screen.getByLabelText('date range'), '30d');
     expect(onSpecChange).toHaveBeenCalledWith({ ...SPEC, range: '30d' });
   });
 

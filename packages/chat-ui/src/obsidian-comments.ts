@@ -71,20 +71,26 @@ function masked(text: string, spans: readonly Span[]): string {
 const sameSpans = (a: readonly Span[], b: readonly Span[]): boolean =>
   a.length === b.length && a.every((span, i) => span.start === b[i]!.start && span.end === b[i]!.end);
 
-export function withoutComments(text: string): string {
-  if (!text.includes('<!--') && !text.includes('%%')) return text;
-  let spans = commentSpans(text, codeRanges(text));
+/** Where a text's comments are. `codeIn` says where a text's code is: an editor, which parses at every
+ *  letter typed, gives its own answer (#1055). */
+export function commentsIn(text: string, codeIn: (text: string) => ReadonlyArray<{ start: number; end: number }> = codeRanges): ReadonlyArray<{ start: number; end: number }> {
+  if (!text.includes('<!--') && !text.includes('%%')) return [];
+  let spans = commentSpans(text, codeIn(text));
   // The parser knows HTML comments, not Obsidian's: a backtick inside a %% comment can pair with one
   // outside it and make code of what follows. So parse again with the %% comments blanked, until the
   // comments found no longer move (Codex, #819).
   for (let pass = 0; pass < 3 && spans.some(span => span.percent); pass++) {
-    const again = commentSpans(text, codeRanges(masked(text, spans.filter(span => span.percent))));
+    const again = commentSpans(text, codeIn(masked(text, spans.filter(span => span.percent))));
     if (sameSpans(again, spans)) break;
     spans = again;
   }
+  return spans;
+}
+
+export function withoutComments(text: string): string {
   let out = '';
   let at = 0;
-  for (const span of spans) {
+  for (const span of commentsIn(text)) {
     out += text.slice(at, span.start) + text.slice(span.start, span.end).replace(/[^\r\n]/g, '');
     at = span.end;
   }

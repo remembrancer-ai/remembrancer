@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useTool } from '../lib/data.js';
 import { count, counted, dayText, factDay } from '../lib/format.js';
 import { usePhone } from '../lib/phone.js';
@@ -13,14 +13,28 @@ import { CATEGORIES, marks, sourceText, useSubjectKinds, type Memory } from '../
 import { TidyUp } from '../memory/tidy-up.js';
 import { Icon } from '../ui/icon.js';
 import { Link } from '../ui/link.js';
+import { DayBox } from '../ui/day-box.js';
 import { NotePicker } from '../ui/note-picker.js';
 import { Head } from '../ui/head.js';
 import { Button, FilterChip, Item, Pill, Popover, Shown, Tabs } from '../ui/parts.js';
+import { none, Pick } from '../ui/pick.js';
 
 type Tab = 'all' | 'tidy-up';
 const TABS = [{ id: 'all', label: 'Memories', icon: 'layers' }, { id: 'tidy-up', label: 'Tidy up', icon: 'sparkles' }] as const;
 const PAGE = 50;
 const FROM = ['owner', 'chat', 'curator', 'claude'];
+
+/** The dates a list can be held to, each kept in the address as `from..to`, with either side left empty. */
+const RANGES = [
+  { key: 'became', name: 'Became true', from: 'became_true_from', to: 'became_true_to' },
+  { key: 'recorded', name: 'Recorded', from: 'recorded_from', to: 'recorded_to' },
+  { key: 'ended', name: 'Ended', from: 'ended_from', to: 'ended_to' },
+] as const;
+
+function daysOf(value: string | null): { from: string; to: string } {
+  const [from = '', to = ''] = (value ?? '').split('..');
+  return { from, to };
+}
 
 /** The address keeps what is shown, so a list can be linked to and comes back as it was left. */
 export function listArgs(query: URLSearchParams): Record<string, unknown> {
@@ -32,16 +46,24 @@ export function listArgs(query: URLSearchParams): Record<string, unknown> {
     ...(query.get('kind') ? { category: query.get('kind') } : {}),
     ...(query.get('from') ? { source: query.get('from') } : {}),
     // What the owner said, where a newer source disagrees and they have not said which holds.
-    ...(query.get('ask') && !day ? { owner_word: 'open' } : {}),
-    ...(query.get('always') && !day ? { always_show: true } : {}),
-    // Up to the end of that day where the reader is: what was noted that evening was known then.
-    ...(day ? { as_of: new Date(`${day}T23:59:59.999`).toISOString() } : query.get('all') ? { include_superseded: true } : {}),
+    ...(query.get('ask') ? { owner_word: 'open' } : {}),
+    ...(query.get('always') ? { always_show: true } : {}),
+    ...(day ? { true_on: day } : {}),
+    ...Object.fromEntries(RANGES.flatMap(({ key, from, to }) => { const days = daysOf(query.get(key)); return [[from, days.from], [to, days.to]].filter(([, one]) => one); })),
+    ...(query.get('over') ? { ended: true } : {}),
+    ...(query.get('all') ? { include_superseded: true } : {}),
   };
 }
 
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The filters that are on, as the address has them and `listArgs` reads them: a past day leaves the last three out. */
+function rangeText(name: string, { from, to }: { from: string; to: string }): string {
+  if (!to) return `${name} ${dayText(from)} or later`;
+  if (!from) return `${name} ${dayText(to)} or earlier`;
+  return from === to ? `${name} on ${dayText(from)}` : `${name} ${dayText(from)} to ${dayText(to)}`;
+}
+
+/** The filters that are on, as the address has them and `listArgs` reads them. */
 export function filtersOn(query: URLSearchParams, about?: string): Array<{ key: string; text: string }> {
   const on = (key: string): string | null => query.get(key);
   const day = on('on');
@@ -50,16 +72,19 @@ export function filtersOn(query: URLSearchParams, about?: string): Array<{ key: 
     ...(on('kind') ? [{ key: 'kind', text: capital(on('kind')!) }] : []),
     ...(on('from') ? [{ key: 'from', text: `From ${on('from') === 'owner' ? 'you' : on('from') === 'chat' ? 'chats' : sourceText(on('from')!)}` }] : []),
     ...(day ? [{ key: 'on', text: `True on ${dayText(day)}` }] : []),
+    ...RANGES.flatMap(({ key, name }) => { const days = daysOf(on(key)); return days.from || days.to ? [{ key, text: rangeText(name, days) }] : []; }),
     ...(on('q')?.trim() && on('by') === 'text' ? [{ key: 'by', text: 'Exact words' }] : []),
-    ...(!day && on('ask') ? [{ key: 'ask', text: 'Needs your answer' }] : []),
-    ...(!day && on('always') ? [{ key: 'always', text: 'Always shown' }] : []),
-    ...(!day && on('all') ? [{ key: 'all', text: 'With replaced and retired' }] : []),
+    ...(on('ask') ? [{ key: 'ask', text: 'Needs your answer' }] : []),
+    ...(on('always') ? [{ key: 'always', text: 'Always shown' }] : []),
+    ...(on('over') ? [{ key: 'over', text: 'Only ended facts' }] : []),
+    ...(on('all') ? [{ key: 'all', text: 'With replaced and retired' }] : []),
   ];
 }
 
 const TICKS = [
   { key: 'ask', name: 'Needs your answer', note: 'Memories with a question for you' },
   { key: 'always', name: 'Always shown', note: 'Memories every chat sees' },
+  { key: 'over', name: 'Only ended facts', note: 'Facts that used to be true' },
   { key: 'all', name: 'Include replaced and retired', note: '' },
 ];
 
@@ -83,27 +108,31 @@ function List() {
   const read = useTool<{ memories: Memory[]; total: number }>(engine, 'list-memories', { ...listArgs(query), limit });
   const id = Number(query.get('id')) || null;
   const show = (memory: number | null): void => go(href('memory', { ...Object.fromEntries(query), id: memory === null ? undefined : String(memory) }), { replace: id !== null });
-  const day = query.get('on') ?? '';
   const on = filtersOn(query, aboutTitle);
   const phone = usePhone();
   return (
     <div className="wa-split">
-      <div className="is-body">
+      <div className="is-body" data-list>
         <div className="wa-bar">
           <label className="wa-bar-search"><Icon name="search" /><input className="wa-input" type="search" aria-label="Search memories" placeholder="Search memories" value={typed} onChange={(event) => setTyped(event.target.value)} /></label>
           <Popover button="Filter" label="Filter memories" icon="filter" badge={on.length}>{(close) => (
             <>
               <div className="wa-filters">
                 <span>About</span><Button look="outline" caret onClick={() => { close(); setPicking(true); }}>{about ? aboutTitle ?? 'A node' : 'Any person or project'}</Button>
-                <label htmlFor="memory-kind">Category</label><select id="memory-kind" className="wa-select" value={query.get('kind') ?? ''} onChange={(event) => change({ kind: event.target.value || undefined })}><option value="">Any category</option>{CATEGORIES.map((name) => <option key={name} value={name}>{capital(name)}</option>)}</select>
-                <label htmlFor="memory-from">Source</label><select id="memory-from" className="wa-select" value={query.get('from') ?? ''} onChange={(event) => change({ from: event.target.value || undefined })}><option value="">Any source</option>{FROM.map((name) => <option key={name} value={name}>{sourceText(name)}</option>)}</select>
-                <label htmlFor="memory-on">True on</label><input id="memory-on" className="wa-input" type="date" value={day} onChange={(event) => change({ on: event.target.value || undefined })} />
+                <label htmlFor="memory-kind">Category</label><Pick id="memory-kind" label="Category" value={query.get('kind') ?? ''} onChange={(kind) => change({ kind: kind || undefined })} options={[none('Any category'), ...CATEGORIES.map((name) => ({ value: name, label: capital(name) }))]} />
+                <label htmlFor="memory-from">Source</label><Pick id="memory-from" label="Source" value={query.get('from') ?? ''} onChange={(from) => change({ from: from || undefined })} options={[none('Any source'), ...FROM.map((name) => ({ value: name, label: sourceText(name) }))]} />
+                <label htmlFor="memory-on">True on</label><DayBox id="memory-on" clears value={query.get('on') ?? ''} onChange={(day) => change({ on: day || undefined })} />
+                {RANGES.map(({ key, name }) => {
+                  const { from, to } = daysOf(query.get(key));
+                  const set = (days: { from: string; to: string }): void => change({ [key]: days.from || days.to ? `${days.from}..${days.to}` : undefined });
+                  return <Fragment key={key}><span>{name}</span><div className="wa-days"><DayBox aria-label={`${name} from`} clears value={from} max={to || undefined} onChange={(day) => set({ from: day, to })} /><span>to</span><DayBox aria-label={`${name} to`} clears value={to} min={from || undefined} onChange={(day) => set({ from, to: day })} /></div></Fragment>;
+                })}
                 <span>Search by</span><Tabs label="Search by" value={query.get('by') === 'text' ? 'text' : 'meaning'} onChange={(by) => change({ by: by === 'text' ? by : undefined })} tabs={[{ id: 'meaning', label: 'Meaning' }, { id: 'text', label: 'Exact words' }]} />
               </div>
               <div className="wa-filter-ticks">{TICKS.map(({ key, name, note }) => (
-                <label key={key} className="wa-check"><input type="checkbox" disabled={day !== ''} checked={day === '' && query.get(key) === '1'} onChange={(event) => change({ [key]: event.target.checked ? '1' : undefined })} /><span>{name}{note && <span className="wa-note">{note}</span>}</span></label>
+                <label key={key} className="wa-check"><input type="checkbox" checked={query.get(key) === '1'} onChange={(event) => change({ [key]: event.target.checked ? '1' : undefined })} /><span>{name}{note && <span className="wa-note">{note}</span>}</span></label>
               ))}</div>
-              <div className="wa-filter-foot"><Button disabled={on.length === 0} onClick={() => change({ about: undefined, kind: undefined, from: undefined, on: undefined, by: undefined, ask: undefined, always: undefined, all: undefined })}>Clear all</Button><Button look={phone ? 'primary' : 'outline'} onClick={close}>{phone && read.data ? `Show ${counted(read.data.total, 'memory', 'memories')}` : 'Done'}</Button></div>
+              <div className="wa-filter-foot"><Button disabled={on.length === 0} onClick={() => change({ about: undefined, kind: undefined, from: undefined, on: undefined, became: undefined, recorded: undefined, ended: undefined, by: undefined, ask: undefined, always: undefined, over: undefined, all: undefined })}>Clear all</Button><Button look={phone ? 'primary' : 'outline'} onClick={close}>{phone && read.data ? `Show ${counted(read.data.total, 'memory', 'memories')}` : 'Done'}</Button></div>
             </>
           )}</Popover>
           {!phone && on.map(({ key, text }) => <FilterChip key={key} onRemove={() => change({ [key]: undefined })}>{text}</FilterChip>)}
@@ -117,7 +146,7 @@ function List() {
                 <span>{[(memory.subjects ?? []).map((entry) => entry.title ?? entry.name).join(', '), factDay(memory.valid_at ?? memory.created_at), ...said.filter((mark) => !mark.tone).map((mark) => mark.text.toLowerCase())].filter(Boolean).join(' · ')}</span></Item>;
             }) : <div className="wa-scroll-x"><table className="wa-table is-rows"><thead><tr><th>Memory</th><th>About</th><th>True from</th><th>Source</th></tr></thead><tbody>
               {data.memories.map((memory) => (
-                <tr key={memory.id} className={memory.id === id ? 'is-on' : ''} onClick={() => show(memory.id)}>
+                <tr key={memory.id} data-row-id={memory.id} className={memory.id === id ? 'is-on' : ''} onClick={() => show(memory.id)}>
                   <td><div className="wa-memory"><button type="button" className="wa-plain" onClick={(event) => { event.stopPropagation(); show(memory.id); }}>{memory.content}</button>{marks(memory).map((mark) => <Pill key={mark.text} tone={mark.tone}>{mark.text}</Pill>)}</div></td>
                   <td className="wa-dim">{(memory.subjects ?? []).length === 0 ? '—' : (memory.subjects ?? []).map((entry, i) => <span key={`${entry.node_id}:${entry.name}`}>{i > 0 && ', '}{entry.node_id ? <Link className="wa-link" to={noteHref({ nodeId: entry.node_id })} onClick={(event) => event.stopPropagation()}>{entry.title ?? entry.name}</Link> : entry.name}</span>)}</td>
                   <td className="wa-dim is-short">{factDay(memory.valid_at ?? memory.created_at)}</td><td className="wa-dim is-short">{sourceText(memory.source)}</td>

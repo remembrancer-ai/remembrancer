@@ -1,8 +1,8 @@
 import { useContext, useState } from 'react';
-import { todayKey } from '@vault/viz-ui';
+import { namedFields, todayKey } from '@vault/viz-ui';
 import { allNodes, useRead, useTool } from '../lib/data.js';
-import { ChangeLine, isJournal } from '../lib/changes.js';
-import { ago, count, counted, dayText, money, timeText } from '../lib/format.js';
+import { byAndWhen, ChangeLine, isJournal } from '../lib/changes.js';
+import { count, counted, dayText, money, timeText } from '../lib/format.js';
 import { usePhone } from '../lib/phone.js';
 import { href } from '../lib/router.js';
 import { curator, engine } from '../lib/server.js';
@@ -32,7 +32,7 @@ function Due() {
   const phone = usePhone();
   const [whole, setWhole] = useState<readonly string[]>([]);
   const most = phone ? DUE_LISTED_ON_A_PHONE : DUE_LISTED;
-  const { taskType, dueField, taskStatusField, taskBlockedStatuses, taskActiveStatuses } = vault;
+  const { taskType, dueField, priorityField, taskStatusField, taskBlockedStatuses, taskActiveStatuses } = vault;
   const projectField = vault.taskProjectField ?? 'project';
   const today = todayKey(timeZone);
   const tomorrow = dayAfter(today);
@@ -41,12 +41,14 @@ function Due() {
     types: [taskType], fields: { [dueField]: { lte: '$today+7d' }, ...(taskStatusField ? { [taskStatusField]: { one_of: open } } : {}) },
     include_fields: [dueField, projectField, ...(taskStatusField ? [taskStatusField] : [])],
   } : null;
-  // The Engine can't sort by a field, so the most overdue can be on any page of the answer.
+  // The very query of this card, so that Explore finds as many as it lists.
+  const table = query && { kind: 'table', title: '', query: { types: query.types, fields: query.fields, sort_by: dueField, sort_order: 'asc', limit: 50 },
+    column_sort: { field: dueField, order: 'asc' }, display_fields: namedFields(taskStatusField, priorityField, dueField, projectField) };
   const due = useRead(query && `due:${JSON.stringify(query)}`, () => allNodes(query!));
   const tone = (status: string): Tone => (taskBlockedStatuses.includes(status) ? 'blocked' : status !== taskActiveStatuses[0] && taskActiveStatuses.includes(status) ? 'progress' : 'todo');
   const groupOf = (day: string): string => (day < today ? 'Overdue' : day === today ? 'Today' : day === tomorrow ? 'Tomorrow' : 'Next 7 days');
   return (
-    <Card title="Due" icon="calendar" className="is-due" actions={taskType && !phone ? <ButtonLink to={href('explore', { type: taskType })}>Open in Explore</ButtonLink> : undefined}>
+    <Card title="Due" icon="calendar" className="is-due" actions={table && !phone ? <ButtonLink to={href('explore', { view: JSON.stringify(table) })}>Open in Explore</ButtonLink> : undefined}>
       {taskType === null || dueField === null ? <Quiet>The vault map names no task type or due field, so there is nothing to list. Set them in Settings/Vault.md.</Quiet> : (
         <Shown read={due} empty={(data) => data.nodes.length === 0 && 'Nothing is due in the next seven days.'}>{(data) => {
           const tasks = data.nodes.map((task) => ({ ...task, day: plainField(task.fields?.[dueField]) })).sort((a, b) => a.day.localeCompare(b.day));
@@ -112,7 +114,7 @@ function Changes() {
     <Card title="Recent changes" icon="clock" actions={<ButtonLink to={href('activity')}>All activity</ButtonLink>}>
       <Shown read={history} empty={(data) => data.operations.every(isJournal) && 'No recent changes.'}>{(data) => (
         <>{data.operations.filter((operation) => !isJournal(operation)).slice(0, LISTED).map((operation) => (
-          <Row key={operation.operation_id} title={<ChangeLine operation={operation} />}><span className="wa-dim" title={timeText(operation.timestamp)}>{ago(operation.timestamp)}</span>
+          <Row key={operation.operation_id} title={<ChangeLine operation={operation} />} note={<span title={timeText(operation.timestamp)}>{byAndWhen(operation)}</span>}>
             {operation.status === 'active' ? <Button icon="undo" onClick={() => { undoPast([operation]).catch(sayTrouble); }}>Undo</Button> : <span className="wa-dim">{operation.status === 'undone' ? 'Undone' : 'Expired'}</span>}</Row>
         ))}</>
       )}</Shown>
@@ -135,7 +137,7 @@ export default function Home() {
   // Every home page, so a dossier counts too, as it does on the Wikis page.
   const wikis = useTool<{ total: number }>(engine, 'query-nodes', session.curator && vault.wikiType ? { types: [vault.wikiType], fields: { wiki_for: { exists: true }, wiki_parent: { exists: false } }, limit: 1 } : null);
   return (
-    <div className="wa-page wa-home">
+    <div className="wa-page wa-home" data-list>
       <Head title="Home" note={today}>{phone ? <Button icon="search" label="Find a node" onClick={find} /> : (
         <nav className="wa-facts" aria-label="Totals">
           {stats.data && <Link to={href('note')}><strong>{count(stats.data.node_count)}</strong> {stats.data.node_count === 1 ? 'node' : 'nodes'}</Link>}

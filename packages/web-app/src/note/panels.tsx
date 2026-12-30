@@ -6,9 +6,10 @@ import { href } from '../lib/router.js';
 import { engine } from '../lib/server.js';
 import { sayTrouble, wrote } from '../lib/toasts.js';
 import { Link } from '../ui/link.js';
-import { Button, Menu, Pill, Quiet, Row, Section } from '../ui/parts.js';
+import { Menu, Pill, Quiet, Row, Section } from '../ui/parts.js';
+import { useOffers } from './guesses.js';
 import { useVizTypeNames } from './types.js';
-import type { FullNote, LinkEnd } from './note.js';
+import type { FullNote } from './note.js';
 
 /** Where a link in a panel leads: beside a view it changes the preview, on a note's own page it goes to the other note. */
 export type OpenRef = (ref: PreviewRef) => void;
@@ -16,6 +17,7 @@ export type OpenRef = (ref: PreviewRef) => void;
 /** The note's fields, edited in place with the rules a board's cells use. */
 export function Properties({ note, reload, onOpen }: { note: FullNote; reload: () => void; onOpen: OpenRef }) {
   const client = useVizClient();
+  const offers = useOffers(note);
   const [schemas, setSchemas] = useState<ReadonlyMap<string, Schema>>(new Map());
   const typesKey = note.types.join('\n');
   useEffect(() => {
@@ -29,7 +31,7 @@ export function Properties({ note, reload, onOpen }: { note: FullNote; reload: (
   const fields = useMemo(() => editorFields(note.types, schemas, Object.keys(values)), [note.types, schemas, values]);
   const committed = (receipt?: CommitReceipt): void => wrote('Field saved.', receipt?.operation_id);
   if (fields.length === 0) return <Quiet>{note.types.length === 0 ? 'Add a type to get its fields.' : 'This type has no fields.'}</Quiet>;
-  return <NoteFields key={`${note.id}@${note.version}`} node={note} fields={fields} values={values} onCommitted={committed} onReload={reload} onOpenPreview={onOpen} />;
+  return <NoteFields key={`${note.id}@${note.version}`} node={note} fields={fields} values={values} offers={offers} onCommitted={committed} onReload={reload} onOpenPreview={onOpen} />;
 }
 
 /** The note's kinds, each with a menu, and one to add another. */
@@ -47,51 +49,6 @@ export function Kinds({ note }: { note: FullNote }) {
       ))}
       {others.length > 0 && <Menu button={note.types.length === 0 ? 'Give it a type' : undefined} icon="plus" label="Add a type" items={others.map((type) => ({ label: type, icon: 'tag' as const, run: () => change({ add_types: [type] }, `Now a ${type}.`) }))} />}
     </div>
-  );
-}
-
-interface Neighbour { id: string | null; title: string; relations: string[]; context: string }
-
-/** Links gathered by the note at the other end: one note linked three ways is one line. */
-export function neighbours(groups: Record<string, LinkEnd[]>, end: 'source' | 'target'): Neighbour[] {
-  const found = new Map<string, Neighbour>();
-  for (const [relation, links] of Object.entries(groups)) {
-    for (const link of links) {
-      const id = (end === 'source' ? link.source_id : link.target_id) ?? null;
-      const title = (end === 'source' ? link.source_title : link.target_title) ?? 'Untitled';
-      const key = id ?? `?${title}`;
-      const entry = found.get(key) ?? { id, title, relations: [], context: '' };
-      if (relation !== 'wiki-link' && !entry.relations.includes(relation)) entry.relations.push(relation);
-      if (relation === 'wiki-link' && !entry.context && link.context) entry.context = link.context;
-      found.set(key, entry);
-    }
-  }
-  return [...found.values()];
-}
-
-const SHOWN = 6;
-/** An embedded file, which no note stands for. */
-const FILE = /\.(?!md$)[a-z0-9]{2,5}$/i;
-
-function LinkList({ title, items, onOpen }: { title: string; items: Neighbour[]; onOpen: OpenRef }) {
-  const [all, setAll] = useState(false);
-  return (
-    <Section title={`${title} · ${items.length}`} actions={items.length > SHOWN && <Button onClick={() => setAll(!all)}>{all ? 'Fewer' : 'All'}</Button>}>
-      {items.length === 0 && <Quiet>None.</Quiet>}
-      {items.slice(0, all ? undefined : SHOWN).map((item) => (
-        <Row key={item.id ?? item.title} icon="file" title={item.id ? <button type="button" className="wa-link" onClick={() => onOpen({ nodeId: item.id! })}>{item.title}</button> : <span className="wa-dim">{item.title}{FILE.test(item.title) ? '' : ' · no node yet'}</span>}
-          note={item.relations.length > 0 ? item.relations.join(', ') : item.context.replace(/\[\[(?:[^\]|]*\|)?([^\]|]*)\]\]/g, '$1').slice(0, 140)} />
-      ))}
-    </Section>
-  );
-}
-
-export function Links({ note, onOpen }: { note: FullNote; onOpen: OpenRef }) {
-  return (
-    <>
-      <LinkList title="Linked from" items={neighbours(note.relationships.incoming, 'source')} onOpen={onOpen} />
-      <LinkList title="Links to" items={neighbours(note.relationships.outgoing, 'target')} onOpen={onOpen} />
-    </>
   );
 }
 

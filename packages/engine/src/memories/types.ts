@@ -1,3 +1,4 @@
+import type { MemoryDateFilters } from './date-filters.js';
 import type { MemorySubject, SubjectSetBy } from './subjects.js';
 import type { OpenQuestion, OwnerSays, OwnerWord } from './owner-word.js';
 import type { MemoryEvidence } from '../mcp/tools/memory-evidence.js';
@@ -287,7 +288,7 @@ export interface VectorBackfillResult {
   remaining: number;
 }
 
-export interface ListMemoriesArgs {
+export interface ListMemoriesArgs extends MemoryDateFilters {
   /** FTS5 query; when set, results rank by relevance instead of newest first. */
   query?: string | undefined;
   source?: string | undefined;
@@ -315,6 +316,7 @@ export interface ListMemoriesArgs {
   expire_reasons?: readonly string[] | undefined;
   /** `settled`: only memories the owner has ruled on. `open`: only those a newer source disagrees with. */
   owner_word?: 'settled' | 'open' | undefined;
+  /** What the memory held at this ISO time: recorded by then, not yet retired, and true then. */
   as_of?: string | undefined;
   limit: number;
   offset: number;

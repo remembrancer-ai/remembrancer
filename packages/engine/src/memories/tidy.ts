@@ -33,6 +33,10 @@ export type TidyGroup = (typeof TIDY_GROUPS)[number];
 export const TIDIED = 'tidied';
 /** The reason on the history row of each memory put back; its `previous.run` names the run. */
 export const TIDIED_UNDONE = 'tidied-undone';
+/** The reason on the row of a memory that kept tidying when a later change to it was taken back (`keepTidying`): no run of its own. */
+export const TIDIED_AGAIN = 'tidied-again';
+/** The reasons on the rows tidying writes. Each keeps in `previous.was` the memory's `updated_at` before it. */
+export const TIDYING = [TIDIED, TIDIED_UNDONE, TIDIED_AGAIN].map((reason) => `'${reason}'`).join(', ');
 /** The reasons on the rows of the jobs this replaced (dates by note, dates by text, ended facts):
  *  each kept what it replaced as a run does here, one time for all its rows. */
 const EARLIER_JOBS = ['dated-by-note', 'dated-by-text', 'retired-as-contradicted-ended'] as const;
@@ -101,12 +105,13 @@ function dateChange(row: Row, dayOf: (nodeId: string) => string | null, titleOf:
   return byNote === null ? undefined : { before: row.valid_at, after: byNote, note: titleOf(source!) ?? undefined };
 }
 
-function plan(db: Database.Database, groups: readonly TidyGroup[]): { read: number; changes: TidyChange[] } {
+/** `only`: this memory, not all of them. */
+function plan(db: Database.Database, groups: readonly TidyGroup[], only?: number): { read: number; changes: TidyChange[] } {
   const rows = db.prepare(
     `SELECT id, content, created_at, valid_at, metadata_json, evidence_kind, evidence_node_id, owner_word_json IS NOT NULL AS settled,
             EXISTS (SELECT 1 FROM memory_subjects s WHERE s.memory_id = m.id) AS about, expired_at IS NULL AS live
-       FROM memories m WHERE expired_at IS NULL OR (expire_reason = 'contradicted' AND owner_word_json IS NULL) ORDER BY id`,
-  ).all() as Row[];
+       FROM memories m WHERE (expired_at IS NULL OR (expire_reason = 'contradicted' AND owner_word_json IS NULL)) AND (@only IS NULL OR id = @only) ORDER BY id`,
+  ).all({ only: only ?? null }) as Row[];
   const days = new Map<string, string | null>();
   const dayOf = (nodeId: string): string | null => {
     if (!days.has(nodeId)) days.set(nodeId, evidenceNoteDate(db, nodeId));
@@ -144,9 +149,11 @@ function sampleOf(change: TidyChange, group: TidyGroup): TidySample {
 const inGroup = (change: TidyChange, group: TidyGroup): boolean =>
   change.ended !== undefined ? group === 'ended' : (group === 'subjects' ? change.subjects : group === 'dates' ? change.date : undefined) !== undefined;
 
+const leftAt = (db: Database.Database, id: number): string => db.prepare('SELECT updated_at FROM memories WHERE id = ?').pluck().get(id) as string;
+
 /** Write one memory's part of the run; what it replaced goes in its history row. */
-function apply(db: Database.Database, change: TidyChange, run: string, changedBy: string | undefined): void {
-  const previous: Record<string, unknown> = {};
+function apply(db: Database.Database, change: TidyChange, run: string, changedBy: string | undefined, reason: string = TIDIED): void {
+  const previous: Record<string, unknown> = { was: leftAt(db, change.id) };
   if (change.ended) {
     const { row, invalidAt } = change.ended;
     db.prepare('UPDATE memories SET expired_at = NULL, expire_reason = NULL, invalid_at = ? WHERE id = ?').run(invalidAt, change.id);
@@ -165,7 +172,7 @@ function apply(db: Database.Database, change: TidyChange, run: string, changedBy
     previous.subjects = [];
   }
   db.prepare('UPDATE memories SET updated_at = ? WHERE id = ?').run(run, change.id);
-  recordMemoryHistory(db, change.id, change.ended ? 'ended' : 'edited', TIDIED, previous, run);
+  recordMemoryHistory(db, change.id, change.ended ? 'ended' : 'edited', reason, previous, run);
   if (changedBy !== undefined) markChangedBy(db, change.id, changedBy);
 }
 
@@ -238,7 +245,7 @@ export function undoTidy(
       if (opts.dryRun) continue;
       const kept = JSON.parse(row.previous_json) as Kept;
       const held = db.prepare('SELECT valid_at, invalid_at, metadata_json FROM memories WHERE id = ?').get(row.memory_id) as { valid_at: string | null; invalid_at: string | null; metadata_json: string | null };
-      const replaced: Record<string, unknown> = { run };
+      const replaced: Record<string, unknown> = { run, was: leftAt(db, row.memory_id) };
       const set = (column: string, value: unknown): void => { db.prepare(`UPDATE memories SET ${column} = ? WHERE id = ?`).run(value, row.memory_id); };
       if (kept.expired_at !== undefined) {
         replaced.invalid_at = held.invalid_at;
@@ -267,4 +274,33 @@ export function undoTidy(
     return result;
   };
   return opts.dryRun ? undo() : db.transaction(undo)();
+}
+
+/**
+ * Whether a memory is as it was at `time`, but for tidying (#1021): that adds a date or a subject and is
+ * no one's word on what the memory says, so it holds up no undo. Tidying from before it kept `was` does.
+ */
+export function sameButTidied(db: Database.Database, memory: { readonly id: number; readonly updated_at: string }, time: string): boolean {
+  if (memory.updated_at === time) return true;
+  const rows = db.prepare(`SELECT changed_at, json_extract(previous_json, '$.was') AS was FROM memory_history WHERE memory_id = ? AND reason IN (${TIDYING}) ORDER BY id DESC`)
+    .all(memory.id) as Array<{ changed_at: string; was: string | null }>;
+  let at = memory.updated_at;
+  for (const { changed_at, was } of rows) if (at !== time && changed_at === at && was !== null) at = was;
+  return at === time;
+}
+
+/**
+ * A change to a memory was taken back, and it is as before: what tidying has done since the change
+ * (history row `since`) stays. On the memory itself it is there still. Where the change had made a new
+ * version (`from`), which goes, the one that is back is tidied as that was, by its own text and source,
+ * so it gets only what fits it. Its time moves: with a date or subject more it is not as it was then.
+ */
+export function keepTidying(db: Database.Database, id: number, { from, since, now }: { from: number; since: number; now: string }): void {
+  const done = db.prepare(
+    `SELECT json_type(h.previous_json, '$.subjects') IS NOT NULL AS subjects, json_type(h.previous_json, '$.valid_at') IS NOT NULL AS dates
+       FROM memory_history h WHERE h.memory_id = ? AND h.id > ? AND h.reason IN ('${TIDIED}', '${TIDIED_AGAIN}') AND NOT ${UNDONE}`,
+  ).all(from, since) as Array<{ subjects: 0 | 1; dates: 0 | 1 }>;
+  if (done.length === 0) return;
+  const change = from === id ? { id, content: '' } : plan(db, (['subjects', 'dates'] as const).filter((group) => done.some((row) => row[group] === 1)), id).changes[0];
+  if (change) apply(db, change, now, undefined, TIDIED_AGAIN);
 }

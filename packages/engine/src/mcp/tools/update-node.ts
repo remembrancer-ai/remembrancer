@@ -13,15 +13,19 @@ import { dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { safeVaultPath } from '../../pipeline/safe-path.js';
 import { previewTypedRenameFields } from '../../resolver/rename-references.js';
+import { buildReferenceCatalog, type ReferenceCatalog } from '../../resolver/relationship-policy.js';
+import { RunCatalogs } from '../../pipeline/shared-catalogs.js';
 import { readFileOrNull } from '../../pipeline/file-writer.js';
 import { sha256 } from '../../indexer/hash.js';
-import { ok, fail, adaptIssue, failTypeKeyField, type Issue } from './errors.js';
+import { ok, fail, adaptIssue, describePipelineError, failTypeKeyField, linkingNodeWarnings, type Issue } from './errors.js';
 import { dropStoredTypeKeyField, typeKeyFieldIssue } from '../../validation/type-key-field.js';
 import { typeKey } from '../../parser/type-key.js';
 import { memoryNoteEditRefusal, resolveNodeIdentity, settingsNoteEditRefusal } from './resolve-identity.js';
 import { toolCaller, type ToolCaller } from '../../auth/client-label.js';
+import { LinkingNodesInvalidError, type LinkingNodeIssues } from '../../pipeline/link-rewrite.js';
 import {
   assertRenameReferenceFilesPresent,
+  checkRenameReferences,
   executeRename,
 } from './rename-node.js';
 import { checkTitleSafety, sanitizeFilename, type ToolIssue } from './title-warnings.js';
@@ -514,6 +518,7 @@ export function registerUpdateNode(
           }
           throw err;
         }
+        let linkingNodeIssues: LinkingNodeIssues[] = [];
         if ((titleChanged || directoryChanged) && !hasBlockingErrors(validation.issues, explicitNullOverlay.explicitNullFields)) {
           try {
             assertRenameReferenceFilesPresent(
@@ -525,9 +530,15 @@ export function registerUpdateNode(
               undefined,
               effectiveFilePath,
             );
+            linkingNodeIssues = checkRenameReferences(db, node, effectiveFilePath);
           } catch (err) {
             if (err instanceof ContentHashMismatchError) {
               return buildContentHashMismatchEnvelope(db, err);
+            }
+            // The answer the write gives (#1009).
+            if (err instanceof LinkingNodesInvalidError) {
+              const { code, message, details } = describePipelineError(err)!;
+              return fail(code, message, { details });
             }
             throw err;
           }
@@ -554,7 +565,7 @@ export function registerUpdateNode(
               orphan_fields: validation.orphan_fields,
             },
           },
-          [...allIssues.map(adaptIssue), ...buildReferenceWarnings(collectReferenceDiagnostics(db, node.node_id, previewTypedRenameFields(db, { id: node.node_id, file_path: effectiveFilePath, title: finalTitle, types: finalTypes }, validatedReferenceFields(validation)), finalBody, {}, { file_path: effectiveFilePath, title: finalTitle, types: finalTypes }))],
+          [...allIssues.map(adaptIssue), ...linkingNodeWarnings(linkingNodeIssues), ...buildReferenceWarnings(collectReferenceDiagnostics(db, node.node_id, previewTypedRenameFields(db, { id: node.node_id, file_path: effectiveFilePath, title: finalTitle, types: finalTypes }, validatedReferenceFields(validation)), finalBody, {}, { file_path: effectiveFilePath, title: finalTitle, types: finalTypes }))],
         );
       }
 
@@ -640,7 +651,7 @@ export function registerUpdateNode(
               referenceDiagnostics: [...collectStoredReferenceDiagnostics(db, node.node_id),
                 ...recheckInboundDiagnostics(db, [...mutResult.referenceDiagnostics, ...renamed.inboundDiagnostics], own)] };
           });
-          const { mutResult, refsUpdated, changedNodeIds, referenceDiagnostics } = transaction();
+          const { mutResult, refsUpdated, changedNodeIds, referenceDiagnostics, linkingNodeIssues } = transaction();
           transactionCommitted = true;
           logFieldsOrphanedByTypeRemoval(db, node.node_id, currentTypes, finalTypes, typeRemovalOrphans);
           // T0.3 + cycle 5: title + content changed — re-embed the renamed node
@@ -673,7 +684,8 @@ export function registerUpdateNode(
               content_hash: getNodeContentHash(db, node.node_id),
               ...(ownsOperation && operation_id !== undefined ? { operation_id } : {}),
             },
-            [...[...mutResult.validation.issues, ...titleIssues, ...sanitizeIssues, ...typeOpIssues].map(adaptIssue), ...buildReferenceWarnings(referenceDiagnostics)],
+            [...[...mutResult.validation.issues, ...titleIssues, ...sanitizeIssues, ...typeOpIssues].map(adaptIssue), ...linkingNodeWarnings(linkingNodeIssues),
+              ...buildReferenceWarnings(referenceDiagnostics)],
           );
         }
 
@@ -749,22 +761,11 @@ export function registerUpdateNode(
           discardEmptyOperation = ownsOperation;
           return fail('STALE_NODE', 'Field guess precondition changed');
         }
-        if (err instanceof PipelineError && err.validation) {
-          const errorCount = err.validation.issues.filter(i => i.severity === 'error').length;
-          return fail(
-            'VALIDATION_FAILED',
-            `Validation failed with ${errorCount} error(s)`,
-            {
-              details: {
-                issues: err.validation.issues.map(adaptIssue),
-                fixable: buildFixable(err.validation.issues, err.validation.effective_fields),
-              },
-            },
-          );
-        }
-        if (err instanceof PipelineError) {
-          return fail('VALIDATION_FAILED', err.message);
-        }
+        // Nothing was written, so its undo record is dropped, as for an unread file above.
+        if (err instanceof LinkingNodesInvalidError) discardEmptyOperation = ownsOperation;
+        // Names the node the write failed on when it isn't the one this call changes.
+        const described = describePipelineError(err);
+        if (described !== null) return fail(described.code, described.message, { details: described.details });
         return fail('INTERNAL_ERROR', err instanceof Error ? err.message : String(err));
       } finally {
         if (operation_id) {
@@ -951,6 +952,8 @@ function handleQueryMode(
 
   const joinWarning = computeJoinWarning(db, query.join_filters, query.without_joins);
 
+  // Nothing is written in these checks, so one catalog of the vault serves them all (#1065).
+  const unchanged = new RunCatalogs(db).referenceCatalog;
   try {
     for (const node of matchedNodes) {
       const state = loadNodeState(db, node.id);
@@ -986,7 +989,7 @@ function handleQueryMode(
       assertFileAsIndexed(db, vaultPath, node.id, node.file_path);
       const move = computeNewPath(node.file_path, node.title, ops);
       if (move) {
-        assertRenameReferenceFilesPresent(db, vaultPath, node.id, node.title, node.title, undefined, move.newFilePath);
+        assertRenameReferenceFilesPresent(db, vaultPath, node.id, node.title, node.title, undefined, move.newFilePath, undefined, undefined, unchanged);
       }
     }
   } catch (err) {
@@ -1213,6 +1216,11 @@ function handleDryRun(
   let wouldFail = 0;
   let alreadyPresentAddTypes = 0;
   const referenceDiagnostics: ReferenceDiagnostic[] = [];
+  const linkingNodeIssues = new Map<string, LinkingNodeIssues>();
+  const linkingNodeRefusals: Issue[] = [];
+  // Nothing is written, so one catalog of the vault as it is serves every node (#1062).
+  let current: ReferenceCatalog | null = null;
+  const catalog = () => current ??= buildReferenceCatalog(db);
 
   for (let i = 0; i < matchedNodes.length; i++) {
     const node = matchedNodes[i];
@@ -1251,10 +1259,20 @@ function handleDryRun(
       claimsByType,
       globalFields,
     );
-    referenceDiagnostics.push(...collectReferenceDiagnostics(db, node.id, previewTypedRenameFields(db, { id: node.id, file_path: moveResult?.newFilePath ?? node.file_path, title: node.title, types: newTypes }, validatedReferenceFields(validation)), node.body,
-      {}, { file_path: moveResult?.newFilePath ?? node.file_path, title: node.title, types: newTypes }));
-    const fails = hasBlockingErrors(validation.issues, explicitNullOverlay.explicitNullFields)
+    referenceDiagnostics.push(...collectReferenceDiagnostics(db, node.id, previewTypedRenameFields(db, { id: node.id, file_path: moveResult?.newFilePath ?? node.file_path, title: node.title, types: newTypes }, validatedReferenceFields(validation), catalog), node.body,
+      {}, { file_path: moveResult?.newFilePath ?? node.file_path, title: node.title, types: newTypes }, catalog));
+    let fails = hasBlockingErrors(validation.issues, explicitNullOverlay.explicitNullFields)
       || moveConflict !== null;
+    if (moved && !fails) {
+      try {
+        for (const found of checkRenameReferences(db, { node_id: node.id, title: node.title }, moveResult!.newFilePath, catalog)) linkingNodeIssues.set(found.node_id, found);
+      } catch (err) {
+        if (!(err instanceof LinkingNodesInvalidError)) throw err;
+        fails = true;
+        linkingNodeRefusals.push({ code: 'LINKING_NODE_INVALID', severity: 'error', message: err.message,
+          details: { node_id: node.id, ...describePipelineError(err)!.details } });
+      }
+    }
 
     if (fails) {
       wouldFail++;
@@ -1294,7 +1312,7 @@ function handleDryRun(
     }
   }
 
-  const warnings: Issue[] = buildReferenceWarnings(referenceDiagnostics);
+  const warnings: Issue[] = [...linkingNodeRefusals, ...linkingNodeWarnings([...linkingNodeIssues.values()]), ...buildReferenceWarnings(referenceDiagnostics)];
   if (joinWarning) warnings.push(joinWarning);
   const conflictWarning = buildAddTypeConflictWarning(alreadyPresentAddTypes);
   if (conflictWarning) warnings.push(conflictWarning);
@@ -1338,7 +1356,10 @@ function handleExecution(
   // already diagnosed is dropped; its own diagnostics are reported above.
   const inboundDiagnostics: Array<{ diagnostic: ReferenceDiagnostic; at: number }> = [];
   const updatedAt = new Map<string, number>();
+  const linkingNodeIssues = new Map<string, LinkingNodeIssues>();
   const errors: Array<{ node_id: string; file_path: string; error: string }> = [];
+  // Each write would otherwise read every node in the vault to resolve its own node's links (#1062).
+  const catalogs = new RunCatalogs(db);
 
   for (const node of matchedNodes) {
     const {
@@ -1410,7 +1431,7 @@ function handleExecution(
 
     const moveUndos: Array<() => void> = [];
     try {
-      const result = db.transaction(() => {
+      const result = catalogs.write(node.id, shared => db.transaction(() => {
         const mutation = executeMutation(db, writeLock, vaultPath, {
           source: 'tool',
           node_id: node.id,
@@ -1422,19 +1443,21 @@ function handleExecution(
           body: currentBody,
           // Still the file the Engine last read or wrote, checked again under the write lock (#852).
           expectedDiskContentHash: indexedContentHash(db, node.id),
+          ...shared,
         }, syncLogger, operation_id ? { operation_id } : undefined,
         moved ? { push: undo => moveUndos.push(undo) } : fsRollback);
         if (moved) {
           const renamed = executeRename(db, writeLock, vaultPath,
             { node_id: node.id, file_path: node.file_path, title: node.title },
             node.title, effectiveFilePath, syncLogger, operation_id ? { operation_id } : undefined,
-            { push: undo => moveUndos.push(undo) });
+            { push: undo => moveUndos.push(undo) }, undefined, undefined, false, catalogs);
           for (const id of renamed.changedNodeIds) pendingEmbedEnqueues?.add(id);
-          return { mutation, own: [...collectStoredReferenceDiagnostics(db, node.id)],
-            inbound: [...mutation.referenceDiagnostics, ...renamed.inboundDiagnostics] };
+          return { mutation, own: [...collectStoredReferenceDiagnostics(db, node.id, undefined, catalogs.referenceCatalog)],
+            inbound: [...mutation.referenceDiagnostics, ...renamed.inboundDiagnostics], linking: renamed.linkingNodeIssues };
         }
-        return { mutation, own: mutation.referenceDiagnostics, inbound: mutation.referenceDiagnostics };
-      })();
+        return { mutation, own: mutation.referenceDiagnostics, inbound: mutation.referenceDiagnostics, linking: [] };
+      })());
+      for (const found of result.linking) linkingNodeIssues.set(found.node_id, found);
       for (const undo of moveUndos) fsRollback?.push(undo);
       moveUndos.length = 0;
       updatedAt.set(node.id, updatedAt.size);
@@ -1476,7 +1499,7 @@ function handleExecution(
   referenceDiagnostics.push(...recheckInboundDiagnostics(db, inboundDiagnostics
     .filter(({ diagnostic, at }) => !((updatedAt.get(diagnostic.sourceId ?? '') ?? -1) > at))
     .map(({ diagnostic }) => diagnostic)));
-  const warnings: Issue[] = buildReferenceWarnings(referenceDiagnostics);
+  const warnings: Issue[] = [...linkingNodeWarnings([...linkingNodeIssues.values()]), ...buildReferenceWarnings(referenceDiagnostics)];
   const conflictWarning = buildAddTypeConflictWarning(alreadyPresentAddTypes);
   if (conflictWarning) warnings.push(conflictWarning);
   return ok({

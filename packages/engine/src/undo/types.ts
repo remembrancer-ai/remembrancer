@@ -11,6 +11,8 @@ export interface UndoOperationRow {
   schema_count: number;
   global_field_count: number;
   status: 'active' | 'undone' | 'expired';
+  /** Who made it (`made-by.ts`); null for the Engine's own work, and for changes from before it was kept (#940). */
+  made_by?: string | null;
 }
 
 export interface UndoSnapshotRow {

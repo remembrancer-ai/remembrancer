@@ -81,8 +81,10 @@ it.each(['save', 'preflight'].flatMap(stage => ['panel', 'view', 'newer'].map(mo
       if (request.name === 'preview-wiki-refresh') return env({ eligible: true, reasons: [], guard,
         model: { ref: 'model', provider: 'provider', max_output_tokens: 100 }, sections: ['Now'],
         project_title: 'Project', target_kind: 'home', page_title: null, page_path: null, home_title: 'Home', home_path: 'Home.md' });
-      const id = String(request.arguments?.request_id); submitted.push(id);
-      return env({ request_id: id, phase: 'committed', message: 'Finished', created_at: '', updated_at: '',
+      const id = String(request.arguments?.request_id);
+      // The notice above the panel asks how a saved one stands: that is no submission.
+      if (request.name === 'refresh-wiki-page') submitted.push(id);
+      return env({ request_id: id, phase: 'queued', message: 'Waiting', created_at: '', updated_at: '',
         replaces_output_revision_id: 'out', output: null, usage: null });
     } }));
   let view!: ProvenanceView;
@@ -282,7 +284,7 @@ it('closes a connection that arrives after the view is closed', async () => {
 it('persists only resume identity and retains it while invalidating the cached Curator client', async () => {
   const view = setup(Promise.resolve({ call: async () => env({}), listTools: async () => [], close: async () => {} }));
   const saved = { request_id: '12345678-1234-4234-9234-123456789abc', vault_namespace: 'vault',
-    curator_endpoint: 'https://curator.example/mcp' };
+    curator_endpoint: 'https://curator.example/mcp', title: 'Acme Wiki - Risks', node_id: 'risks' };
   await view.setState({ home_refresh: { ...saved, token: 'do-not-save', generated_text: 'do-not-save' }, guard: 'do-not-save' }, {} as never);
   const close = vi.fn(async () => {});
   Object.assign(view, { refreshClient: { api: {}, close }, refreshApi: {} });
@@ -291,6 +293,89 @@ it('persists only resume identity and retains it while invalidating the cached C
   expect(view.getState()).toEqual({ home_refresh: saved });
   expect((view as any).refreshApi).toBeNull();
   expect((view as any).refreshClient).toBeNull();
+});
+/** A panel restored with a rebuild it saved, on a Curator that says how that one stands. */
+async function restored(phase: string, saves: Array<Record<string, unknown>> = []) {
+  const { within } = await import('@testing-library/react');
+  const requests: string[] = [];
+  const opened: string[] = [];
+  vi.mocked(connectEngine).mockImplementation(async endpoint => ({ close: async () => {},
+    listTools: async () => endpoint.includes('curator') ? ['preview-wiki-refresh', 'refresh-wiki-page', 'wiki-refresh-status'].map(tool) : [],
+    call: async request => {
+      if (request.name === 'inspect-provenance') return env(status);
+      if (request.name === 'get-node') { opened.push(String(request.arguments?.node_id)); return env({ id: 'risks', title: 'Acme Wiki - Risks', file_path: 'Acme Wiki - Risks.md' }); }
+      requests.push(request.name);
+      return env({ request_id: String(request.arguments?.request_id), phase, message: 'How it went', created_at: '2026-12-27T15:00:00Z', updated_at: '2026-12-27T15:01:00Z',
+        replaces_output_revision_id: 'old', output: null, usage: null });
+    } }));
+  let view!: ProvenanceView;
+  const file = { path: 'Acme Wiki - Risks.md' };
+  const openFile = vi.fn(async () => {});
+  const app = { vault: { getFileByPath: () => file, getAbstractFileByPath: () => file },
+    workspace: { getLeaf: () => ({ openFile }), requestSaveLayout: () => ({ run: async () => { saves.push(view.getState()); } }) } };
+  const plugin = { wikiCreation: () => ({}), settings: { engineUrl: 'https://engine/mcp', token: 'test', curatorUrl: 'https://curator/mcp', curatorToken: 'test' }, app };
+  view = new ProvenanceView({ app, setViewState: async (value: { state: unknown }) => { await view.setState(value.state, {} as never); } } as never, plugin as never);
+  views.push(view);
+  await view.setState({ home_refresh: { request_id: '12345678-1234-4234-9234-123456789abc', vault_namespace: 'fixture',
+    curator_endpoint: 'https://curator/mcp', title: 'Acme Wiki - Risks', node_id: 'risks' } }, {} as never);
+  await act(() => view.onOpen());
+  return { view, ui: within(view.contentEl), requests, saves, opened };
+}
+it('says how a rebuild from before a reload ended, once, and never sends it again (#85)', async () => {
+  const { fireEvent } = await import('@testing-library/react');
+  const { view, ui, requests, saves } = await restored('committed');
+  await waitFor(() => expect(view.contentEl.querySelector('.vp-banner')?.textContent).toMatch(/^“Acme Wiki - Risks” was rebuilt .+\.$/));
+  expect(ui.queryByText(/is being rebuilt/)).toBeNull();
+  await act(async () => { fireEvent.click(ui.getByRole('button', { name: 'Dismiss' })); });
+  expect(view.contentEl.querySelector('.vp-banner')).toBeNull();
+  // Forgotten in the saved layout too, so the next start doesn't tell it again.
+  await waitFor(() => expect(saves).toEqual([{}]));
+  expect(view.getState()).toEqual({});
+  expect(requests).toEqual(['wiki-refresh-status']);
+});
+it('keeps showing how a rebuild ended in its dialog once it is forgotten (#85)', async () => {
+  const { within, fireEvent } = await import('@testing-library/react');
+  const { view, ui, requests } = await restored('failed');
+  fireEvent.click(await ui.findByRole('button', { name: 'Show why' }));
+  await within(dialogEl(view)).findByText('How it went');
+  await waitFor(() => expect(view.getState()).toEqual({}));
+  expect(within(dialogEl(view)).getByText('How it went')).toBeTruthy();
+  await act(async () => { (view as unknown as { modal: { close(): void } }).modal.close(); });
+  expect(view.contentEl.querySelector('.vp-banner')).toBeNull();
+  expect(new Set(requests)).toEqual(new Set(['wiki-refresh-status']));
+});
+it('keeps a rebuild that may have been paid for through its dialog, until it is dismissed (#85)', async () => {
+  const { within, fireEvent } = await import('@testing-library/react');
+  const { view, ui } = await restored('uncertain');
+  fireEvent.click(await ui.findByRole('button', { name: 'Show why' }));
+  await within(dialogEl(view)).findByText('How it went');
+  await act(async () => { (view as unknown as { modal: { close(): void } }).modal.close(); });
+  expect(view.getState()).toMatchObject({ home_refresh: { title: 'Acme Wiki - Risks' } });
+  await act(async () => { fireEvent.click(await ui.findByRole('button', { name: 'Dismiss' })); });
+  expect(view.getState()).toEqual({});
+});
+it.each(['settings', 'closed'] as const)('makes no client for the old Curator once the connection has changed under it: %s (Codex, #1024)', async (change) => {
+  const asked = defer<void>(), answer = defer<void>();
+  const connected: Array<{ endpoint: string; token: unknown }> = [];
+  vi.mocked(connectEngine).mockImplementation(async (endpoint, token) => {
+    connected.push({ endpoint, token });
+    return { close: async () => {}, listTools: async () => [], call: async request => {
+      if (request.name === 'inspect-provenance') { asked.resolve(); await answer.promise; return env(status); }
+      return env({});
+    } };
+  });
+  const plugin = { wikiCreation: () => ({}), app: {}, settings: { engineUrl: 'https://engine/mcp', token: 'test', curatorUrl: 'https://old.example/mcp', curatorToken: 'old-token' } };
+  const view = new ProvenanceView({ app: plugin.app } as never, plugin as never); views.push(view);
+  await view.setState({ home_refresh: { request_id: '12345678-1234-4234-9234-123456789abc', vault_namespace: 'fixture', curator_endpoint: 'https://old.example/mcp' } }, {} as never);
+  await act(() => view.onOpen());
+  await asked.promise;
+  if (change === 'settings') {
+    Object.assign(plugin.settings, { curatorUrl: 'https://new.example/mcp', curatorToken: 'new-token' });
+    act(() => view.connectionSettingsChanged());
+  } else await act(() => view.onClose());
+  await act(async () => { answer.resolve(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(connected.filter(c => c.endpoint === 'https://old.example/mcp')).toEqual([]);
+  expect((view as any).noticeClient).toBeNull();
 });
 it('ignores old path resolution after another note is inspected', async () => {
   const pending = defer<Awaited<ReturnType<EngineConnection['call']>>>();

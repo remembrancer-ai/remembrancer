@@ -1,4 +1,4 @@
-import { counted, noteTitle } from './format.js';
+import { ago, counted, noteTitle } from './format.js';
 import type { UndoOperation } from './types.js';
 
 /** What a change did, then the word that joins it to what it was done to. */
@@ -19,8 +19,8 @@ function edited(parts: string): Pick<Change, 'did' | 'to'> {
 
 const DID: Record<string, string> = { create: 'created', update: 'edited', delete: 'deleted' };
 
-/** The Engine's undo entry in words: `update-node: 1 field on 'Bean stew'` → "Changed a field of Bean stew". The Engine
- *  doesn't record who made a change, so none of these says "you". */
+/** The Engine's undo entry in words: `update-node: 1 field on 'Bean stew'` → "Changed a field of Bean stew". `whoMade`
+ *  says who did it. */
 export function changeOf({ description, source_tool: tool }: Pick<UndoOperation, 'description' | 'source_tool'>): Change {
   const rest = (description.startsWith(`${tool}:`) ? description.slice(tool.length + 1) : description).trim();
   const quoted = /'(.*)'$/s.exec(rest)?.[1];
@@ -51,7 +51,11 @@ export function changeOf({ description, source_tool: tool }: Pick<UndoOperation,
     case 'create-global-field': return named('Added the field');
     case 'update-global-field': return named('Changed the field');
     case 'delete-global-field': return named('Deleted the field');
-    case 'rename-global-field': { const [from, to] = rest.split(' -> '); return { did: `Renamed the field ${from!}`, to: 'to', name: to ?? '' }; }
+    case 'rename-global-field': {
+      const [from, to] = rest.split(' -> ');
+      const merged = to === undefined ? /^(.*) merged into (.*)$/s.exec(rest) : null;
+      return merged ? { did: `Merged the field ${merged[1]!}`, to: 'into', name: merged[2]! } : { did: `Renamed the field ${from!}`, to: 'to', name: to ?? '' };
+    }
     case 'recover-dates': return { did: 'Filled in missing dates' };
     case 'materialize-transcript': return named('Created a node', 'from the recording');
     case 'archive-source': {
@@ -75,6 +79,23 @@ export function ChangeLine({ operation }: { operation: UndoOperation }) {
   const { did, to, name } = changeOf(operation);
   return name ? <>{did}{to ? ` ${to}` : ''} <b>{name}</b></> : <>{did}</>;
 }
+
+/** Who made a change, in words, or null where the Engine did not keep it (its own work, and changes from before
+ *  it did). The web app and the Obsidian plugin write what the owner does in them; a chat in either has its own name. */
+export function whoMade({ made_by: by }: Pick<UndoOperation, 'made_by'>): string | null {
+  switch (by) {
+    case undefined: case null: return null;
+    case 'web app': return 'You';
+    case 'Obsidian': return 'You, in Obsidian';
+    case 'web app chat': return 'Chat';
+    case 'Obsidian chat': return 'Chat in Obsidian';
+    // Another program that signed in: `client 1a2b3c4d "Claude"`.
+    default: return /^client \S+ "(.+)"$/.exec(by)?.[1] ?? `${by[0]!.toUpperCase()}${by.slice(1)}`;
+  }
+}
+
+/** When it was, and who made it where that is known: "Chat · 2 h ago". */
+export const byAndWhen = (operation: UndoOperation): string => [whoMade(operation), ago(operation.timestamp)].filter(Boolean).join(' · ');
 
 /** The Curator's own log of its work, a node of its own each month. */
 export const isJournal = (operation: UndoOperation): boolean => /^Curator Journal — \d{4}-\d{2}$/.test(changeOf(operation).name ?? '');

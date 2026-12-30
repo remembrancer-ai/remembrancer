@@ -65,6 +65,8 @@ describe('undo integration — create-node', () => {
     const payload = JSON.parse(result.content[0].text);
     const nodeId = payload.data.node_id;
     const opId = listOperations(db, {}).operations[0].operation_id;
+    // The answer names the operation, so a client can offer to undo what it just made.
+    expect(payload.data.operation_id).toBe(opId);
 
     restoreOperation(db, writeLock, vaultPath, opId, new Set([opId]));
     const row = db.prepare('SELECT 1 FROM nodes WHERE id = ?').get(nodeId);

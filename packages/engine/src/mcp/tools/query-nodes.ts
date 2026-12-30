@@ -13,6 +13,7 @@ import type { FieldFilter, NodeQueryFilter } from '../query-builder.js';
 import { projectFieldValues, type FieldRow } from '../../fields/project.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
 import type { Embedder } from '../../search/embedder.js';
+import { ResolutionLookup } from '../../resolver/resolve.js';
 import { hybridSearchPrepared } from '../../search/search.js';
 import { computeJoinWarning } from '../join-warning.js';
 import { QUERY_NODES_UI_RESOURCE_URI } from '../ui/query-nodes/register.js';
@@ -25,6 +26,8 @@ const SORT_COLUMNS: readonly string[] = ['title', 'file_mtime', 'indexed_at', 'c
 
 const paramsShape = {
   ...queryFilterShape,
+  links: z.array(z.string().min(1)).min(1).max(200).optional()
+    .describe('Only the nodes these links name, each as written between [[ ]] (a title or a path, a #heading allowed). link_targets in the answer gives the node_id each one opens, or null.'),
   query: z.string().optional(),
   search_mode: z.enum(['fts', 'semantic', 'hybrid']).default('hybrid'),
   sort_by: z.string().min(1).default('title')
@@ -264,6 +267,7 @@ export function registerQueryNodes(
 
       const hasStructuredFilters = Boolean(
         params.where ||
+        params.links ||
         params.types?.length ||
         params.node_ids?.length ||
         params.without_node_ids?.length ||
@@ -297,11 +301,23 @@ export function registerQueryNodes(
       // The day a `$today` in the filter was read as (#843), so the caller knows which day it got.
       let relativeDayUse: RelativeDayUse | null = null;
       const relativeDay = () => relativeDayUse === null ? {} : { relative_day: relativeDayUse };
+      // What each link names (#977), as links resolve everywhere else; the filter is then those nodes.
+      const lookup = params.links ? new ResolutionLookup(db) : null;
+      const linkTargets = lookup ? [...new Set(params.links)].map(link => ({ link, node_id: lookup.resolve(link)?.id ?? null })) : null;
+      const named = linkTargets ? { link_targets: linkTargets } : {};
+      const queryFilter = (): NodeQueryFilter => {
+        const filter: NodeQueryFilter = pickQueryFilter(params);
+        if (!linkTargets) return filter;
+        const only = filter.node_ids?.length ? new Set(filter.node_ids) : null;
+        const ids = [...new Set(linkTargets.flatMap(({ node_id }) => node_id !== null && (only === null || only.has(node_id)) ? [node_id] : []))];
+        // An empty list would be no filter at all, and links that name nothing match nothing: no node has an empty id.
+        return { ...filter, node_ids: ids.length > 0 ? ids : [''] };
+      };
       if (canSearch) {
         let candidateIds: string[] | undefined;
 
         if (hasStructuredFilters) {
-          const filter: NodeQueryFilter = pickQueryFilter(params);
+          const filter = queryFilter();
 
           const { sql, params: sqlParams, relativeDay: dayUse } = buildNodeQuery(filter, db, classification);
           relativeDayUse = dayUse;
@@ -367,11 +383,11 @@ export function registerQueryNodes(
               'match, use the full_text param.',
           });
         }
-        return ok({ nodes, total, ...dependencies(), ...relativeDay() }, warnings);
+        return ok({ nodes, total, ...dependencies(), ...relativeDay(), ...named }, warnings);
       }
 
       // Standard structured query path (no query param, or no embedder)
-      const filter: NodeQueryFilter = pickQueryFilter(params);
+      const filter = queryFilter();
 
       const { sql, countSql, params: sqlParams, relativeDay: dayUse } = buildNodeQuery(filter, db, classification);
       relativeDayUse = dayUse;
@@ -419,7 +435,7 @@ export function registerQueryNodes(
           field: sortField,
         });
       }
-      return ok({ nodes, total, ...dependencies(), ...relativeDay() }, warnings);
+      return ok({ nodes, total, ...dependencies(), ...relativeDay(), ...named }, warnings);
       }).deferred(); } catch(error) {
         if (error instanceof ClassificationError) return fail(error.code,error.message,{details:error.details as Record<string,unknown>});
         if (error instanceof UnknownRelativeDayError) return fail('INVALID_PARAMS', error.message.replace(/^INVALID_PARAMS: /, ''), { details: { value: error.value } });

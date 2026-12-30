@@ -212,6 +212,8 @@ export function useProvenanceInspector({
       state: initial(),
       alive: false,
       namespaceRejected: false,
+      /** The next history read shows its latest build, whichever that is. */
+      followLatest: false,
       epoch: 0,
       outputEpoch: 0,
       textEpoch: 0,
@@ -425,11 +427,11 @@ export function useProvenanceInspector({
         }
         void loadWiki();
         const selected = preserve ? session.state.selectedOutputId : null;
-        session.state.selectedOutputId =
-          selected ??
-          preferredOutputId ??
-          result.data.outputs[0]?.receipt.output_revision_id ??
-          null;
+        const latest = result.data.outputs[0]?.receipt.output_revision_id ?? null;
+        session.state.selectedOutputId = session.followLatest
+          ? latest
+          : selected ?? preferredOutputId ?? latest;
+        session.followLatest = false;
         if (session.state.selectedOutputId)
           void loadOutput(session.state.selectedOutputId);
         else session.state.outputPages = [];
@@ -447,7 +449,7 @@ export function useProvenanceInspector({
         // This fixed-size node request previously succeeded without a cursor.
         // Discard the rejected continuation and restart once. A cursorless
         // failure takes the normal error path; other reads keep their retries.
-        refresh();
+        refresh(false);
         return;
       }
       if (append) {
@@ -822,6 +824,7 @@ export function useProvenanceInspector({
     };
   }, [session]);
   const selectOutput = (id: string) => {
+    session.followLatest = false; // Chosen while a re-read is on its way: the choice stands.
     clearText();
     clearDerived();
     session.state.selectedOutputId = id;
@@ -829,8 +832,12 @@ export function useProvenanceInspector({
     void loadOutput(id);
     notify();
   };
-  function refresh() {
+  /** `follow`: someone on the latest build is then shown the latest, though it may be a new one (#85).
+   *  An older build they chose stays chosen. */
+  function refresh(follow = true) {
     if (session.namespaceRejected) return;
+    const latest = session.state.history[0]?.data?.outputs[0]?.receipt.output_revision_id;
+    if (follow && latest && session.state.selectedOutputId === latest) session.followLatest = true;
     session.epoch++;
     clearText();
     clearDerived();
@@ -846,7 +853,7 @@ export function useProvenanceInspector({
   }
   return {
     ...session.state,
-    refresh,
+    refresh: () => refresh(),
     loadOlder: () => {
       void loadHistory(true);
     },

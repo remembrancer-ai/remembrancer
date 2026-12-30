@@ -283,7 +283,11 @@ export function tableSortOf(spec: VizSpec, ranked?: boolean): TableSort | null {
  */
 export function nextTableSort(spec: VizSpec, key: string, ranked?: boolean): TableSort {
   const cur = tableSortOf(spec, ranked);
-  const order = cur && cur.key === key && cur.order === 'asc' ? 'desc' : 'asc';
+  return tableSortAs(spec, key, cur && cur.key === key && cur.order === 'asc' ? 'desc' : 'asc', ranked);
+}
+
+/** The sort by a column in the order asked for, as its header's menu picks it. */
+export function tableSortAs(spec: VizSpec, key: string, order: TableSort['order'], ranked?: boolean): TableSort {
   return { key, order, client: !isServerColumn(key) || ranksByRelevance(spec, ranked) };
 }
 

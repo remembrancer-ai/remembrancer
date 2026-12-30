@@ -81,7 +81,7 @@ describe('find-duplicate-nodes', () => {
     expect(tool.name).toBe('find-duplicate-nodes');
     expect(tool.inputSchema.additionalProperties).toBe(false);
     expect(tool.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true, destructiveHint: false });
-    expect(Object.keys(tool.inputSchema.properties!)).toEqual(['types', 'path_prefix', 'min_similarity', 'exact_only', 'limit', 'offset']);
+    expect(Object.keys(tool.inputSchema.properties!)).toEqual(['types', 'path_prefix', 'min_similarity', 'exact_only', 'marked', 'limit', 'offset']);
     expect(tool.description!.split('. ')[0]!.length).toBeLessThanOrEqual(90);
   });
 
@@ -286,6 +286,62 @@ describe('find-duplicate-nodes', () => {
     expect(await call({ types: ['recipe'] })).toMatchObject({ ok: false, error: { code: 'UNKNOWN_TYPE', details: { unknown_types: ['recipe'] } } });
     expect(await call({ min_similarity: 0.3 })).toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
     expect(await call({ group: 1 })).toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+  });
+
+  describe('groups the user says are not copies (#940)', () => {
+    const mark = async (node_ids: string[], more: Record<string, unknown> = {}) =>
+      JSON.parse(((await client.callTool({ name: 'mark-not-duplicates', arguments: { node_ids, ...more } })).content as Array<{ text: string }>)[0]!.text);
+    const found = async (args: Record<string, unknown> = {}) => {
+      const { data } = await call(args);
+      return { groups: (data.groups as Group[]).map(idsOf), total: data.total_groups, marked: data.marked_groups };
+    };
+    beforeEach(() => {
+      seed(db, { id: 'a', path: 'A/Sync.md', body: MEETING });
+      seed(db, { id: 'b', path: 'B/Sync.md', body: MEETING });
+      seed(db, { id: 's1', path: 'A/Soup.md', body: RECIPE });
+      seed(db, { id: 's2', path: 'B/Soup.md', body: RECIPE });
+    });
+
+    it('leaves them out, counts them, and lists them on request', async () => {
+      expect(await mark(['b', 'a'])).toMatchObject({ ok: true, data: { marked: true, changed: true } });
+      expect(await mark(['a', 'b'])).toMatchObject({ ok: true, data: { changed: false } });
+      expect(await found()).toEqual({ groups: [['s1', 's2']], total: 1, marked: 1 });
+      expect(await found({ marked: true })).toEqual({ groups: [['a', 'b']], total: 1, marked: 1 });
+      expect(exactDuplicateIds(db, 'Settings').sort()).toEqual(['s1', 's2']);
+    });
+
+    it('lists the group again when another note joins, and stays settled when one goes and comes back', async () => {
+      seed(db, { id: 'c', path: 'C/Sync.md', body: MEETING });
+      await mark(['a', 'b', 'c']);
+      db.prepare("DELETE FROM nodes WHERE id = 'c'").run();
+      expect((await found()).groups).toEqual([['s1', 's2']]);
+      seed(db, { id: 'c', path: 'C/Sync.md', body: MEETING });
+      expect((await found()).groups).toEqual([['s1', 's2']]);
+      seed(db, { id: 'd', path: 'D/Sync.md', body: MEETING });
+      expect(await found()).toMatchObject({ total: 2, marked: 0 });
+    });
+
+    it('takes a mark back, and only that one', async () => {
+      await mark(['a', 'b']);
+      await mark(['s1', 's2']);
+      expect(await mark(['a', 'b'], { undo: true })).toMatchObject({ ok: true, data: { marked: false, changed: true } });
+      expect(await mark(['a', 'b'], { undo: true })).toMatchObject({ ok: true, data: { changed: false } });
+      expect(await found()).toEqual({ groups: [['a', 'b']], total: 1, marked: 1 });
+    });
+
+    it('takes a group of any size the finder lists', async () => {
+      const ids = Array.from({ length: 600 }, (_, i) => `f${i}`);
+      for (const id of ids) seed(db, { id, path: `Family/${id}/Plan.md`, body: `${RECIPE}\n\nOne more line that all of these have.` });
+      const group = ((await call()).data.groups as Group[]).find(({ notes }) => notes.length >= 600)!;
+      expect(await mark(group.notes.map(note => note.id))).toMatchObject({ ok: true, data: { changed: true } });
+      expect((await found()).groups.every(notes => notes.length < 600)).toBe(true);
+    });
+
+    it('refuses an unknown note and a single one', async () => {
+      expect(await mark(['a', 'nope'])).toMatchObject({ ok: false, error: { code: 'NOT_FOUND', details: { missing: ['nope'] } } });
+      expect(await mark(['a', 'a'])).toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+      expect((await found()).marked).toBe(0);
+    });
   });
 
   it('is the clean-up report\'s row: the report counts the notes the exact groups hold', async () => {

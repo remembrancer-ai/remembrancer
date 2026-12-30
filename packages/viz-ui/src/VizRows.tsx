@@ -38,7 +38,7 @@ export function VizRows({ rows: given, sort, sections, displayFields, statusFiel
     const rest = said(row);
     const picked = bulk?.isSelected(row.id) ?? false;
     return (
-      <button key={row.id} type="button" className={`viz-prow${picked ? ' on' : ''}`} {...(bulk ? { role: 'checkbox', 'aria-checked': picked } : {})} onClick={() => (bulk ? bulk.toggleRow(row.id) : onOpenPreview?.({ nodeId: row.id }))}>
+      <button key={row.id} data-row-id={row.id} type="button" className={`viz-prow${picked ? ' on' : ''}`} {...(bulk ? { role: 'checkbox', 'aria-checked': picked } : {})} onClick={() => (bulk ? bulk.toggleRow(row.id) : onOpenPreview?.({ nodeId: row.id }))}>
         {bulk && <span className="viz-prow-box" aria-hidden="true">{picked && '✓'}</span>}
         <span className="viz-prow-text"><span>{row.title}</span>{(status !== '' || rest !== '') && <span className="viz-prow-line">{status !== '' && <StatusPill value={status} />}{rest !== '' && <span>{rest}</span>}</span>}</span>
       </button>

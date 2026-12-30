@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { render, fireEvent, screen, cleanup } from '@testing-library/react';
 import { ConversationSwitcher } from '../src/conversation/ConversationSwitcher.js';
+import { choose, optionsOf } from './choose.js';
 
 const LIST = [
   { id: 'c1', title: 'First chat', archived: 0 },
@@ -24,18 +25,17 @@ describe('ConversationSwitcher', () => {
 
   it('lists conversations; blank titles render as "New chat"; archived rows are marked', () => {
     setup();
-    expect(screen.getByText('First chat')).toBeTruthy();
-    expect(screen.getByText('New chat (archived)')).toBeTruthy();
+    expect(optionsOf(screen.getByLabelText('Chats')).map((o) => o.text)).toEqual(['First chat', 'New chat (archived)']);
   });
 
   it('unknown currentId keeps a selectable "New chat" option', () => {
     setup({ currentId: 'fresh-uuid' });
-    expect((screen.getByLabelText('Chats') as HTMLSelectElement).value).toBe('fresh-uuid');
+    expect((screen.getByLabelText('Chats') as HTMLButtonElement).value).toBe('fresh-uuid');
   });
 
   it('selecting fires onSelect(id)', () => {
     const p = setup();
-    fireEvent.change(screen.getByLabelText('Chats'), { target: { value: 'c2' } });
+    choose(screen.getByLabelText('Chats'), 'c2');
     expect(p.onSelect).toHaveBeenCalledWith('c2');
   });
 

@@ -4,7 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mergeClient, MergeNotes, type MergeApi, type MergeNote } from '@vault/client-core/merge';
 import type { EngineConnection } from '../engine/transport.js';
 import { noteTypes } from '../engine/type-key.js';
-import { linkCandidates, type CandidateDeps, type NoteCandidate } from '../tasks/candidates.js';
+import type { NoteCandidate } from '@vault/client-core/form';
+import { linkCandidates, type CandidateDeps } from '../tasks/candidates.js';
 import { keepOpenOnClickOutside } from '../wiki/keep-open.js';
 import { vaultNote } from './vault-note.js';
 

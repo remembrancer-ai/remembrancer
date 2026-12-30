@@ -9,6 +9,7 @@ import { TidyUp } from '../src/memory/tidy-up.js';
 import MemoryPage, { filtersOn, listArgs } from '../src/pages/memory.js';
 import { chosenQuery } from '../src/runs/scope.js';
 import { RunDialog } from '../src/runs/run-dialog.js';
+import { choose } from '../../chat-ui/test/choose.js';
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
@@ -43,7 +44,11 @@ describe('a memory in words', () => {
 
   it('reads the list from the address', () => {
     expect(listArgs(new URLSearchParams('q=budget&about=n1&all=1'))).toEqual({ query: 'budget', search_mode: 'semantic', subject_of: 'n1', include_superseded: true });
-    expect(listArgs(new URLSearchParams('q=budget&by=text&all=1&on=2026-09-01'))).toEqual({ query: 'budget', search_mode: 'fts', as_of: new Date('2026-09-01T23:59:59.999').toISOString() });
+    expect(listArgs(new URLSearchParams('q=budget&by=text&all=1&on=2026-09-01'))).toEqual({ query: 'budget', search_mode: 'fts', true_on: '2026-09-01', include_superseded: true });
+    // A range is one entry in the address, open on either side.
+    expect(listArgs(new URLSearchParams('became=2026-09-01..2026-09-30&recorded=2026-12-21..&ended=..2026-12-24&over=1&ask=1&on=2026-09-15'))).toEqual({
+      owner_word: 'open', true_on: '2026-09-15', became_true_from: '2026-09-01', became_true_to: '2026-09-30', recorded_from: '2026-12-21', ended_to: '2026-12-24', ended: true,
+    });
   });
 });
 
@@ -110,6 +115,20 @@ describe('where it came from', () => {
   });
 });
 
+describe('what changed', () => {
+  it('names what tidying changed, not the time it keeps for an undo (#1021)', async () => {
+    const was = '2026-12-01T00:00:00.000Z';
+    const history = [
+      { changed_at: '2026-12-02T00:00:00.000Z', change: 'edited', reason: 'tidied', previous: { was, valid_at: null, metadata: null, subjects: [] } },
+      { changed_at: '2026-12-03T00:00:00.000Z', change: 'edited', reason: 'tidied-again', previous: { was } },
+    ];
+    vi.spyOn(engine, 'run').mockImplementation(async (name) => ({ data: (name === 'query-nodes' ? { nodes: [] } : name === 'get-settings' ? {} : { ...base, lineage: [], history }) as never, warnings: [] }));
+    render(<VaultProvider session={{ signedIn: true, curator: false, providers: [] }}><MemoryDetails id={1} onShow={() => {}} onClose={() => {}} /></VaultProvider>);
+    expect(await screen.findByText('Changed its date and who it is about')).toBeTruthy();
+    expect(screen.getByText('Kept what Tidy up had changed')).toBeTruthy();
+  });
+});
+
 describe('what every chat sees', () => {
   it('is turned on for one memory, and listed', async () => {
     const calls: Array<[string, unknown]> = [];
@@ -161,8 +180,10 @@ describe('the list’s filters', () => {
   it('names the ones that are on, as the list reads them', () => {
     const on = (query: string) => filtersOn(new URLSearchParams(query), 'Dana').map(({ text }) => text);
     expect(on('about=n1&kind=preference&from=owner&all=1')).toEqual(['About Dana', 'Preference', 'From you', 'With replaced and retired']);
-    // A past day reads no marks, and words are searched only where there are some.
-    expect(on('on=2020-09-01&ask=1&always=1&all=1&by=text')).toEqual(['True on Sep 1, 2020']);
+    // Words are searched only where there are some.
+    expect(on('on=2020-09-01&ask=1&always=1&all=1&by=text')).toEqual(['True on Sep 1, 2020', 'Needs your answer', 'Always shown', 'With replaced and retired']);
+    expect(on('became=2020-09-01..2020-09-30&recorded=2020-12-21..&ended=..2020-12-24&over=1')).toEqual(['Became true Sep 1, 2020 to Sep 30, 2020', 'Recorded Dec 21, 2020 or later', 'Ended Dec 24, 2020 or earlier', 'Only ended facts']);
+    expect(on('recorded=2020-12-21..2020-12-21')).toEqual(['Recorded on Dec 21, 2020']);
     expect(on('q=budget&by=text&ask=1')).toEqual(['Exact words', 'Needs your answer']);
   });
 
@@ -175,13 +196,27 @@ describe('the list’s filters', () => {
     history.replaceState(null, '', '/app/memory');
     render(<VaultProvider session={{ signedIn: true, curator: false, providers: [] }}><MemoryPage /></VaultProvider>);
     fireEvent.click(await screen.findByRole('button', { name: 'Filter' }));
-    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'owner' } });
+    choose(screen.getByLabelText('Source'), 'owner');
     fireEvent.click(screen.getByLabelText(/Always shown/));
     await waitFor(() => expect(asked.at(-1)).toMatchObject({ source: 'owner', always_show: true }));
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Remove the filter From you' }));
     await waitFor(() => expect(asked.at(-1)).toEqual({ always_show: true, limit: 50 }));
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+    const pick = (label: string, day: string): void => { fireEvent.change(screen.getByLabelText(label), { target: { value: day } }); fireEvent.blur(screen.getByLabelText(label)); };
+    pick('Recorded from', '2026-12-01');
+    pick('Recorded to', '2026-12-07');
+    pick('True on', '2026-09-01');
+    await waitFor(() => expect(asked.at(-1)).toEqual({ always_show: true, true_on: '2026-09-01', recorded_from: '2026-12-01', recorded_to: '2026-12-07', limit: 50 }));
+    // A fact can be older than 2000; a year still being typed counts for nothing.
+    pick('True on', '1999-09-01');
+    await waitFor(() => expect(asked.at(-1)).toMatchObject({ true_on: '1999-09-01' }));
+    pick('True on', '0202-09-01');
+    expect((screen.getByLabelText('True on') as HTMLInputElement).value).toBe('1999-09-01');
+    pick('Recorded from', '');
+    pick('True on', '');
+    await waitFor(() => expect(asked.at(-1)).toEqual({ always_show: true, recorded_to: '2026-12-07', limit: 50 }));
   });
 });
 

@@ -11,7 +11,10 @@ import type { MemoryRow } from './types.js';
  * - an edit of the memory note (`Settings/Memories.md`), which only a person makes, and
  * - a memory tool call that quotes them (`owner_words`). The suite's own chats check the quote
  *   against what the user typed (`stampMemoryEvidence` in `@vault/chat-core`); a client that signs in
- *   from outside (claude.ai) is taken at its word, since the Engine never sees that conversation.
+ *   from outside (claude.ai) is taken at its word, since the Engine never sees that conversation, and
+ * - a change of the nightly check that they turned down, in a preview or by taking it back by number
+ *   (`turned_down`, `check-pass.ts`). The Curator passes that on from its `check-memories`; it is the
+ *   one word that comes over a service token.
  *
  * What it does, held in the row operations of `service.ts` so that no caller can miss it: a marked
  * memory is reworded, ended, retired or brought back only by a newer word of the owner's. Every

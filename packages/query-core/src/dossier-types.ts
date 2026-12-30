@@ -50,13 +50,19 @@ export type DossierPreview = {
 export type DossierWebPreview = {
   /** The note asks for it (`dossier_web: true`), so builds search. */
   on: boolean;
-  /** Whether a build can search for this subject at all: a person only with a company their note links them to. */
+  /** Whether a build can search for this subject as things are: a person only with a company their note
+   *  links them to, or a detail. */
   can_search: boolean;
+  /** A person whose note names no company: searched for only with another detail that identifies them (#991).
+   *  False from a Curator before it. */
+  needs_detail: boolean;
+  /** The detail the note keeps for that, when it is needed. */
+  detail: string | null;
   /** Why not, when it can't. */
   why_not: string | null;
   /** The search a build sends. */
   query: string | null;
-  /** The cost with web search, when the note's setting is off and the subject can be searched for: what
+  /** The cost with web search, when the build would not search but could, or needs only a detail: what
    *  the dialog shows when its box is ticked. */
   with_web: DossierCost | null;
   /** The cost without it, when the build would search: what the dialog shows when its box is cleared. */
@@ -81,6 +87,6 @@ export type DossierApi = {
   /** Free: the dry run. */
   check(nodeId: string): Promise<DossierCheck>;
   /** The paid build, queued. `rebuild` sets how it is kept, and `web` whether it searches the web (#745),
-   *  on the note, before the build reads it (#714). */
-  start(nodeId: string, rebuild?: 'manual' | 'on-change', web?: boolean): Promise<DossierStart>;
+   *  on the note, before the build reads it (#714). `webDetail` is what else identifies the person (#991). */
+  start(nodeId: string, rebuild?: 'manual' | 'on-change', web?: boolean, webDetail?: string): Promise<DossierStart>;
 };

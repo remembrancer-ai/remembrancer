@@ -184,7 +184,7 @@ export function renameRelationshipViewFields(
         if (Object.hasOwn(fields, newName))
           throw new RollupError(
             'CONFLICT',
-            'Field rename would overwrite a saved predicate.',
+            `The figure '${rollup.label ?? rollup.name}' of the type '${row.name}' filters on both '${oldName}' and '${newName}'. Change or remove that figure first.`,
             { schema: row.name, rollup: rollup.name },
           );
         Object.defineProperty(fields, newName, {

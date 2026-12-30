@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
+import { useCommands, type Offer } from '../lib/commands.js';
 import { usePhone } from '../lib/phone.js';
 import { go } from '../lib/router.js';
 import type { Glyph } from './icon.js';
@@ -31,6 +32,11 @@ export function Head({ title, note, back, row, rowFirst, actions = [], more = []
   const phone = usePhone();
   const { menuOpen, toggleMenu } = useContext(Frame);
   const runs = ({ to, run }: HeadAction): (() => void) => run ?? (() => go(to!));
+  // All of it is in the command list, too.
+  useCommands(typeof title === 'string' ? title : 'This page', [
+    ...actions.filter((action) => !action.off).map((action): Offer => ({ label: action.label, run: runs(action), ...(action.icon ? { icon: action.icon } : {}) })),
+    ...more.flatMap(({ label, icon, disabled, run }): Offer[] => (typeof label === 'string' && !disabled ? [{ label, run, ...(icon ? { icon } : {}) }] : [])),
+  ]);
   if (phone) {
     const items: MenuItem[] = [...actions.filter((action) => !action.keep).map((action) => ({ label: action.label, ...(action.icon ? { icon: action.icon } : {}), ...(action.off ? { disabled: true } : {}), run: runs(action) })), ...more];
     return (

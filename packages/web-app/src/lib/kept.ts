@@ -1,21 +1,22 @@
-import { useMemo, useState } from 'react';
+import { dataChanged } from './data.js';
+import { engine, ToolError } from './server.js';
 
-const MOST = 1000;
-function read(key: string): string[] {
-  try { const kept = JSON.parse(localStorage.getItem(key) ?? '[]') as unknown; return Array.isArray(kept) ? kept.map(String) : []; } catch { return []; }
-}
+/** Where this browser kept the groups marked "Not duplicates" before the Engine did (#940). */
+const OLD = 'remembrancer.notes-kept-apart';
+/** An id's length: a group was kept as its ids joined by "-", which an id can hold too. */
+const ID = 21;
 
-/** What the owner looked at and left as it is. The Engine has nowhere to note that, so this browser does. */
-export function useKept(name: string): { has: (id: string) => boolean; keep: (id: string) => void } {
-  const key = `remembrancer.${name}`;
-  const [kept, setKept] = useState(() => read(key));
-  const known = useMemo(() => new Set(kept), [kept]);
-  return {
-    has: (id) => known.has(id),
-    keep: (id) => {
-      const next = [...kept, id].slice(-MOST);
-      setKept(next);
-      try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* Kept until the page is closed. */ }
-    },
-  };
+/** Hands the groups this browser kept over to the Engine, once. One whose nodes are gone is dropped;
+ *  what failed for any other reason stays for the next time. */
+export async function carryOverKept(): Promise<void> {
+  let kept: string[];
+  try { kept = (JSON.parse(localStorage.getItem(OLD) ?? '[]') as unknown[]).map(String); } catch { return; }
+  if (kept.length === 0) return;
+  const left: string[] = [];
+  for (const group of kept) {
+    const ids = Array.from({ length: Math.ceil(group.length / (ID + 1)) }, (_, i) => group.slice(i * (ID + 1), i * (ID + 1) + ID));
+    try { await engine.run('mark-not-duplicates', { node_ids: ids }); } catch (error) { if (!(error instanceof ToolError && error.code === 'NOT_FOUND')) left.push(group); }
+  }
+  if (left.length > 0) localStorage.setItem(OLD, JSON.stringify(left)); else localStorage.removeItem(OLD);
+  if (left.length < kept.length) dataChanged();
 }

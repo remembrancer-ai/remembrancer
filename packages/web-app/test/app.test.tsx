@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../src/app.js';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -75,4 +75,102 @@ it('closes the phone menu when a note is picked or a search is started from it',
   await find();
   fireEvent.click(await screen.findByText(/Search everything/));
   expect(menu.getAttribute('aria-expanded')).toBe('false');
+});
+
+describe('the sidebar collapsed to its icons', () => {
+  const REST = 250;
+  const wait = (): Promise<void> => act(async () => { await new Promise((done) => { setTimeout(done, REST); }); });
+  const side = (): HTMLElement => screen.getByRole('navigation', { name: 'Main' });
+  const isOpen = (): boolean => side().classList.contains('is-open');
+  const collapsed = async (): Promise<HTMLElement> => {
+    Element.prototype.scrollTo ??= () => {};
+    localStorage.setItem('remembrancer.sidebar', 'icons');
+    api(() => EMPTY).signedIn = true;
+    render(<App />);
+    return screen.findByRole('navigation', { name: 'Main' });
+  };
+  // React makes both of `pointerover` and `pointerout`. jsdom has no pointer events, so what points is put on by hand.
+  const mouse = (what: 'pointerEnter' | 'pointerLeave', pointerType = 'mouse'): void => {
+    const event = createEvent[what === 'pointerEnter' ? 'pointerOver' : 'pointerOut'](side());
+    Object.defineProperty(event, 'pointerType', { value: pointerType });
+    fireEvent(side(), event);
+  };
+  afterEach(() => { cleanup(); localStorage.clear(); history.replaceState(null, '', '/app/'); });
+
+  it('is a choice this browser keeps, made with the button or a command', async () => {
+    api(() => EMPTY).signedIn = true;
+    const { container } = render(<App />);
+    const slim = (): boolean => container.querySelector('.wa-shell')!.classList.contains('is-slim');
+    fireEvent.click(await screen.findByRole('button', { name: 'Collapse the sidebar to icons' }));
+    expect(slim()).toBe(true);
+    expect(localStorage.getItem('remembrancer.sidebar')).toBe('icons');
+    // Every page and both services keep their names there.
+    expect(within(side()).getByRole('link', { name: 'Explore' })).toBeTruthy();
+    expect(side().textContent).toContain('Engine');
+    fireEvent.keyDown(document.body, { key: 'p', ctrlKey: true });
+    fireEvent.click(await screen.findByRole('option', { name: /Keep the sidebar open/, hidden: true }));
+    expect(slim()).toBe(false);
+    expect(localStorage.getItem('remembrancer.sidebar')).toBeNull();
+  });
+
+  it('opens for a mouse that rests on it, and closes when the mouse leaves or a page is picked', async () => {
+    await collapsed();
+    // A mouse on its way across doesn't open it.
+    mouse('pointerEnter'); mouse('pointerLeave'); await wait();
+    expect(isOpen()).toBe(false);
+    mouse('pointerEnter'); await wait();
+    expect(isOpen()).toBe(true);
+    mouse('pointerLeave'); await wait();
+    expect(isOpen()).toBe(false);
+    mouse('pointerEnter'); await wait();
+    fireEvent.click(within(side()).getByRole('link', { name: 'Usage' }));
+    expect(isOpen()).toBe(false);
+    mouse('pointerLeave');
+    // An icon clicked straight away: the page opens, the sidebar doesn't.
+    mouse('pointerEnter'); fireEvent.click(within(side()).getByRole('link', { name: 'Home' })); await wait();
+    expect(isOpen()).toBe(false);
+  });
+
+  it('stays open while its own menu is, and closes with a click elsewhere', async () => {
+    await collapsed();
+    mouse('pointerEnter'); await wait();
+    fireEvent.click(within(side()).getByRole('button', { name: 'Commands, appearance and sign-out' }));
+    mouse('pointerLeave'); await wait();
+    expect(isOpen()).toBe(true);
+    fireEvent.pointerDown(document.body);
+    expect(isOpen()).toBe(false);
+  });
+
+  it('opens with Tab and closes with Escape or when the focus moves on', async () => {
+    await collapsed();
+    const button = within(side()).getByRole('button', { name: 'Open the sidebar' });
+    // Given back by a closed dialog, the focus alone doesn't open it.
+    button.focus();
+    expect(isOpen()).toBe(false);
+    fireEvent.keyUp(button, { key: 'Tab' });
+    expect(isOpen()).toBe(true);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(isOpen()).toBe(false);
+    fireEvent.keyUp(button, { key: 'Tab' });
+    act(() => screen.getByRole('link', { name: 'Skip to the page' }).focus());
+    expect(isOpen()).toBe(false);
+  });
+
+  it('opens for a finger with the button at its top, not with a tap on a page', async () => {
+    await collapsed();
+    mouse('pointerEnter', 'touch'); await wait();
+    expect(isOpen()).toBe(false);
+    fireEvent.click(within(side()).getByRole('button', { name: 'Open the sidebar' }));
+    expect(isOpen()).toBe(true);
+    fireEvent.pointerDown(document.body);
+    expect(isOpen()).toBe(false);
+  });
+
+  it('leaves a phone its menu', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 760px)', addEventListener: () => {}, removeEventListener: () => {} }));
+    await collapsed();
+    expect(document.querySelector('.is-slim')).toBeNull();
+    expect(screen.queryByRole('button', { name: /the sidebar/ })).toBeNull();
+  });
 });

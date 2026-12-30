@@ -11,7 +11,7 @@ export function endedAt(memory: Pick<Memory, 'invalid_at' | 'expired_at'>): stri
 }
 
 /** What a prompt's memory block adds to its heading when it holds an ended fact. */
-export const ENDED_FACTS_NOTE = 'a memory marked "true until <day>" stopped being true that day: write it as past, never as current';
+export const ENDED_FACTS_NOTE = 'a memory marked "true until <day>" stopped being true that day: write it as past, never as current ("now" gives what replaced it)';
 
 /** " (true until <day>)" after an ended fact's text in a plain list of memories, else nothing, so a
  *  list without ended facts is as it was. The day is the stored time's UTC day: the Engine dates a

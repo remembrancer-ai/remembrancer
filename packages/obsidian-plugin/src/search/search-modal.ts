@@ -55,7 +55,6 @@ export class VaultSearchModal extends SuggestModal<SearchHit> {
 
     const meta = el.createDiv({ cls: 've-search-meta' });
     meta.createSpan({ text: hit.type });
-    meta.createSpan({ cls: 've-search-score', text: `Relevance ${hit.score.toFixed(2)}` });
   }
 
   onChooseSuggestion(hit: SearchHit): void {

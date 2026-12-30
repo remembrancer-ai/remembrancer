@@ -19,7 +19,8 @@ function changes(p: MergePreview, gone: string, kept: string): string[] {
   const moved = [...(memories > 0 ? [plural(memories, 'memory', 'memories')] : []), ...(boards > 0 ? [plural(boards, 'board link')] : []),
     ...(chats > 0 ? [plural(chats, 'chat link')] : []), ...(transcripts > 0 ? [plural(transcripts, 'transcript')] : [])];
   return [
-    { added: `Its text is added to “${kept}”.`, same: 'Both have the same text, so nothing is added.', none: 'It has no text to add.' }[p.text],
+    { added: p.newLines === undefined ? `Its text is added to “${kept}”.` : `${plural(p.newLines, 'line')} of its text ${p.newLines === 1 ? 'is' : 'are'} new, and ${p.newLines === 1 ? 'is' : 'are'} added to “${kept}”. The rest is there already.`,
+      same: `“${kept}” has all of its text already, so nothing is added.`, none: 'It has no text to add.' }[p.text],
     ...(p.gains.length > 0 ? [`“${kept}” also gets its ${words(p.gains)}.`] : []),
     ...(p.types.length > 0 ? [`“${kept}” also gets the ${p.types.length === 1 ? 'type' : 'types'} ${words(p.types)}.`] : []),
     ...(p.alias ? [`“${kept}” gets the alias “${gone}”, so the old name still finds it.`] : []),

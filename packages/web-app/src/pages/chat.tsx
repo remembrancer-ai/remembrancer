@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { UIMessage } from 'ai';
 import { makeConversationClient } from '@vault/conversation-core';
 import { ChatPane, openChatSession, withPermissions, type ChatSession, type ConversationSwitcherProps } from '@vault/client-core/chat';
-import type { PreviewRef } from '@vault/viz-ui';
+import { TaskChipLinks, type PreviewRef } from '@vault/viz-ui';
 import { MayDo } from '../chat/may-do.js';
-import { askOwner, callInWords, currentPermissions, useWaitingCalls, type WaitingCall } from '../lib/chat.js';
+import { askOwner, callInWords, CHAT_NAME, currentPermissions, dryRunOf, reachInWords, runDry, useWaitingCalls, type WaitingCall } from '../lib/chat.js';
 import { conversationText } from '../lib/conversation-text.js';
 import { currentNoteScope, setCurrentNote } from '../lib/current-note.js';
 import { dataChanged, useAction, useRead, useTool } from '../lib/data.js';
@@ -67,12 +67,16 @@ export function Conversations({ list, currentId, showArchived, archived, followB
   );
 }
 
-function WaitingCallRow({ call }: { call: WaitingCall }) {
+export function WaitingCallRow({ call }: { call: WaitingCall }) {
   const id = call.args['node_id'];
   const note = useTool<{ nodes: NodeRow[] }>(engine, 'query-nodes', typeof id === 'string' ? { node_ids: [id], select: ['id', 'title'], limit: 1 } : null);
+  // A dry run says how far the call goes. The answer doesn't wait for it.
+  const dry = dryRunOf(call.tool, call.args);
+  const reach = useRead(dry && `dry:${call.tool}:${JSON.stringify(dry)}`, () => runDry(call.tool, dry!));
   return (
     <div className="wa-waiting-call">
-      <div className="wa-row"><div className="wa-row-text"><div>{callInWords(call.tool, call.args, note.data?.nodes[0]?.title ?? undefined)}</div>
+      <div className="wa-row"><div className="wa-row-text"><div>{callInWords(call.tool, call.args, note.data?.nodes[0]?.title ?? reach.data?.title ?? undefined)}</div>
+        {dry && <div className="wa-note" role="status">{reach.data ? reachInWords(call.tool, call.args, reach.data) : reach.error ? `What it would change could not be counted: ${reach.error}` : 'Counting what it would change…'}</div>}
         <details><summary>{call.tool}</summary><pre className="wa-extracted">{JSON.stringify(call.args, null, 2)}</pre></details></div>
         <div className="wa-row-actions"><Button onClick={() => call.answer(false)}>Not now</Button><Button look="primary" onClick={() => call.answer(true)}>Allow</Button></div></div>
     </div>
@@ -154,7 +158,7 @@ export default function ChatPage() {
     try {
       const curators = new Set(session.curator ? (await curator.listTools().catch(() => [])).map((tool) => tool.name) : []);
       setChat(await openChatSession({
-        engine, ...(curators.size > 0 ? { curator } : {}), vault: map.vault, keys, makeModel: (entry) => makeModel(entry, session), service: 'chat-web', modelName: 'web app chat',
+        engine, ...(curators.size > 0 ? { curator } : {}), vault: map.vault, keys, makeModel: (entry) => makeModel(entry, session), service: 'chat-web', modelName: CHAT_NAME,
         guardTools: (tools, abortSignal) => withPermissions(tools, { permissions: currentPermissions, isCurators: (tool) => curators.has(tool), ask: askOwner }, abortSignal),
       }));
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
@@ -170,7 +174,7 @@ export default function ChatPage() {
           {!able ? <Quiet>Chat needs a model. Put a provider’s key (Fireworks, Anthropic, OpenRouter or OpenAI) in {KEYS_ARE_SET} and restart the Engine.</Quiet>
             : error ? <Trouble retry={() => void open()}>{error}</Trouble>
               : !chat || !aboutReady ? <Loading>Opening chat…</Loading>
-                : <ChatPane {...chat} docScope={currentNoteScope} boardSync={boardSync} newBoardName={() => 'Chat board'} onOpenPreview={setPreview} notify={say} {...(asked && !about ? { openId: asked } : {})} onShown={onShown} onSaved={dataChanged} Switcher={Conversations} beforeComposer={<Waiting />} />}
+                : <TaskChipLinks><ChatPane {...chat} docScope={currentNoteScope} boardSync={boardSync} newBoardName={() => 'Chat board'} onOpenPreview={setPreview} notify={say} {...(asked && !about ? { openId: asked } : {})} onShown={onShown} onSaved={dataChanged} Switcher={Conversations} beforeComposer={<Waiting />} /></TaskChipLinks>}
         </div>
         {preview ? <NotePreview key={JSON.stringify(preview)} target={preview} onOpen={setPreview} onClose={() => setPreview(null)} /> : able && <About id={shown} session={session} />}
       </div>

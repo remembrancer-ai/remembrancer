@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VaultMarkdown } from '@vault/chat-ui/markdown';
 import { isReferenceField, isReferenceListField, widgetForField } from '@vault/query-core';
-import type { CurrentNode, Schema, SchemaField, UpdateCommitData } from '@vault/query-core';
+import type { CurrentNode, RefCandidate, Schema, SchemaField, UpdateCommitData } from '@vault/query-core';
 import { useVizClient } from './viz-client-context.js';
 import { useVizCellEdit, type CommitReceipt } from './use-viz-cell-edit.js';
 import { cellEditorFor, ReferenceListCellEditor } from './cell-editors/index.js';
@@ -82,10 +82,12 @@ const failure = (err: unknown): string => (err instanceof Error ? err.message : 
  * The field rows of one version of the note. A host that shows them without the editor gives them a
  * `key` of the note's id and version, so they are drawn afresh for every version read (see above).
  */
-export function NoteFields({ node, fields, values, onCommitted, onReload, onOpenPreview }: {
+export function NoteFields({ node, fields, values, offers = {}, onCommitted, onReload, onOpenPreview }: {
   node: CurrentNode;
   fields: readonly SchemaField[];
   values: Record<string, unknown>;
+  /** For link fields: the node each most likely links to, listed first while the field is empty (#1060). */
+  offers?: Readonly<Record<string, RefCandidate>>;
   onCommitted: (receipt?: CommitReceipt) => void;
   onReload: () => void;
   onOpenPreview?: (ref: PreviewRef) => void;
@@ -101,12 +103,14 @@ export function NoteFields({ node, fields, values, onCommitted, onReload, onOpen
     const editing = cellEdit.editing?.id === node.id && cellEdit.editing?.field === name;
     const pending = cellEdit.pending?.id === node.id && cellEdit.pending?.field === name;
     const error = cellEdit.cellError?.id === node.id && cellEdit.cellError?.field === name ? cellEdit.cellError : null;
+    const offer = fieldText(raw) === '' ? offers[name] : undefined;
     let content: React.ReactNode;
     if (editing && isReferenceListField(field) && cellEdit.editReferenceMember) {
       content = (
         <ReferenceListCellEditor
           values={Array.isArray(raw) ? raw.map(String) : raw ? [String(raw)] : []}
           field={field}
+          offer={offer}
           busy={cellEdit.busy}
           onAdd={candidate => void cellEdit.editReferenceMember!(row, name, { action: 'add', nodeId: candidate.id })}
           onRemove={storedValue => void cellEdit.editReferenceMember!(row, name, { action: 'remove', storedValue })}
@@ -119,8 +123,10 @@ export function NoteFields({ node, fields, values, onCommitted, onReload, onOpen
         <Editor
           initial={raw}
           field={field}
+          offer={offer}
           onSubmit={(value, meta) => void cellEdit.submitEdit(row, name, value, meta)}
           onCancel={() => cellEdit.cancelEdit()}
+          error={error}
         />
       );
     } else if (pending && cellEdit.pending) {

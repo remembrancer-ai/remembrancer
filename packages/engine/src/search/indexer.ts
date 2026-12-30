@@ -33,6 +33,8 @@ export interface EmbeddingIndexer {
   processOne(): Promise<boolean>;
   processAll(): Promise<DrainSummary>;
   drain(): Promise<void>;
+  /** Finish the item in hand and leave the rest: the next start queues every note, and one already embedded is skipped. */
+  stop(): Promise<void>;
   assembleContent(nodeId: string): string;
   contentHash(nodeId: string): string;
   getStatus(): SearchIndexStatus;
@@ -228,6 +230,7 @@ export function createEmbeddingIndexer(
   type ProcessOutcome = 'completed' | 'skipped' | 'retry' | 'dropped';
   let lastOutcome: ProcessOutcome = 'skipped';
   let terminalFailures = 0;
+  let stopped = false;
   let lastDrainSummary: DrainSummary = { completed: 0, skipped: 0, failed: 0 };
 
   // Start the drain loop if one isn't already running; return the in-flight
@@ -248,6 +251,7 @@ export function createEmbeddingIndexer(
           }
           // 'retry': item was requeued — counted at its final disposition.
         }
+        if (stopped) summary.stopped = true;
         lastDrainSummary = summary;
         return summary;
       })().finally(() => {
@@ -263,11 +267,17 @@ export function createEmbeddingIndexer(
   }
 
   // Await full quiescence: queue empty AND no loop running. Re-checks because
-  // items can be enqueued while we await (used by shutdown + deterministic tests).
+  // items can be enqueued while we await (used by deterministic tests).
   async function drain(): Promise<void> {
     while (queue.length > 0 || drainPromise) {
       await scheduleDrain();
     }
+  }
+
+  async function stop(): Promise<void> {
+    stopped = true;
+    queue.length = 0;
+    await drainPromise;
   }
 
   function itemKey(item: EmbeddingQueueItem): string {
@@ -367,6 +377,7 @@ export function createEmbeddingIndexer(
   }
 
   function enqueue(item: EmbeddingQueueItem): void {
+    if (stopped) return;
     const key = itemKey(item);
     if (!queue.some(q => itemKey(q) === key)) {
       queue.push(item);
@@ -533,6 +544,9 @@ export function createEmbeddingIndexer(
           });
         }
 
+        // The text is kept; its embedding is the next start's.
+        if (stopped) return true;
+
         const context = assembleDocumentContext(db, item.node_id, {
           ref: extractionRef,
           ...(extraction.mediaType ? { mediaType: extraction.mediaType } : {}),
@@ -552,6 +566,8 @@ export function createEmbeddingIndexer(
 
       return true;
     } catch (err) {
+      // The search model was ended under it, or it failed for good: the next start tries it again.
+      if (stopped) return true;
       const retries = (item.retries ?? 0) + 1;
       if (retries < 3) {
         console.warn(`[embedding-indexer] embed failed for ${item.node_id} (attempt ${retries}), requeueing:`, err);
@@ -631,6 +647,7 @@ export function createEmbeddingIndexer(
     processOne,
     processAll,
     drain,
+    stop,
     assembleContent,
     contentHash,
     getStatus,

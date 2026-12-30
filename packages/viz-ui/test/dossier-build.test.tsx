@@ -173,7 +173,7 @@ it('turns nightly rebuilds off with the build when the box is cleared', async ()
 // Web search (#745): a box in the dialog, as nightly rebuilds have.
 const WEB_BOX = 'Also search the web';
 const webPreview = (web: Partial<NonNullable<DossierPreview['web']>> = {}, over: Partial<DossierPreview> = {}) => preview({ web: { on: false, can_search: true,
-  why_not: null, query: 'Dana Whitfield Northwind', with_web: { estimated_usd: 0.008, worst_case_usd: 0.09, fits: true, refusal: null }, without_web: null, ...web }, ...over });
+  needs_detail: false, detail: null, why_not: null, query: 'Dana Whitfield Northwind', with_web: { estimated_usd: 0.008, worst_case_usd: 0.09, fits: true, refusal: null }, without_web: null, ...web }, ...over });
 
 it('offers no web box when the Curator says nothing of the web', async () => {
   show(api());
@@ -233,7 +233,7 @@ it('clearing a search the note asks for shows the cost without it, so a build th
   expect(a.start).toHaveBeenCalledWith('dana', undefined, false);
 });
 
-it('a person with no company gets a disabled box with the reason, and the note\'s setting is left as it is', async () => {
+it('a subject an older Curator can\'t search for gets a disabled box with the reason, and the note\'s setting is left as it is', async () => {
   const a = api({ check: vi.fn(async (): Promise<DossierCheck> => webPreview({ on: true, can_search: false, query: null, with_web: null,
     why_not: 'A person is searched for only with the company their note links them to, and "Dana Whitfield" names none in company.' })) });
   show(a);
@@ -244,6 +244,67 @@ it('a person with no company gets a disabled box with the reason, and the note\'
   fireEvent.click(screen.getByRole('button', { name: BUILD }));
   await screen.findByText(/^It usually takes a minute or two/);
   expect(a.start).toHaveBeenCalledWith('dana');
+});
+
+const DETAIL = 'What else identifies them?';
+const noCompany = (web: Partial<NonNullable<DossierPreview['web']>> = {}) => api({ check: vi.fn(async (): Promise<DossierCheck> => webPreview({ can_search: false,
+  needs_detail: true, query: null, why_not: 'A web search needs one more detail.', ...web })) });
+
+it('asks what else identifies a person with no company, then searches for the name with it (#991)', async () => {
+  const a = noCompany();
+  show(a);
+  const box = await screen.findByRole('checkbox', { name: WEB_BOX }) as HTMLInputElement;
+  const build = screen.getByRole('button', { name: BUILD }) as HTMLButtonElement;
+  expect([box.disabled, box.checked, build.disabled]).toEqual([false, false, false]);
+  expect(screen.queryByLabelText(DETAIL)).toBeNull();
+  fireEvent.click(box);
+  const field = screen.getByLabelText(DETAIL) as HTMLInputElement;
+  for (const text of ['', '  ', 'Whitfield']) {
+    fireEvent.change(field, { target: { value: text } });
+    expect(document.body.textContent).toContain('Remembrancer needs one more detail, so it doesn’t find someone else with this name.');
+    expect(build.disabled).toBe(true);
+  }
+  fireEvent.change(field, { target: { value: ' cellist,  Lisbon ' } });
+  const text = document.body.textContent ?? '';
+  expect(text).toContain('Searches the web once for “Dana Whitfield cellist, Lisbon”');
+  expect(text).toContain('Only pages with the name and every word of the detail are kept.');
+  expect(text).toContain('saved on Dana Whitfield as dossier_web: true and dossier_web_detail: cellist, Lisbon when the build starts');
+  expect(text).toContain('about $0.008, at most $0.09');
+  fireEvent.click(build);
+  await screen.findByText(/^It usually takes a minute or two/);
+  expect(a.start).toHaveBeenCalledWith('dana', undefined, true, 'cellist, Lisbon');
+});
+
+it('shows the detail the node keeps, and sends it only when it was changed (#991)', async () => {
+  const kept = { on: true, can_search: true, needs_detail: true, detail: 'cellist', query: 'Dana Whitfield cellist', with_web: null };
+  const a = noCompany(kept);
+  show(a);
+  expect((await screen.findByLabelText(DETAIL) as HTMLInputElement).value).toBe('cellist');
+  fireEvent.click(screen.getByRole('button', { name: BUILD }));
+  await screen.findByText(/^It usually takes a minute or two/);
+  expect(a.start).toHaveBeenCalledWith('dana');
+  cleanup();
+  const b = noCompany(kept);
+  show(b);
+  fireEvent.change(await screen.findByLabelText(DETAIL), { target: { value: 'cellist, Lisbon' } });
+  fireEvent.click(screen.getByRole('button', { name: BUILD }));
+  await screen.findByText(/^It usually takes a minute or two/);
+  expect(b.start).toHaveBeenCalledWith('dana', undefined, undefined, 'cellist, Lisbon');
+});
+
+it('a node that asks for the web without a detail is priced with the search once one is typed, or builds without it (#991)', async () => {
+  const a = noCompany({ on: true });
+  show(a);
+  const box = await screen.findByRole('checkbox', { name: WEB_BOX }) as HTMLInputElement;
+  expect(box.checked).toBe(true);
+  expect((screen.getByRole('button', { name: BUILD }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText(DETAIL), { target: { value: 'cellist' } });
+  expect(document.body.textContent).toContain('about $0.008, at most $0.09');
+  fireEvent.click(box);
+  expect(document.body.textContent).toContain('about $0.006, at most $0.05');
+  fireEvent.click(screen.getByRole('button', { name: BUILD }));
+  await screen.findByText(/^It usually takes a minute or two/);
+  expect(a.start).toHaveBeenCalledWith('dana', undefined, false);
 });
 
 it('a search that would not fit today\'s budget stops the build while its box is ticked', async () => {

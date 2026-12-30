@@ -14,7 +14,7 @@ import type { CellEditorProps } from "./types.js";
  * update-node path. The engine coerces the title string to a reference link.
  * NO new commit path is introduced here.
  */
-export function ReferenceCellEditor({ initial, field, onSubmit, onCancel }: CellEditorProps) {
+export function ReferenceCellEditor({ initial, field, offer, onSubmit, onCancel }: CellEditorProps) {
   const handlePick = (result: PickResult) => {
     if (result.kind === "candidate") {
       onSubmit(result.candidate.title);
@@ -29,6 +29,7 @@ export function ReferenceCellEditor({ initial, field, onSubmit, onCancel }: Cell
     <ReferenceAutocomplete
       field={field}
       initial={initialStr}
+      offer={offer}
       onPick={handlePick}
       onCancel={onCancel}
     />

@@ -17,7 +17,7 @@ function toStr(v: unknown): string {
  * Also renders ✓/✗ buttons for environments where keydown is unreliable (e.g. Obsidian).
  * Autofocuses + selects-all on mount.
  */
-export function TextCellEditor({ initial, field, onSubmit, onCancel, onStage }: CellEditorProps) {
+export function TextCellEditor({ initial, field, onSubmit, onCancel, onStage, error }: CellEditorProps) {
   const widget = widgetForField(field);
   const isArea = widget === "textarea";
   const isNumber = widget === "number";
@@ -25,6 +25,9 @@ export function TextCellEditor({ initial, field, onSubmit, onCancel, onStage }: 
   const [value, setValue] = useState(() => toStr(initial));
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const done = useRef(false);
+  const sent = useRef<string | null>(null);
+  // Refused: what is in the box can be changed and sent again, or left.
+  useEffect(() => { if (error) done.current = false; }, [error]);
 
   useEffect(() => {
     const el = ref.current;
@@ -36,6 +39,7 @@ export function TextCellEditor({ initial, field, onSubmit, onCancel, onStage }: 
   const submit = (v: string, via?: "enter") => {
     if (done.current) return;
     done.current = true;
+    sent.current = v;
     // Only pass meta when there is intent to report — every pre-existing
     // caller (blur, ✓, Tab-on-a-real-row) keeps its exact one-argument shape.
     if (via) onSubmit(v, { via }); else onSubmit(v);
@@ -81,7 +85,8 @@ export function TextCellEditor({ initial, field, onSubmit, onCancel, onStage }: 
   };
 
   const handleBlur = () => {
-    submit(value);
+    // Leaving the box sends what is in it, but not the same thing again after a refusal.
+    if (value !== sent.current) submit(value);
   };
 
   const handleCommitMouseDown = (e: React.MouseEvent) => {

@@ -900,7 +900,8 @@ describe('a check someone asks for', () => {
     const [first, second] = await Promise.allSettled([applyMemoryCheck(deps, run, [3]), applyMemoryCheck(deps, run, [])]);
     expect(second.status).toBe('rejected');
     expect(first).toMatchObject({ status: 'fulfilled', value: { applied: [{ result: { memory_id: 2 } }, { result: { memory_id: 4 } }], declined: [3], skipped: [] } });
-    expect(kept.applied.at(-1)!.verdicts.map(({ memory_id, verdict }) => [memory_id, verdict])).toEqual([[2, 'ended'], [3, 'cannot_tell'], [4, 'ended']]);
+    // The one left out goes first, before another change could touch it.
+    expect(kept.applied.at(-1)!.verdicts.map(({ memory_id, verdict, turned_down }) => [memory_id, verdict, turned_down])).toEqual([[3, 'cannot_tell', true], [2, 'ended', undefined], [4, 'ended', undefined]]);
     expect(viewMemoryCheck(deps, run)).toMatchObject({ changed: 2, declined: 1, proposed: 0 });
     await expect(applyMemoryCheck(deps, run, [])).rejects.toThrow('waits for a decision');
 
@@ -1244,6 +1245,38 @@ describe('a check someone asks for', () => {
     expect(viewMemoryCheck(deps, run)).toMatchObject({ changed: 2, proposed: 0 });
   });
 
+  it('takes a change turned down for the user\'s word, and keeps apart what it would have merged', async () => {
+    const kept = vault({ line: [1, 2, 3, 4] });
+    const merges = provider({ check: request => ({ checked: askedIds(request).map(id => stand(id, id === 4 ? { verdict: 'ended', day: '2026-02-01', rests_on: 'p2' } : { verdict: 'same_as', same_as: id + 10 })) }) });
+    const { applyMemoryChecks } = kept.engine;
+    // 1 is asked about, the others are repeats, or over.
+    Object.assign(kept.engine, { applyMemoryChecks: async (...args: Parameters<typeof applyMemoryChecks>) => (await applyMemoryChecks(...args)).map(result => (
+      result.memory_id === 1 && result.outcome === 'repeat' ? { ...result, outcome: 'asked' as const } : result.outcome === 'repeat' ? { ...result, now_id: result.memory_id + 10 } : result)) });
+    const undos: unknown[] = [];
+    const { undoMemoryChecks } = kept.engine;
+    Object.assign(kept.engine, { undoMemoryChecks: async (...args: Parameters<typeof undoMemoryChecks>) => { undos.push(args[0]); return undoMemoryChecks(...args); } });
+    const { deps, db, done } = setUp(kept, merges);
+    const { run_ref: run } = startMemoryCheck(deps, { mode: 'preview', limitUsd: 0.3, changes: 50 });
+    await done();
+    expect(await applyMemoryCheck(deps, run, [1, 2])).toMatchObject({ declined: [1, 2] });
+    // That they don't want a question settles nothing.
+    expect(kept.applied.at(-1)!.verdicts.map(({ memory_id, turned_down }) => [memory_id, turned_down])).toEqual([[1, undefined], [2, true], [3, undefined], [4, undefined]]);
+    expect([ledgerVerdict(db, 1, 11), ledgerVerdict(db, 12, 2)?.verdict, ledgerVerdict(db, 3, 13)]).toEqual([undefined, 'brought_back', undefined]);
+    await undoMemoryCheck(deps, { ids: [3, 4] }, true);
+    expect(ledgerVerdict(db, 3, 13)).toBeUndefined();
+    await undoMemoryCheck(deps, { ids: [3, 4] }, false);
+    expect(ledgerVerdict(db, 13, 3)).toMatchObject({ verdict: 'brought_back' });
+    await undoMemoryCheck(deps, { run }, false);
+    expect(undos).toEqual([{ ids: [3, 4] }, { ids: [3, 4], turned_down: true }, { run }]);
+    // The other way round it is the same merge.
+    const { checkPackets } = kept.engine;
+    Object.assign(kept.engine, { checkPackets: async (ids: number[]) => (await checkPackets(ids)).map(packet => ({ ...packet, refs: { ...packet.refs, '#3': { from: 'other', memory_id: 3, day: null, text: 'memory 3' } } })) });
+    const reverse = setUp(kept, provider({ check: request => ({ checked: askedIds(request).map(id => stand(id, { verdict: 'same_as', same_as: 3 })) }) }), {}, db);
+    startMemoryCheck(reverse.deps, { mode: 'run', limitUsd: 0.3, changes: 50, ids: [13] });
+    await reverse.done();
+    expect(kept.applied.at(-1)!.verdicts).toMatchObject([{ memory_id: 13, verdict: 'stands' }]);
+  });
+
   it('shows what single memories were given back in the runs that had changed them, and knows a run that never was', async () => {
     const kept = store();
     const { deps, db, done } = setUp(kept, model());
@@ -1300,6 +1333,14 @@ describe('the check-memories tool', () => {
     expect(await call(deps, { action: 'undo', run_id })).toMatchObject({ ok: true, dry_run: true, undone: 1, memories: [{ memory_id: 2 }], left_alone: [] });
     expect(await call(deps, { action: 'undo', memory_ids: [2], dry_run: false })).toMatchObject({ ok: true, dry_run: false });
     expect(await call(deps, {})).toMatchObject({ ok: true, runs: [{ run_id }] });
+  });
+
+  it('names a memory that still stands in the place of one taken back (#1021)', async () => {
+    const store = vault();
+    const replacement_stays = { memory_id: 9, content: 'Dana reports to Lee' };
+    Object.assign(store.engine, { undoMemoryChecks: async (): Promise<UndoneCheck[]> => [{ memory_id: 2, run: null, undone: true, content: 'Dana reports to Sam', replacement_stays }, { memory_id: 3, run: null, undone: true, content: 'c' }] });
+    const { deps } = setUp(store, provider({}));
+    expect((await call(deps, { action: 'undo', memory_ids: [2, 3] }))['memories']).toEqual([{ memory_id: 2, content: 'Dana reports to Sam', replacement_stays }, { memory_id: 3, content: 'c' }]);
   });
 
   it('says what an action takes', async () => {

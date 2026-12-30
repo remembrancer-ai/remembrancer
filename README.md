@@ -63,7 +63,7 @@ Four rules keep that architecture intact:
 
 ## Quick start
 
-Remembrancer 0.1 is a beta. In a terminal:
+Remembrancer is a beta. In a terminal:
 
 ```bash
 curl -fsSL https://github.com/remembrancer-ai/remembrancer/releases/latest/download/get-remembrancer.sh | sh

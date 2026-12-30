@@ -20,6 +20,7 @@ vi.mock('../src/use-viz-refs.js', () => ({ useVizRefFields: vi.fn(() => new Set<
 import { _resetCachesForTest } from '../src/use-viz-schema.js';
 import { VizCardView } from '../src/VizCard.js';
 import { VizClientProvider } from '../src/viz-client-context.js';
+import { choose, optionsOf } from '../../chat-ui/test/choose.js';
 
 const field = (name: string, type: string) => ({ name, type, required: false, default_value: null, ui: null });
 const TASK: Schema = { name: 'task', display_name: 'Task', fields: [field('status', 'enum'), field('project', 'reference'), field('due', 'date')] } as unknown as Schema;
@@ -61,7 +62,7 @@ const sectionNames = () => [...document.querySelectorAll('.vsection-head')].map(
   h.querySelector('.vsection-label')!.textContent, h.querySelector('.vsection-count')!.textContent,
 ]);
 const rowTitles = (container: HTMLElement) => [...container.querySelectorAll('tbody tr:not(.vsection-row) td.c-title')].map((td) => td.textContent);
-const optionValues = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.value);
+const optionValues = (select: HTMLElement) => optionsOf(select).map((o) => o.value);
 
 describe('spec helpers', () => {
   it('only tables and lists with a group_by have sections', () => {
@@ -292,27 +293,28 @@ describe('Layout menu: Group by', () => {
     const onSpecChange = vi.fn();
     renderCard({ ...SPEC, group_by: 'status', collapsed_groups: ['done'] }, { onSpecChange });
     fireEvent.click(screen.getByRole('button', { name: 'Layout: Table' }));
-    const select = screen.getByRole('combobox', { name: 'Group by' }) as HTMLSelectElement;
+    const select = screen.getByRole('combobox', { name: 'Group by' }) as HTMLButtonElement;
     await waitFor(() => expect(optionValues(select)).toEqual(['', 'status', 'project', 'due']));
     expect(select.value).toBe('status');
-    fireEvent.change(select, { target: { value: 'project' } });
+    choose(select, 'project');
     expect(onSpecChange).toHaveBeenLastCalledWith({ ...SPEC, group_by: 'project' });
-    fireEvent.change(select, { target: { value: '' } });
+    choose(select, '');
     expect(onSpecChange).toHaveBeenLastCalledWith(SPEC);
   });
 
   it('a list offers None too, and a table without group_by reads None', () => {
     renderCard({ ...SPEC, kind: 'list' }, { onSpecChange: vi.fn() });
     fireEvent.click(screen.getByRole('button', { name: 'Layout: List' }));
-    const select = screen.getByRole('combobox', { name: 'Group by' }) as HTMLSelectElement;
+    const select = screen.getByRole('combobox', { name: 'Group by' }) as HTMLButtonElement;
     expect(select.value).toBe('');
-    expect(within(select).getByRole('option', { name: 'None' })).toBeDefined();
+    expect(select.textContent).toBe('None');
+    expect(optionValues(select)).toContain('');
   });
 
   it('a kanban has no None and shows its default column field', async () => {
     renderCard({ ...SPEC, kind: 'kanban' }, { onSpecChange: vi.fn() });
     fireEvent.click(screen.getByRole('button', { name: 'Layout: Kanban' }));
-    const select = screen.getByRole('combobox', { name: 'Group by' }) as HTMLSelectElement;
+    const select = screen.getByRole('combobox', { name: 'Group by' }) as HTMLButtonElement;
     await waitFor(() => expect(optionValues(select)).toEqual(['status', 'project', 'due']));
     expect(select.value).toBe('status');
   });

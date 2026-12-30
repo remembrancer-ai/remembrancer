@@ -6,6 +6,8 @@ export interface VaultLink {
   readonly title: string;
   /** What it shows: its alias, or the title. */
   readonly label: ReactNode;
+  /** The size an embedded picture is to be shown at, as written: `300` or `300x200`. */
+  readonly size?: string;
   /** Open its preview, as clicking the link does. */
   readonly open: () => void;
   /** The plain preview link. */

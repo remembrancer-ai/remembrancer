@@ -10,7 +10,7 @@ import type { VizCellEditAPI } from './use-viz-cell-edit.js';
 import type { VizBulkAPI } from './use-viz-bulk.js';
 import type { Schema, SchemaField } from "@vault/query-core";
 import { isReferenceListField, widgetForField } from "@vault/query-core";
-import { TITLE_FIELD, LINK_COUNT_COLUMN, LINK_COUNT_HINT, LINK_COUNT_KINDS, LINK_COUNT_LABEL } from "@vault/query-core";
+import { TITLE_FIELD, LINK_COUNT_HINT, LINK_COUNT_KINDS } from "@vault/query-core";
 import { cellEditorFor, ReferenceListCellEditor } from './cell-editors/index.js';
 import { PromotePill, CellErrorMsg, StaleReloadBar } from './CellConfirm.js';
 import { DRAFT_ROW_ID, draftRowFor, useDraftEditAdapter } from './use-draft-edit-adapter.js';
@@ -19,6 +19,8 @@ import type { VizExpandAPI } from './use-viz-expand.js';
 import { nodeRowToVizRow, childDisplayFields, childRefFields } from './use-viz-expand.js';
 import { useDismissOnOutside } from './use-dismiss-on-outside.js';
 import { clampColumnWidth, startColumnResize } from './column-resize.js';
+import { ColumnMenu, columnMenu, columnName, columnSortKey, fieldsMoved, type ColumnActions, type TableColumn } from './ColumnMenu.js';
+import { startColumnDrag, startHold } from './column-pointer.js';
 import { useStatusScale, useVizTitleClick } from './viz-client-context.js';
 import { StatusPill } from './StatusPill.js';
 
@@ -30,6 +32,11 @@ const HEADER_ICON: Record<string, IconName> = {
 /** A field's Bases-style property-type glyph: the table's column heads and the note editor's property rows. */
 export function fieldIcon(field: SchemaField): IconName {
   return HEADER_ICON[widgetForField(field)] ?? 'b-text';
+}
+
+/** A value as text. A day stays on one line: a browser breaks one at its hyphens in a narrow column. */
+function PlainValue({ text }: { text: string }) {
+  return <span className={/^\d{4}-\d{2}-\d{2}(?!\d)/.test(text) && text.length <= 25 ? 'mono c-day' : 'mono'}>{text}</span>;
 }
 
 /** A list-of-references cell's links, as stored, for the list editor. */
@@ -125,7 +132,7 @@ const NO_DRAFT: VizDraftAPI = {
   cancel: () => {}, exitEdit: () => {},
 };
 
-export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFields, density, showRowNumbers, showVersion, showLinkCounts, columnWidths, onColumnWidthChange, edit, editable, schema, bulk, draft, lockedType, seedFields, expand, allSchemas, variant: variantProp, justAddedIds, showRowFilter = true, sort: sortProp, onSort, sections }: {
+export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFields, density, showRowNumbers, showVersion, showLinkCounts, columnWidths, onColumnWidthChange, edit, editable, schema, bulk, draft, lockedType, seedFields, expand, allSchemas, variant: variantProp, justAddedIds, showRowFilter = true, sort: sortProp, onSort, columns, sections }: {
   rows: VizRow[];
   /** Group the rows into sections by a field (#573). Absent: one run of rows. */
   sections?: RowSections;
@@ -172,6 +179,8 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
    *  sort is controlled: the host saves the view's sort and passes it back as `sort`. Without it
    *  (sub-tables, standalone use) the table keeps its own header sort, title ascending to start. */
   onSort?: (key: string) => void;
+  /** Gives each column's header a menu, and lets the fields be dragged into another order. */
+  columns?: ColumnActions;
 }) {
   const variant = variantProp ?? 'main';
   const titleClick = useVizTitleClick();
@@ -189,8 +198,9 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
   const editFor = (rowId: string): VizCellEditAPI | undefined =>
     edit ? (rowId === DRAFT_ROW_ID ? draftEdit : edit) : undefined;
 
-  // Keyboard nav is ONLY active in the parent (main) table — child cells must NOT
-  // carry data-cell-key or the parent's querySelector would collide.
+  // Tab from cell to cell is ONLY active in the parent (main) table — child cells must NOT
+  // carry data-cell-key or the parent's querySelector would collide. The arrows (arrow-keys.ts)
+  // go through the rows of both.
   const navEnabled = !!editable && variant === 'main';
   const [ownSort, setOwnSort] = useState<SortState>({ key: 'title', dir: 1 });
   const scale = useStatusScale();
@@ -313,56 +323,108 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
     if (!field) return refFields?.has(columnKey) ? 'b-link' : 'b-text';
     return fieldIcon(field);
   };
-  const head = (columnKey: string, sortKey: string, label: string) => (
-    <th key={columnKey} onClick={() => clickHeader(sortKey)}>
-      <span className="vth">
-        <Icon name={headIcon(columnKey)} className="vth-icon" />
-        <span className="vth-label">{label}</span>
-        {arrow?.key === sortKey && <span className="sortar" aria-label={arrow.dir > 0 ? 'sorted ascending' : 'sorted descending'}><Icon name={arrow.dir > 0 ? 'b-arrow-up' : 'b-arrow-down'} /></span>}
-      </span>
-      {onColumnWidthChange && (
-        <span
-          className="vtable-col-resize"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={`resize ${label} column`}
-          aria-valuemin={90}
-          aria-valuemax={520}
-          aria-valuenow={clampColumnWidth(columnWidths?.[columnKey] ?? 140)}
-          tabIndex={0}
-          onPointerDown={(event) => {
-            const header = event.currentTarget.closest('th');
-            const column = columnRefs.current.get(columnKey);
-            if (!header || !column) return;
-            startColumnResize(
-              event,
-              header,
-              (width) => { column.style.width = `${width}px`; },
-              (width) => onColumnWidthChange(columnKey, width),
-            );
-          }}
-          onKeyDown={(event) => {
-            const column = columnRefs.current.get(columnKey);
-            if (!column) return;
-            const current = clampColumnWidth(column.offsetWidth || columnWidths?.[columnKey] || 140);
-            const step = event.shiftKey ? 40 : 10;
-            const next = event.key === 'ArrowLeft' ? current - step
-              : event.key === 'ArrowRight' ? current + step
-                : event.key === 'Home' ? 90
-                  : event.key === 'End' ? 520
-                    : null;
-            if (next === null) return;
-            event.preventDefault();
-            event.stopPropagation();
-            const width = clampColumnWidth(next);
-            column.style.width = `${width}px`;
-            onColumnWidthChange(columnKey, width);
-          }}
-          onClick={(event) => event.stopPropagation()}
-        />
-      )}
-    </th>
-  );
+  // The menu of one header, opened by its arrow, a right click or a held finger.
+  const [menuOf, setMenuOf] = useState<string | null>(null);
+  const menuHead = useRef<HTMLElement | null>(null);
+  // The click that ends a drag or a hold is no click on the header. One made with a key (no `detail`) always is.
+  const spent = useRef(false);
+  const headRow = useRef<HTMLTableRowElement>(null);
+  const fieldHeads = (): HTMLElement[] => [...(headRow.current?.querySelectorAll<HTMLElement>(':scope > th[data-field]') ?? [])];
+  const openMenu = (key: string, th: HTMLElement): void => { menuHead.current = th; setMenuOf(key); };
+  const closeMenu = (focus: 'header' | 'first' | null): void => {
+    setMenuOf(null);
+    const back = focus === 'first' ? headRow.current : focus === 'header' ? menuHead.current : null;
+    back?.querySelector<HTMLElement>('.vth-more')?.focus({ preventScroll: true });
+  };
+  const pressHead = (event: React.PointerEvent<HTMLElement>, key: string, column: TableColumn): void => {
+    spent.current = false;
+    if ((event.target as Element).closest('.vtable-col-resize')) return;
+    const th = event.currentTarget;
+    if (event.pointerType === 'touch') { startHold(event, () => { spent.current = true; openMenu(key, th); }); return; }
+    if (event.button !== 0 || column.is !== 'field' || (event.target as Element).closest('.vth-more')) return;
+    const at = displayFields.indexOf(column.field);
+    startColumnDrag(event, {
+      heads: fieldHeads, at,
+      onDrag: () => { spent.current = true; setMenuOf(null); },
+      onDrop: (to) => columns?.arrange(fieldsMoved(displayFields, at, to)),
+    });
+  };
+  const headKey = (column: TableColumn): string => (column.is === 'field' ? `field:${column.field}` : column.is === 'links' ? `links:${column.kind}` : column.is);
+  const head = (column: TableColumn, { icon, widthKey, className, title }: { icon?: IconName; widthKey?: string; className?: string; title?: string }) => {
+    const key = headKey(column);
+    const label = columnName(column);
+    const sortKey = columnSortKey(column);
+    return (
+      <th key={key} className={className} title={title} data-field={column.is === 'field' ? column.field : undefined}
+        onClick={() => { setMenuOf(null); if (sortKey !== null) clickHeader(sortKey); }}
+        {...(columns ? {
+          onClickCapture: (event: React.MouseEvent) => { if (spent.current && event.detail > 0) { spent.current = false; event.preventDefault(); event.stopPropagation(); } },
+          onPointerDown: (event: React.PointerEvent<HTMLElement>) => pressHead(event, key, column),
+          onContextMenu: (event: React.MouseEvent<HTMLElement>) => { event.preventDefault(); openMenu(key, event.currentTarget); },
+        } : {})}
+      >
+        <span className="vth">
+          {icon && <Icon name={icon} className="vth-icon" />}
+          <span className="vth-label">{label}</span>
+          {sortKey !== null && arrow?.key === sortKey && <span className="sortar" aria-label={arrow.dir > 0 ? 'sorted ascending' : 'sorted descending'}><Icon name={arrow.dir > 0 ? 'b-arrow-up' : 'b-arrow-down'} /></span>}
+        </span>
+        {columns && (
+          <button type="button" className="vth-more" aria-label={`${label} column menu`} title="Column menu" aria-haspopup="menu" aria-expanded={menuOf === key}
+            onClick={(event) => { event.stopPropagation(); if (menuOf === key) closeMenu('header'); else openMenu(key, event.currentTarget.closest('th')!); }}>
+            <Icon name="b-chevron-down" />
+          </button>
+        )}
+        {widthKey !== undefined && onColumnWidthChange && (
+          <span
+            className="vtable-col-resize"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={`resize ${label} column`}
+            aria-valuemin={90}
+            aria-valuemax={520}
+            aria-valuenow={clampColumnWidth(columnWidths?.[widthKey] ?? 140)}
+            tabIndex={0}
+            onPointerDown={(event) => {
+              const header = event.currentTarget.closest('th');
+              const column = columnRefs.current.get(widthKey);
+              if (!header || !column) return;
+              startColumnResize(
+                event,
+                header,
+                (width) => { column.style.width = `${width}px`; },
+                (width) => onColumnWidthChange(widthKey, width),
+              );
+            }}
+            onKeyDown={(event) => {
+              const column = columnRefs.current.get(widthKey);
+              if (!column) return;
+              const current = clampColumnWidth(column.offsetWidth || columnWidths?.[widthKey] || 140);
+              const step = event.shiftKey ? 40 : 10;
+              const next = event.key === 'ArrowLeft' ? current - step
+                : event.key === 'ArrowRight' ? current + step
+                  : event.key === 'Home' ? 90
+                    : event.key === 'End' ? 520
+                      : null;
+              if (next === null) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const width = clampColumnWidth(next);
+              column.style.width = `${width}px`;
+              onColumnWidthChange(widthKey, width);
+            }}
+            onClick={(event) => event.stopPropagation()}
+            onContextMenu={(event) => event.stopPropagation()}
+          />
+        )}
+      </th>
+    );
+  };
+  const shownColumns: TableColumn[] = [
+    { is: 'name' }, ...displayFields.map((field): TableColumn => ({ is: 'field', field })),
+    ...(showLinkCounts ? LINK_COUNT_KINDS.map((kind): TableColumn => ({ is: 'links', kind })) : []), ...(showVersion ? [{ is: 'version' } as const] : []),
+  ];
+  // None once its column is gone from the view.
+  const menuColumn = columns && menuOf !== null ? shownColumns.find((column) => headKey(column) === menuOf) : undefined;
 
   const densityClass = `viz-density-${density ?? 'cozy'}`;
 
@@ -384,7 +446,6 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
     colIndex: number,
   ) => {
     if (!navEnabled || !edit) return;
-    if (e.key !== 'Tab') return;
 
     e.preventDefault();
     const totalCols = displayFields.length + 1; // +1 for title
@@ -416,6 +477,34 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
     }
   }, [navEnabled, edit, draftEdit, schema, openCell, displayFields, bodyRows]);
 
+  /** A field the type doesn't have can't be edited here, so opening its cell would show nothing. */
+  const hasEditor = (field: string): boolean => !!schema?.fields.some((f) => f.name === field);
+
+  /** The keys of a cell that has the focus itself. In an open editor, all but Tab are the editor's. */
+  const handleCellKey = (e: React.KeyboardEvent<HTMLTableCellElement>, row: VizRow, field: string, rowIndex: number, colIndex: number) => {
+    if (e.key === 'Tab') { handleCellKeyDown(e, rowIndex, colIndex); return; }
+    const rowEdit = editFor(row.id);
+    if (!rowEdit || e.target !== e.currentTarget || e.altKey || e.shiftKey) return;
+    const withCtrl = e.ctrlKey || e.metaKey;
+    const pending = rowEdit.pending?.id === row.id && rowEdit.pending.field === field;
+    const openNote = onOpenPreview && row.id !== DRAFT_ROW_ID ? () => onOpenPreview({ nodeId: row.id }) : null;
+    const opens = field === TITLE_FIELD && titleClick === 'open';
+    if (e.key === 'Enter' && pending) {
+      // To the button, not through it: the Enter that asked for the change must not confirm it as well.
+      e.currentTarget.querySelector<HTMLElement>('.pp-btn.confirm')?.focus();
+    } else if (e.key === 'Escape' && pending) {
+      rowEdit.cancelEdit();
+    } else if (e.key === 'Enter' && openNote && (withCtrl || opens)) {
+      openNote();
+    } else if (!withCtrl && (e.key === 'Enter' || (e.key === 'F2' && opens))) {
+      if (field === TITLE_FIELD || (hasEditor(field) && !holdsSeveralLinks(schema, field, rowEdit.cellValue(row, field), rowEdit))) openCell(row.id, field);
+    } else if (e.key === 'Escape' && bulk && bulk.selectedCount > 0) {
+      // Out of the rows picked with Space, to what can be done with them.
+      e.currentTarget.closest('.viz-main')?.querySelector<HTMLElement>('.bulk-bar :is(button, input, select):not(:disabled)')?.focus();
+    } else return;
+    e.preventDefault();
+  };
+
   // ─── Render a single editable-or-read-only field cell ────────────────────
   const renderFieldCell = (row: VizRow, field: string, rowIndex: number, colIndex: number) => {
     // The row picks its own API (draft vs real); everything below is one path.
@@ -425,7 +514,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
       const raw = row.fields[field];
       const text = fieldText(raw);
       if (refFields?.has(field)) return <RefValue raw={raw} isRef onOpenPreview={onOpenPreview} />;
-      return isStatus(text, scale) ? <StatusPill value={text} /> : <span className="mono">{text}</span>;
+      return isStatus(text, scale) ? <StatusPill value={text} /> : <PlainValue text={text} />;
     }
 
     const isEditingThisCell = cellEdit.editing?.id === row.id && cellEdit.editing?.field === field;
@@ -467,6 +556,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
             onSubmit={(rawVal, meta) => void cellEdit.submitEdit(row, field, rawVal, meta)}
             onStage={cellEdit.stageEdit && ((rawVal) => cellEdit.stageEdit!(row, field, rawVal))}
             onCancel={() => cellEdit.cancelEdit()}
+            error={isErrorThisCell ? cellEdit.cellError : undefined}
           />
           {isErrorThisCell && cellEdit.cellError && <CellErrorMsg error={cellEdit.cellError} />}
         </>
@@ -486,7 +576,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
         // Use a non-breaking space when the value is empty so the span (and its
         // .cell-inner parent) has non-zero layout height in a real browser — an
         // empty <span> collapses to zero, making the click target invisible.
-        content = isStatus(text, scale) ? <StatusPill value={text} /> : <span className="mono">{text || ' '}</span>;
+        content = isStatus(text, scale) ? <StatusPill value={text} /> : <PlainValue text={text || ' '} />;
       }
       // A change confirmed from the review pill is committed after its editor has closed, so a
       // refusal is shown here, under the value, until the cell is edited again (#857).
@@ -496,7 +586,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
     }
 
     const handleClick = () => {
-      if (!locked && !isEditingThisCell && !isPendingThisCell) {
+      if (schemaField && !locked && !isEditingThisCell && !isPendingThisCell) {
         openCell(row.id, field);
       }
     };
@@ -504,8 +594,9 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
     return (
       <div
         className={`cell-inner${flashing ? ' cell-flash' : ''}`}
+        data-editing={isEditingThisCell || isPendingThisCell ? '' : undefined}
         onClick={handleClick}
-        style={{ cursor: locked ? 'default' : 'pointer' }}
+        style={{ cursor: locked || !schemaField ? 'default' : 'pointer' }}
         title={locked ? SEVERAL_LINKS_HINT : undefined}
       >
         {content}
@@ -551,6 +642,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
             onSubmit={(raw) => void cellEdit.submitEdit(row, TITLE_FIELD, raw)}
             onStage={cellEdit.stageEdit && ((raw) => cellEdit.stageEdit!(row, TITLE_FIELD, raw))}
             onCancel={() => cellEdit.cancelEdit()}
+            error={isErrorTitle ? cellEdit.cellError : undefined}
           />
           {isErrorTitle && cellEdit.cellError && <CellErrorMsg error={cellEdit.cellError} />}
         </>
@@ -589,6 +681,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
     return (
       <div
         className={`cell-inner${flashing ? ' cell-flash' : ''}`}
+        data-editing={isEditingTitle || isPendingTitle ? '' : undefined}
         onClick={handleClick}
         onAuxClick={openNote ? (e) => { if (e.button === 1) { e.preventDefault(); openNote(); } } : undefined}
         style={{ cursor: 'pointer' }}
@@ -628,7 +721,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
 
     return (
       <Fragment key={r.id}>
-        <tr className={!isDraft && justAddedIds?.has(r.id) ? 'viz-just-added' : isDraft ? 'draft-row' : undefined}>
+        <tr data-row-id={r.id} className={!isDraft && justAddedIds?.has(r.id) ? 'viz-just-added' : isDraft ? 'draft-row' : undefined}>
           {/* Caret column (main variant only) */}
           {showCaret && expand && !isDraft && (
             <td
@@ -673,8 +766,8 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
           <td
             className="c-title"
             data-cell-key={navEnabled ? `${i}:0` : undefined}
-            tabIndex={navEnabled ? 0 : undefined}
-            onKeyDown={navEnabled ? (e) => handleCellKeyDown(e, i, 0) : undefined}
+            tabIndex={editable ? 0 : undefined}
+            onKeyDown={editable ? (e) => handleCellKey(e, r, TITLE_FIELD, i, 0) : undefined}
           >
             {renderTitleCell(r, i)}
             {/* StaleReloadBar for this row (title column hosts it) */}
@@ -688,8 +781,8 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
               key={f}
               data-field={f}
               data-cell-key={navEnabled ? `${i}:${fi + 1}` : undefined}
-              tabIndex={navEnabled ? 0 : undefined}
-              onKeyDown={navEnabled ? (e) => handleCellKeyDown(e, i, fi + 1) : undefined}
+              tabIndex={editable ? 0 : undefined}
+              onKeyDown={editable ? (e) => handleCellKey(e, r, f, i, fi + 1) : undefined}
             >
               {renderFieldCell(r, f, i, fi + 1)}
             </td>
@@ -765,7 +858,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
             {showVersion && <col className="c-version" style={{ width: `${VERSION_COLUMN_WIDTH}px` }} />}
           </colgroup>
           <thead>
-            <tr>
+            <tr ref={headRow}>
               {showCaret && <th className="caret-col" />}
               {editable && bulk && (
                 <th className="c-bulk-check">
@@ -778,21 +871,10 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
                 </th>
               )}
               {showRowNumbers && <th className="c-rownum">#</th>}
-              {head(TITLE_FIELD, 'title', 'Name')}
-              {displayFields.map((f) => head(f, f, f))}
-              {showLinkCounts && LINK_COUNT_KINDS.map((kind) => {
-                const sortKey = LINK_COUNT_COLUMN[kind];
-                return (
-                  <th key={sortKey} className="c-link-count" title={LINK_COUNT_HINT[kind]} onClick={() => clickHeader(sortKey)}>
-                    <span className="vth">
-                      <Icon name="b-hash" className="vth-icon" />
-                      <span className="vth-label">{LINK_COUNT_LABEL[kind]}</span>
-                      {arrow?.key === sortKey && <span className="sortar" aria-label={arrow.dir > 0 ? 'sorted ascending' : 'sorted descending'}><Icon name={arrow.dir > 0 ? 'b-arrow-up' : 'b-arrow-down'} /></span>}
-                    </span>
-                  </th>
-                );
-              })}
-              {showVersion && <th className="c-version">version</th>}
+              {head({ is: 'name' }, { icon: headIcon(TITLE_FIELD), widthKey: TITLE_FIELD })}
+              {displayFields.map((f) => head({ is: 'field', field: f }, { icon: headIcon(f), widthKey: f }))}
+              {showLinkCounts && LINK_COUNT_KINDS.map((kind) => head({ is: 'links', kind }, { icon: 'b-hash', className: 'c-link-count', title: LINK_COUNT_HINT[kind] }))}
+              {showVersion && head({ is: 'version' }, { className: 'c-version' })}
             </tr>
           </thead>
           <tbody>
@@ -867,7 +949,12 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
             )}
             {draftOpen && !draft!.isDrafting && (
               <tr className="draft-add-row" onClick={() => startDraft()} aria-label={`Add new ${lockedType}`}>
-                <td className="draft-add-cell" colSpan={totalCols}>
+                <td
+                  className="draft-add-cell"
+                  colSpan={totalCols}
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); startDraft(); } }}
+                >
                   <span className="draft-plus">+ New {lockedType}</span>
                 </td>
               </tr>
@@ -875,6 +962,11 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
           </tbody>
         </table>
       </div>
+      {menuColumn && columns && (
+        <ColumnMenu key={menuOf} label={`${columnName(menuColumn)} column`}
+          anchor={menuHead} onClose={closeMenu}
+          groups={columnMenu(menuColumn, { actions: columns, fields: displayFields, field: menuColumn.is === 'field' ? schema?.fields.find((f) => f.name === menuColumn.field) : undefined, sort: sortProp ?? null })} />
+      )}
     </div>
   );
 }

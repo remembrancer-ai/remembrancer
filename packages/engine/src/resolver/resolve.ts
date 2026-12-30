@@ -139,6 +139,16 @@ export class ResolutionLookup {
     return found ? { id: found.id, title: found.title } : null;
   }
 
+  /** Brings the lookup up to date with a node in another folder, whose name is as it was. */
+  follow(node: { id: string; file_path: string }): void {
+    if (!this.loaded) return;
+    const row = this.byBase.get(basename(node.file_path, '.md'))?.find(held => held.id === node.id);
+    if (row === undefined) return;
+    this.byPath.delete(row.file_path);
+    row.file_path = node.file_path;
+    this.byPath.set(row.file_path, row);
+  }
+
   private load(): void {
     if (this.loaded) return;
     for (const row of this.db.prepare('SELECT rowid, id, file_path, title FROM nodes').all() as LookupRow[]) {

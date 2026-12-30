@@ -1,20 +1,12 @@
 import type { App, TFile } from 'obsidian';
 import { isOpenTask, isTask, type ViewVocabulary } from '@vault/viz-ui';
+import type { NoteCandidate } from '@vault/client-core/form';
 import { noteTypes } from '../engine/type-key.js';
 
 /**
  * The notes the task dialog offers for a link field (#814), from what Obsidian has read: no
  * Engine call, so the picker works offline and answers as the user types.
  */
-
-export interface NoteCandidate {
-  /** The link as it is written into the field: `[[Note]]`, with a folder when the name is shared. */
-  link: string;
-  /** The note's name. */
-  label: string;
-  /** Its folder, to tell namesakes apart; empty at the vault's root. */
-  folder: string;
-}
 
 /** How many notes a picker lists at once. */
 export const MAX_CANDIDATES = 12;
@@ -49,9 +41,12 @@ export function linkCandidates(app: App, deps: CandidateDeps, target: string | n
   }
   ranked.sort((a, b) => a.rank - b.rank || Number(b.starts) - Number(a.starts)
     || a.file.basename.localeCompare(b.file.basename) || a.file.path.localeCompare(b.file.path));
-  return ranked.slice(0, MAX_CANDIDATES).map(({ file }) => ({
-    link: `[[${app.metadataCache.fileToLinktext(file, '', true)}]]`,
-    label: file.basename,
-    folder: file.parent?.path === '/' ? '' : file.parent?.path ?? '',
-  }));
+  return ranked.slice(0, MAX_CANDIDATES).map(({ file }) => candidateOf(app, file));
 }
+
+/** A note as it is offered, with the link to it a field is given. */
+export const candidateOf = (app: App, file: TFile): NoteCandidate => ({
+  link: `[[${app.metadataCache.fileToLinktext(file, '', true)}]]`,
+  label: file.basename,
+  folder: file.parent?.path === '/' ? '' : file.parent?.path ?? '',
+});

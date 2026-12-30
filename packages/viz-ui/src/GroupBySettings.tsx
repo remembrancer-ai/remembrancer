@@ -1,3 +1,4 @@
+import { Select } from '@vault/chat-ui/select';
 import type { VizSpec } from './viz-spec.js';
 import { specWithGroupBy } from './viz-spec.js';
 
@@ -18,18 +19,13 @@ export function GroupByPanel({ spec, onSpecChange, field, options, allowNone }: 
   return (
     <label className="viz-settings-row">
       <span className="viz-settings-label">Group by</span>
-      <select
-        aria-label="Group by"
+      <Select
+        label="Group by"
         value={field ?? ''}
-        onChange={(e) => {
-          const next = e.target.value;
-          if (next === '' && !allowNone) return;
-          onSpecChange(specWithGroupBy(spec, next === '' ? null : next));
-        }}
-      >
-        {allowNone ? <option value="">None</option> : field === null && <option value="" disabled>Choose a field</option>}
-        {options.map((f) => <option key={f} value={f}>{f}</option>)}
-      </select>
+        placeholder="Choose a field"
+        options={[...(allowNone ? [{ value: '', label: 'None' }] : []), ...options.map((f) => ({ value: f, label: f }))]}
+        onChange={(next) => onSpecChange(specWithGroupBy(spec, next === '' ? null : next))}
+      />
     </label>
   );
 }

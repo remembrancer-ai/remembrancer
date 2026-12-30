@@ -12,6 +12,7 @@ import type { ResolvedOp } from '../../src/boards/board-ops.js';
 import type { BoardLevelPlan } from '../../src/boards/board-level.js';
 import { BoardSync } from '../../src/boards/board-sync.js';
 import { BoardToolError } from '@vault/board-core';
+import { choose } from '../../../chat-ui/test/choose.js';
 
 /** What the pane told its host, and the pane with that host. */
 const notified: string[] = [];
@@ -1652,7 +1653,7 @@ describe('board composer — new views', () => {
   }
 
   async function submit(tool: string, placeholder: string, text: string): Promise<void> {
-    fireEvent.change(await screen.findByLabelText('composer tool'), { target: { value: tool } });
+    choose(await screen.findByLabelText('composer tool'), tool);
     const input = screen.getByPlaceholderText(placeholder);
     fireEvent.change(input, { target: { value: text } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -1784,7 +1785,7 @@ describe('board composer — new views', () => {
     await waitFor(() => expect(tabIds()).toEqual(['c1']));
     await openPlus();
     await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'One node…' })); });
-    expect((screen.getByLabelText('composer tool') as HTMLSelectElement).value).toBe('get-node');
+    expect((screen.getByLabelText('composer tool') as HTMLButtonElement).value).toBe('get-node');
     expect(screen.getByPlaceholderText('which node?…')).toBeTruthy();
   });
 
@@ -1823,7 +1824,7 @@ describe('board composer — new views', () => {
     await waitFor(() => expect(screen.getByText(/No board is linked to this node yet/)).toBeTruthy());
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'One node…' })); });
-    expect((screen.getByLabelText('composer tool') as HTMLSelectElement).value).toBe('get-node');
+    expect((screen.getByLabelText('composer tool') as HTMLButtonElement).value).toBe('get-node');
     const input = screen.getByPlaceholderText('which node?…');
     fireEvent.change(input, { target: { value: 'the charter' } });
     fireEvent.keyDown(input, { key: 'Enter' });

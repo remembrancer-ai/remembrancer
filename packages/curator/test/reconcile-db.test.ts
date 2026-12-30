@@ -66,9 +66,19 @@ describe('the pairs it left unsettled', () => {
     expect(unsettledPairs(d, [1, 2, 3])).toEqual([]);
     expect(ledgerVerdict(d, 1, 3)!.verdict).toBe('distinct');
     // What the check did is taken back: they disagree again.
-    pairsUnchecked(d, [1, 3]);
+    pairsUnchecked(d, [{ memory_id: 1 }, { memory_id: 3 }]);
     expect(unsettledPairs(d, [1, 2, 3])).toEqual([[1, 2]]);
     expect(ledgerVerdict(d, 1, 3)!.verdict).toBe('distinct');
+  });
+
+  it('stay settled when the change taken back is of a run after the one that settled them (#936)', async () => {
+    const d = pairs();
+    await handOnUnsettledPairs(d, engine() as never);
+    pairsChecked(d, [{ memory_id: 1, told: [2] }], new Date('2026-12-02T03:00:00Z'));
+    pairsUnchecked(d, [{ memory_id: 1, since: '2026-12-05T03:00:00.000Z' }]);
+    expect(unsettledPairs(d, [1, 2])).toEqual([]);
+    pairsUnchecked(d, [{ memory_id: 2, since: '2026-12-02T02:59:00.000Z' }]);
+    expect(unsettledPairs(d, [1, 2])).toEqual([[1, 2]]);
   });
 
   it('wait for another night when the Engine can not be reached', async () => {

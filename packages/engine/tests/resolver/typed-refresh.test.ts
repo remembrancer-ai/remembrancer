@@ -81,3 +81,38 @@ it('preserves untyped origin for parser fallback links in a malformed reference 
   refreshOnCreate(db, 'p2');
   expect(target()).toBe('p1');
 });
+
+it('leaves nothing for a full pass to correct, whatever became of a node (#1065)', () => {
+  db.exec('DELETE FROM relationships; DELETE FROM nodes');
+  createGlobalField(db, { name: 'trip', field_type: 'reference', reference_target: 'trip' });
+  const names = ['Garden', 'garden', 'Kitchen', 'Caf\u00e9', 'Cafe\u0301', 'Plan #2'];
+  const folders = ['', 'Notes/', 'Trips/'];
+  let seed = 1065;
+  const pick = <T>(list: readonly T[]): T => list[(seed = (seed * 48271) % 2147483647) % list.length];
+  const targets = folders.flatMap(folder => names.flatMap(name => [`${folder}${name}`, `${folder}${name}.md`, `${folder}${name}#Beds`, `${folder}${name.toUpperCase()}`]));
+  db.prepare("INSERT INTO nodes (id, file_path, title) VALUES ('links', 'Links.md', 'Links')").run();
+  for (const [i, target] of targets.entries()) for (const field of ['project', 'trip']) {
+    db.prepare('INSERT INTO nodes (id, file_path, title) VALUES (?, ?, ?)').run(`${field}-${i}`, `Sources/${field} ${i}.md`, `${field} ${i}`);
+    db.prepare('INSERT INTO node_fields (node_id, field_name, value_text) VALUES (?, ?, ?)').run(`${field}-${i}`, field, target);
+    db.prepare('INSERT INTO relationships (source_id, target, rel_type, context) VALUES (?, ?, ?, ?)').run(`${field}-${i}`, target, field, field);
+  }
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  let changed = 0;
+  for (let step = 0; step < 400; step++) db.transaction(() => {
+    const id = pick(ids), before = readNodeResolutionIdentity(db, id);
+    const change = before === null ? 'create' : pick(['move', 'move', 'type', 'move and type', 'rename', 'delete']);
+    const name = before === null || change === 'rename' ? pick(names) : before.title!;
+    const path = change === 'type' ? before!.file_path : `${pick(folders)}${name}.md`;
+    if (change === 'delete') db.prepare('DELETE FROM nodes WHERE id = ?').run(id);
+    else if (db.prepare('SELECT 1 FROM nodes WHERE file_path = ? AND id != ?').get(path, id) === undefined) {
+      db.prepare('INSERT INTO nodes (id, file_path, title) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET file_path = excluded.file_path, title = excluded.title').run(id, path, name);
+      if (change !== 'move' && change !== 'rename') {
+        db.prepare('DELETE FROM node_types WHERE node_id = ?').run(id);
+        db.prepare('INSERT INTO node_types (node_id, schema_type) VALUES (?, ?)').run(id, pick(['project', 'trip', 'note']));
+      }
+    }
+    changed += refreshTypedReferences(db, { kind: 'node', before, after: readNodeResolutionIdentity(db, id) }).changed;
+    expect(reconcileTypedReferences(db).changed, `step ${step}: ${change} ${before?.file_path} to ${path}`).toBe(0);
+  })();
+  expect(changed).toBeGreaterThan(200);
+});

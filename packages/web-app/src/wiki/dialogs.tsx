@@ -9,6 +9,7 @@ import type { NodeRow } from '../lib/types.js';
 import { openNote, useVault } from '../lib/vault.js';
 import { NotePicker } from '../ui/note-picker.js';
 import { Button, Dialog, Trouble } from '../ui/parts.js';
+import { Pick } from '../ui/pick.js';
 import { wikiClient } from './curator.js';
 
 export interface Subject { id: string; title: string }
@@ -66,8 +67,8 @@ export function NewTopicWiki({ onClose }: { onClose: () => void }) {
       <form className="wa-form" onSubmit={submit}>
         <label><span>Topic</span><input className="wa-input" required value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="Vector databases" /></label>
         <label><span>Description</span><textarea className="wa-area" rows={2} value={brief} onChange={(event) => setBrief(event.target.value)} placeholder="A sentence or two" /></label>
-        <label><span>Sources</span><select className="wa-select" value={source} onChange={(event) => setSource(event.target.value as typeof source)}><option value="vault">Your notes</option><option value="vault+web">Your notes and the web</option></select></label>
-        {source === 'vault+web' && <label><span>Check the web again every</span><select className="wa-select" value={cadence} onChange={(event) => setCadence(event.target.value)}><option value="24h">Day</option><option value="7d">Week</option><option value="2w">Two weeks</option></select></label>}
+        <label><span>Sources</span><Pick label="Sources" value={source} onChange={setSource} options={[{ value: 'vault', label: 'Your notes' }, { value: 'vault+web', label: 'Your notes and the web' }]} /></label>
+        {source === 'vault+web' && <label><span>Check the web again every</span><Pick label="Check the web again every" value={cadence} onChange={setCadence} options={[{ value: '24h', label: 'Day' }, { value: '7d', label: 'Week' }, { value: '2w', label: 'Two weeks' }]} /></label>}
         <p className="wa-dim">The first build starts now and uses today’s Curator budget.{source === 'vault+web' ? ' Words from the topic are sent to the search provider.' : ''}</p>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !topic.trim()}>{busy ? 'Creating…' : 'Create and build'}</Button></div>

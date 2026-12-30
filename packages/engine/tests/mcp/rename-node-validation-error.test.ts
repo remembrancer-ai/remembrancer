@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
@@ -11,6 +11,7 @@ import { WriteLockManager } from '../../src/sync/write-lock.js';
 import { executeRename } from '../../src/mcp/tools/rename-node.js';
 import { describePipelineError } from '../../src/mcp/tools/errors.js';
 import { PipelineError } from '../../src/pipeline/types.js';
+import { sha256 } from '../../src/indexer/hash.js';
 
 let db: Database.Database;
 let dir: string;
@@ -56,7 +57,7 @@ describe('rename-node validation-failure mapping', () => {
     expect((d?.details.issues as Array<{ code: string }>).some(i => i.code === 'REQUIRED_MISSING')).toBe(true);
   });
 
-  it('annotates node_file_path with the failing REFERENCING note (ref-loop path)', () => {
+  it('does not fail on a REFERENCING note that already lacks a required field, and returns it (#1009)', () => {
     createGlobalField(db, { name: 'priority', field_type: 'string', required: true });
     createSchemaDefinition(db, { name: 'task', field_claims: [{ field: 'priority' }] });
 
@@ -68,7 +69,7 @@ describe('rename-node validation-failure mapping', () => {
     // A 'task' note (missing required field) that links to the primary via [[Target]].
     writeFileSync(join(dir, 'RefNote.md'), '# RefNote');
     db.prepare('INSERT INTO nodes (id, file_path, title, body, content_hash, version) VALUES (?, ?, ?, ?, ?, 1)')
-      .run('ref1', 'RefNote.md', 'RefNote', 'See [[Target]] for context.', 'h2');
+      .run('ref1', 'RefNote.md', 'RefNote', 'See [[Target]] for context.', sha256('# RefNote'));
     db.prepare('INSERT INTO node_types (node_id, schema_type, sort_order) VALUES (?, ?, ?)')
       .run('ref1', 'task', 0);
     // resolved_target_id mirrors what executeMutation stores at insert time
@@ -77,21 +78,11 @@ describe('rename-node validation-failure mapping', () => {
     db.prepare('INSERT INTO relationships (source_id, target, rel_type, context, resolved_target_id) VALUES (?, ?, ?, ?, ?)')
       .run('ref1', 'Target', 'wiki-link', 'ctx', 'tgt');
 
-    let caught: unknown;
-    try {
-      const txn = db.transaction(() => {
-        executeRename(db, new WriteLockManager(), dir,
-          { node_id: 'tgt', file_path: 'Target.md', title: 'Target' }, 'NewTarget', 'NewTarget.md');
-      });
-      txn();
-    } catch (e) {
-      caught = e;
-    }
+    const renamed = db.transaction(() => executeRename(db, new WriteLockManager(), dir,
+      { node_id: 'tgt', file_path: 'Target.md', title: 'Target' }, 'NewTarget', 'NewTarget.md'))();
 
-    expect(caught).toBeInstanceOf(PipelineError);
-    const d = describePipelineError(caught);
-    expect(d?.code).toBe('VALIDATION_FAILED');
-    expect(d?.details.node_file_path).toBe('RefNote.md');
-    expect((d?.details.issues as Array<{ code: string }>).some(i => i.code === 'REQUIRED_MISSING')).toBe(true);
+    expect(renamed.linkingNodeIssues).toMatchObject([{ node_id: 'ref1', title: 'RefNote', file_path: 'RefNote.md',
+      issues: [{ code: 'REQUIRED_MISSING', field: 'priority' }] }]);
+    expect(readFileSync(join(dir, 'RefNote.md'), 'utf8')).toContain('See [[NewTarget]] for context.');
   });
 });

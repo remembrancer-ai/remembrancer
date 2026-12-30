@@ -10,17 +10,21 @@ import type { DossierSubject } from './evidence.js';
 /**
  * Web search for a dossier (#745). Owner's decisions (2026-11-29): a company's dossier may search
  * the web; a person's only when their note links them to a company, and the search then sends
- * their name with that company, so a family member or a friend is never searched for. It is asked
+ * their name with that company. Someone whose note names no company is searched for with another
+ * detail that identifies them, a job or a city, which the owner gives and the note keeps (#991;
+ * owner, 2026-12-25). A name alone is never searched for: it finds other people. The web is asked
  * for with `build-dossier`'s `web` argument, which a live build writes on the subject note as
  * `dossier_web: true` (and `web: false` removes), so nightly rebuilds and later builds search too.
  * Code keeps a result only when its title, snippet or page text holds the subject's full name and,
- * for a person, the name of a company their note links them to. What the kept pages say goes in
+ * for a person, the name of a company their note links them to, or each word of the detail. What the kept pages say goes in
  * its own section, "From the web", each line citing its page; the vault wins where they disagree.
  * A dry run never searches: nothing is spent before the build.
  */
 
 /** The subject note's field that asks for the web, set by a live build's `web` argument. */
 export const DOSSIER_WEB_FIELD = 'dossier_web';
+/** The subject note's field that says what else identifies a person with no company (#991). */
+export const DOSSIER_WEB_DETAIL_FIELD = 'dossier_web_detail';
 /** The one section a line resting on a web page may go in, after the vault's sections. */
 export const WEB_SECTION = 'From the web';
 /** At most this many of the person's companies are named in the guard (the first is in the query). */
@@ -58,8 +62,33 @@ export interface DossierWebPlan {
   readonly names: readonly string[];
   /** For a person: the companies their note links them to; a kept result must hold one too. */
   readonly companies: readonly string[];
+  /** A person whose note names no company: searched for only with a detail (#991). */
+  readonly needsDetail: boolean;
+  /** That detail as given, and the words of it a kept result must hold, each of them. */
+  readonly detail: string | null;
+  readonly detailWords: readonly string[];
   /** Whom the pages must be about, as the prompt says it: "Dana Whitfield at Northwind". */
   readonly who: string;
+}
+
+/** A detail as one line of text, from an argument or a note's field: links by their name, a list by its items. */
+export function detailText(raw: unknown): string {
+  const value = fieldValue(raw);
+  return (Array.isArray(value) ? value : [value]).filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
+    .map(item => String(item).replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, shown?: string) => shown ?? target).replace(/\s+/g, ' ').trim())
+    .filter(item => item !== '').join(', ');
+}
+
+/** Words that join others and are on every page, and a company's legal ending, which a page often leaves out. */
+const JOINING = new Set(['inc', 'incorporated', 'llc', 'ltd', 'limited', 'corp', 'corporation', 'plc', 'gmbh',
+  'a', 'an', 'the', 'and', 'or', 'of', 'in', 'at', 'on', 'for', 'from', 'to', 'with', 'by', 'is', 'as']);
+
+/** The words of a detail that tell this person from another: none that join, and none of the name itself. */
+function identifyingWords(detail: string, names: readonly string[]): string[] {
+  const own = new Set(names.flatMap(name => words(name).trim().split(' ')));
+  const found = [...new Set(words(detail).trim().split(' '))].filter(word => word !== '' && !JOINING.has(word) && !own.has(word));
+  // One letter or digit is on nearly any page.
+  return found.some(word => word.length > 1 || /\p{Lo}/u.test(word)) ? found : [];
 }
 
 /** The names in a field's value: link targets (before any `|` or `#`, the file name of a path) and plain text. */
@@ -82,23 +111,26 @@ function sameText(a: string, b: string): boolean {
   return a.normalize('NFC').trim().toLowerCase() === b.normalize('NFC').trim().toLowerCase();
 }
 
-/** Whether this build searches, and with what: decided before anything is read or spent. */
-export function dossierWebPlan(config: Pick<Config, 'vault'>, subject: Pick<DossierSubject, 'title' | 'kind' | 'node'>, wanted: boolean): DossierWebPlan {
+/** Whether this build searches, and with what: decided before anything is read or spent. `detail` is
+ *  the call's own, in place of the note's. */
+export function dossierWebPlan(config: Pick<Config, 'vault'>, subject: Pick<DossierSubject, 'title' | 'kind' | 'node'>, wanted: boolean,
+  detail?: string): DossierWebPlan {
   const names = [subject.title, ...namesIn(subject.node.fields?.['aliases'])].filter((name, index, all) =>
     all.findIndex(other => sameText(other, name)) === index);
-  const off = (reason: string | null): DossierWebPlan => ({ wanted, on: false, reason, query: null, names, companies: [], who: subject.title });
-  if (!wanted) return off(null);
-  if (subject.kind !== 'person') return { wanted, on: true, reason: null, query: subject.title, names, companies: [], who: subject.title };
   const field = vaultOf(config).companyField;
-  if (field === null) {
-    return off('A person is searched for only with the company their note links them to, and the vault map names no company field.');
-  }
-  const companies = namesIn(subject.node.fields?.[field]).slice(0, MAX_COMPANIES);
-  if (companies.length === 0) {
-    return off(`A person is searched for only with the company their note links them to, and "${subject.title}" names none in ${field}.`);
-  }
-  return { wanted, on: true, reason: null, query: `${subject.title} ${companies[0]}`, names, companies,
-    who: `${subject.title} at ${companies.join(' or ')}` };
+  const companies = subject.kind !== 'person' || field === null ? [] : namesIn(subject.node.fields?.[field]).slice(0, MAX_COMPANIES);
+  const needsDetail = subject.kind === 'person' && companies.length === 0;
+  const given = needsDetail ? detailText(detail ?? subject.node.fields?.[DOSSIER_WEB_DETAIL_FIELD]) : '';
+  const detailWords = identifyingWords(given, names);
+  const plan = { wanted, on: false, reason: null, query: null, names, companies: [], needsDetail, detail: given === '' ? null : given, detailWords, who: subject.title };
+  if (!wanted) return plan;
+  if (subject.kind !== 'person') return { ...plan, on: true, query: subject.title };
+  if (companies.length > 0) return { ...plan, on: true, query: `${subject.title} ${companies[0]}`, companies, who: `${subject.title} at ${companies.join(' or ')}` };
+  if (detailWords.length > 0) return { ...plan, on: true, query: `${subject.title} ${given}`, who: `${subject.title} (${given})` };
+  const company = field === null ? '' : `a company in ${field}, or `;
+  return { ...plan, reason: given === ''
+    ? `A web search for "${subject.title}" needs one more detail, so it doesn't find someone else with this name: ${company}a job or a city in ${DOSSIER_WEB_DETAIL_FIELD}.`
+    : `"${given}" doesn't tell "${subject.title}" from someone else with this name: a web search needs ${company}a job or a city in ${DOSSIER_WEB_DETAIL_FIELD}.` };
 }
 
 /** One kept result, as the evidence shows it and a line cites it ("w2"). */
@@ -122,7 +154,7 @@ export interface DossierWebSearch {
   readonly results: readonly DossierWebResult[];
   /** Results the search gave with an http(s) address. */
   readonly found: number;
-  /** Of those, the ones left out for not naming the subject (and, for a person, their company). */
+  /** Of those, the ones left out for not naming the subject (and, for a person, their company or detail). */
   readonly leftOut: number;
   /** The search failed: why. The build goes on from the vault alone. */
   readonly failed: string | null;
@@ -149,12 +181,15 @@ function forms(name: string, company: boolean): string[] {
   return [...new Set([folded, ...(bare.length >= 3 ? [bare] : [])])];
 }
 
-/** Whether a result is about the subject: it holds one of its names and, for a person, one of their companies. */
-export function aboutSubject(text: string, names: readonly string[], companies: readonly string[], subjectIsCompany: boolean): boolean {
+/** Whether a result is about the subject: it holds one of its names and, for a person, one of their
+ *  companies or each word of the detail that identifies them. */
+export function aboutSubject(text: string, names: readonly string[], companies: readonly string[], subjectIsCompany: boolean,
+  detailWords: readonly string[] = []): boolean {
   const page = words(text);
   const holds = (list: readonly string[], company: boolean): boolean =>
     list.some(name => forms(name, company).some(form => page.includes(` ${form} `)));
-  return holds(names, subjectIsCompany) && (companies.length === 0 || holds(companies, true));
+  return holds(names, subjectIsCompany) && (companies.length === 0 || holds(companies, true))
+    && detailWords.every(word => page.includes(` ${word} `));
 }
 
 /** A day from a search result's published date, when it is a real one. */
@@ -230,7 +265,7 @@ export async function searchDossierWeb(engine: Pick<CoreDeps['engine'], 'webSear
   }));
   const kept: DossierWebResult[] = [];
   for (const item of read) {
-    if (!aboutSubject(`${item.result.title}\n${item.shown}`, plan.names, companies, subjectIsCompany)) continue;
+    if (!aboutSubject(`${item.result.title}\n${item.shown}`, plan.names, companies, subjectIsCompany, plan.detailWords)) continue;
     kept.push({ ref: `w${kept.length + 1}`, title: item.result.title.trim() || new URL(item.result.url).hostname, url: item.result.url,
       published: publishedDay(item.result.published), text: item.shown, truncated: item.truncated, originalChars: item.originalChars });
   }

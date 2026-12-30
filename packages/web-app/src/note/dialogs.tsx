@@ -1,10 +1,14 @@
 import { useState, type FormEvent } from 'react';
+import { LinkPicker, writtenValue } from '@vault/client-core/form';
 import { useAction, useTool } from '../lib/data.js';
 import { counted } from '../lib/format.js';
 import { engine } from '../lib/server.js';
 import { wrote } from '../lib/toasts.js';
 import { Button, Dialog, Loading, Trouble } from '../ui/parts.js';
-import { useTypes } from './types.js';
+import { byName, none, Pick } from '../ui/pick.js';
+import { findFor } from './find.js';
+import { useGuesses } from './guesses.js';
+import { useTypes, withoutType } from './types.js';
 
 export interface NoteRef { id: string; title: string | null; version?: number }
 
@@ -83,30 +87,41 @@ export function MoveNote({ note, onClose }: { note: NoteRef & { file_path: strin
   );
 }
 
-/** A new note: a title and a type; the rest is written in the editor. `fields` are for the type it opens with, and are left out when another is chosen. */
-export function NewNote({ title: initial = '', type: initialType, fields = {}, onClose, onCreated }: { title?: string; type?: string; fields?: Record<string, unknown>; onClose: () => void; onCreated: (id: string) => void }) {
+/** A new note: a title, a type and the links it most likely has, from the node that is open; the rest is written in the editor. `fields` are for the type it opens with, and are left out when another is chosen. `task`: the type of one that is a task and nothing else. */
+export function NewNote({ title: initial = '', type: givenType, task, fields = {}, onClose, onCreated }: { title?: string; type?: string; task?: string; fields?: Record<string, unknown>; onClose: () => void; onCreated: (id: string, title: string) => void }) {
+  const initialType = task ?? givenType;
   const [title, setTitle] = useState(initial);
   const [type, setType] = useState(initialType ?? '');
   const types = useTypes();
   const { busy, error, run } = useAction();
   const set = type === (initialType ?? '') ? Object.entries(fields) : [];
+  const guesses = useGuesses(type || null);
+  /** The guesses that were changed or cleared, for the type they were made for. */
+  const [changed, setChanged] = useState<{ type: string; links: Readonly<Record<string, readonly string[]>> }>({ type, links: {} });
+  const own = changed.type === type ? changed.links : {};
+  const linked = guesses.map((guess) => ({ ...guess, links: own[guess.field.name] ?? [guess.link] }));
   const submit = (event: FormEvent): void => {
     event.preventDefault();
+    const given = [...linked.flatMap(({ field, many, links }) => (links.length > 0 ? [[field.name, writtenValue(field, many ? links : links[0])] as const] : [])), ...set];
     void run(async () => {
-      const { data } = await engine.run<{ node_id: string; operation_id?: string }>('create-node', { title: title.trim(), types: type ? [type] : [], ...(set.length > 0 ? { fields: Object.fromEntries(set) } : {}), dry_run: false });
+      const { data } = await engine.run<{ node_id: string; operation_id?: string }>('create-node', { title: title.trim(), types: type ? [type] : [], ...(given.length > 0 ? { fields: Object.fromEntries(given) } : {}), dry_run: false })
+        .catch((failure: unknown) => { throw task ? withoutType(failure, task, 'tasks') : failure; });
       wrote(`Created “${title.trim()}”.`, data.operation_id);
       onClose();
-      onCreated(data.node_id);
+      onCreated(data.node_id, title.trim());
     });
   };
   return (
-    <Dialog title="New node" onClose={onClose}>
+    <Dialog title={task ? 'New task' : 'New node'} onClose={onClose}>
       <form className="wa-form" onSubmit={submit}>
         <label><span>Title</span><input className="wa-input" autoFocus required value={title} onChange={(event) => setTitle(event.target.value)} /></label>
-        <label><span>Type</span><select className="wa-select" value={type} onChange={(event) => setType(event.target.value)}><option value="">None</option>{types.filter((row) => row.has_schema).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
+        {!task && <label><span>Type</span><Pick label="Type" value={type} onChange={setType} options={[none(), ...byName(types.filter((row) => row.has_schema).map((row) => row.name))]} /></label>}
+        {linked.map(({ field: { name, referenceTarget }, label, many, links }) => (
+          <div key={name} className="wa-field wa-node-form"><span>{label}</span><LinkPicker label={label} many={many} value={links} search={(text) => findFor(referenceTarget, text)} onChange={(next) => setChanged({ type, links: { ...own, [name]: next } })} /></div>
+        ))}
         {set.length > 0 && <p className="wa-dim">From this view’s filters: {set.map(([name, value]) => `${name} ${Array.isArray(value) ? value.join(', ') : String(value)}`).join(', ')}</p>}
         {error && <Trouble>{error}</Trouble>}
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !title.trim()}>{busy ? 'Creating…' : 'Create node'}</Button></div>
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !title.trim()}>{busy ? 'Creating…' : task ? 'Create task' : 'Create node'}</Button></div>
       </form>
     </Dialog>
   );

@@ -8,6 +8,7 @@ import { noteHref, useVault } from '../lib/vault.js';
 import { parseDefault, valueText, type GlobalField } from '../schema/schema.js';
 import { Link } from '../ui/link.js';
 import { Button, ButtonLink, Card, Dialog, Pager, Quiet, Row, Shown, Trouble } from '../ui/parts.js';
+import { byName, Pick } from '../ui/pick.js';
 import { ChangeAll } from './bulk.js';
 import { FillFields } from './fill.js';
 
@@ -39,7 +40,7 @@ function SetOnAll({ row, fix, from, onClose }: { row: CleanupRow; fix: Fix; /** 
   return (
     <Dialog title={from === undefined ? row.title : `Change “${from}” to…`} onClose={onClose}>
       <form className="wa-form" onSubmit={next}>
-        <label><span>{fix.field}</span>{choices ? <select className="wa-select" value={typed} onChange={(event) => setTyped(event.target.value)}><option value="">Pick one</option>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select> : <input className="wa-input" value={typed} onChange={(event) => setTyped(event.target.value)} />}</label>
+        <label><span>{fix.field}</span>{choices ? <Pick label={fix.field} value={typed} onChange={setTyped} placeholder="Pick one" options={byName(choices)} /> : <input className="wa-input" value={typed} onChange={(event) => setTyped(event.target.value)} />}</label>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={!typed.trim()}>Preview</Button></div>
       </form>

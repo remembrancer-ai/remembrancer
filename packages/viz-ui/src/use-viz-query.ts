@@ -260,7 +260,7 @@ export interface VizQueryVM {
  * can differ when a value round-trips through a backend or Object.entries
  * reversal in tests.
  */
-function canonicalStringify(value: unknown): string {
+export function canonicalStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return "[" + value.map(canonicalStringify).join(",") + "]";
   }

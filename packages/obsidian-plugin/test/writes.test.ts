@@ -5,10 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 /**
- * The plugin's rule about the vault (root AGENTS.md, #564, #814 and #869): it writes task notes, and
- * the fields a schema defines on other notes, and from one module, `src/tasks/task-writer.ts`,
+ * The plugin's rule about the vault (root AGENTS.md, #564, #814, #869 and #1030): it writes task notes,
+ * makes a note of any type the vault defines from a line that is given that type, gives a note one
+ * more type, and sets the fields a schema defines, all from one module, `src/tasks/task-writer.ts`,
  * whose own tests hold it to that. One other module changes a note, through the editor it is open
- * in: `src/tasks/convert-line.ts` puts a link where a converted line was. Everything else goes
+ * in: `src/tasks/line-link.ts` puts a link where such a line was. Everything else goes
  * through Engine's tools. A new call to one of Obsidian's write methods
  * anywhere else fails here, so widening the rule is a decision someone makes, not a drift.
  */
@@ -20,7 +21,7 @@ const FILE_WRITES = /\b(?:processFrontMatter|createFolder|createBinary|modifyBin
 const EDITOR_WRITES = /\b(?:replaceRange|replaceSelection|setLine)\s*\(|\beditor\s*\.\s*(?:setValue|transaction)\s*\(/;
 
 const FILE_WRITERS = ['tasks/task-writer.ts'];
-const EDITOR_WRITERS = ['tasks/convert-line.ts'];
+const EDITOR_WRITERS = ['tasks/line-link.ts'];
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -44,7 +45,7 @@ it('only the task writer changes files in the vault', () => {
   expect(Object.keys(callers(FILE_WRITES))).toEqual(FILE_WRITERS);
 });
 
-it('only "Convert line to task" changes the text of an open editor', () => {
+it('only a line that becomes a node changes the text of an open editor', () => {
   expect(Object.keys(callers(EDITOR_WRITES))).toEqual(EDITOR_WRITERS);
 });
 

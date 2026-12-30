@@ -9,6 +9,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { ok, fail } from './errors.js';
+import { unreadFilesSkipped } from './content-hash-helpers.js';
 import {
   patchSchemaDefinition,
   updateSchemaDefinition,
@@ -17,11 +18,13 @@ import {
 } from '../../schema/crud.js';
 import { diffClaims, propagateSchemaChange } from '../../schema/propagate.js';
 import { readCurrentClaims } from '../../schema/claims.js';
-import { renderSchemaFile } from '../../schema/render.js';
+import { renderFieldsFile, renderSchemaFile } from '../../schema/render.js';
 import { previewSchemaChange, previewSchemaPatch } from '../../schema/preview.js';
 import { SchemaValidationError } from '../../schema/errors.js';
+import { addFixedChoices, checkValueFixes, fieldsWithNewChoices, valueFixSchema } from '../../schema/value-fixes.js';
 import { createOperation, finalizeOperation } from '../../undo/operation.js';
 import { captureSchemaSnapshot } from '../../undo/schema-snapshot.js';
+import { captureGlobalFieldSnapshot } from '../../undo/global-field-snapshot.js';
 import type { WriteLockManager } from '../../sync/write-lock.js';
 import type { SyncLogger } from '../../sync/sync-logger.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
@@ -31,19 +34,23 @@ const fieldClaimSchema = z.object({
   label: z.string().optional(),
   description: z.string().optional(),
   sort_order: z.number().optional(),
-  required: z.boolean().optional(),
-  ai_guessable: z.boolean().optional(),
+  required: z.boolean().nullable().optional(),
+  ai_guessable: z.boolean().nullable().optional(),
   default_value: z.unknown().optional(),
-  default_value_overridden: z.boolean().optional().describe('Set true when default_value key is present, even if null'),
+  default_value_overridden: z.boolean().optional().describe('Set true when default_value key is present, even if null; false clears the type\'s own default'),
   enum_groups_override: enumGroupsSchema.nullable().optional(),
   expected_enum_groups_hash: z.string().optional(),
   expected_global_enum_groups_hash: z.string().optional(),
-  enum_values_override: z.array(z.string()).optional().describe('Per-type enum values (replaces global for this type)'),
+  enum_values_override: z.array(z.string()).nullable().optional().describe('Per-type enum values (replaces global for this type)'),
 });
 
 const TOOL_DESC =
   'Updates an existing schema definition. If field_claims is provided, it replaces all existing claims. ' +
   'Alternatively, use add_field_claims, update_field_claims, and remove_field_claims for patch-style claim edits. ' +
+  'In update_field_claims, null for required, ai_guessable, enum_values_override or enum_groups_override, and default_value_overridden:false, ' +
+  'clear the type\'s own setting so it uses the global field\'s; that is always allowed, whatever overrides_allowed says. ' +
+  'A change is refused while a node of the type holds a value that is not a choice of its field, with the values in error.details.groups[].invalid_values; ' +
+  'value_fixes says what to do with each (make it a choice, change it, or clear it), in the same change and the same undo. ' +
   'When dry_run=true, returns a preview (claim diff, orphan counts, propagation numbers) without committing — ' +
   'a response with ok:false on a dry-run means the change WOULD BE REJECTED if committed, not that the dry-run itself failed; ' +
   'preview data is then in error.details alongside groups. ' +
@@ -69,13 +76,14 @@ export function registerUpdateSchema(
         add_field_claims: z.array(fieldClaimSchema).optional().describe('Field claims to add without replacing existing claims'),
         update_field_claims: z.array(fieldClaimSchema).optional().describe('Existing field claims to patch by field name without changing other claims'),
         remove_field_claims: z.array(z.string()).optional().describe('Field names to remove from this schema without replacing other claims'),
+        value_fixes: z.array(valueFixSchema).optional().describe('What to do with stored values that are not choices of their field. A value that fits already is never touched'),
         metadata: z.unknown().optional().describe('New metadata; saved definitions are preserved'),
         expected_relationship_views_hash: z.string().optional().describe('Required current discovery hash when updating saved definitions'),
         dry_run: z.boolean().optional().describe('Preview the effect without committing'),
         confirm_large_change: z.boolean().optional().describe('Acknowledge the change would orphan field values. Required when propagation would orphan any field.'),
       }, { description: 'Replace saved relation/rollup definitions; null removes them', allowRemoval: true }),
     },
-    async ({ name, dry_run, confirm_large_change, ...rest }) => {
+    async ({ name, dry_run, confirm_large_change, value_fixes: valueFixes = [], ...rest }) => {
       if (!ctx?.writeLock || !ctx?.vaultPath) {
         return fail('INTERNAL_ERROR', 'update-schema requires write context (writeLock + vaultPath).');
       }
@@ -85,6 +93,7 @@ export function registerUpdateSchema(
       let normalized;
       try {
         normalized = normalizeSchemaUpdate(rest);
+        checkValueFixes(valueFixes);
       } catch (err) {
         if (err instanceof ClassificationError) return fail(err.code, err.message, {details:err.details as Record<string,unknown>});
         if (err instanceof RollupError || err instanceof SummaryError) return fail(err.code, err.message, { details: err.details });
@@ -97,8 +106,8 @@ export function registerUpdateSchema(
       try {
         classification = previewSchemaClassification(db,name,normalized.input);
         preview = normalized.kind === 'patch'
-          ? previewSchemaPatch(db, writeLock, vaultPath, name, normalized.input)
-          : previewSchemaChange(db, writeLock, vaultPath, name, normalized.input);
+          ? previewSchemaPatch(db, writeLock, vaultPath, name, normalized.input, valueFixes)
+          : previewSchemaChange(db, writeLock, vaultPath, name, normalized.input, valueFixes);
       } catch (err) {
         if (err instanceof ClassificationError) return fail(err.code, err.message, {details:err.details as Record<string,unknown>});
         if (err instanceof RollupError || err instanceof SummaryError) return fail(err.code, err.message, { details: err.details });
@@ -168,23 +177,32 @@ export function registerUpdateSchema(
             ),
           });
           captureSchemaSnapshot(db, transactionOperationId, name);
-          const hasClaimMutation = normalized.kind === 'patch'
+          const extended = fieldsWithNewChoices(valueFixes);
+          for (const field of extended) captureGlobalFieldSnapshot(db, transactionOperationId, field, { definition_only: true });
+          const hasClaimMutation = valueFixes.length > 0 || (normalized.kind === 'patch'
             ? normalized.input.add_field_claims !== undefined ||
               normalized.input.update_field_claims !== undefined ||
               normalized.input.remove_field_claims !== undefined
-            : normalized.input.field_claims !== undefined;
+            : normalized.input.field_claims !== undefined);
           const oldClaims = hasClaimMutation ? readCurrentClaims(db, name) : [];
           finalResult = normalized.kind === 'patch'
             ? patchSchemaDefinition(db, name, normalized.input)
             : updateSchemaDefinition(db, name, normalized.input);
+          const newChoices = addFixedChoices(db, name, valueFixes);
           if (hasClaimMutation) {
             const diff = diffClaims(oldClaims, readCurrentClaims(db, name));
             propagation = propagateSchemaChange(
               db, writeLock, vaultPath, name, diff, ctx.syncLogger,
-              { operation_id: transactionOperationId, fsRollback },
+              { operation_id: transactionOperationId, fsRollback, valueFixes, newChoices },
             );
           }
           rendered = renderSchemaFile(db, vaultPath, name, fsRollback);
+          if (extended.length > 0) {
+            renderFieldsFile(db, vaultPath, fsRollback);
+            const sharing = db.prepare('SELECT DISTINCT schema_name FROM schema_field_claims WHERE schema_name <> ? AND field IN (SELECT value FROM json_each(?))')
+              .all(name, JSON.stringify(extended)) as Array<{ schema_name: string }>;
+            for (const { schema_name } of sharing) renderSchemaFile(db, vaultPath, schema_name, fsRollback);
+          }
           return transactionOperationId;
         });
 
@@ -199,18 +217,12 @@ export function registerUpdateSchema(
             ctx.embeddingIndexer?.enqueue({ node_id: nodeId, source_type: 'node' });
           }
         }
-        const skipped = propagation?.skipped_unread ?? [];
         return ok({ ...finalResult!, propagation, operation_id }, [
           ...(!rendered ? [{
             code: 'SCHEMA_FILE_RENDER_BLOCKED' as const, severity: 'warning' as const,
             message: 'Schema definitions committed; YAML export was blocked by an external edit.', details: { schema: name },
           }] : []),
-          // Notes whose file held a save the Engine had not read were left as they are (#855).
-          ...(skipped.length > 0 ? [{
-            code: 'UNREAD_FILES_SKIPPED' as const, severity: 'warning' as const,
-            message: `${skipped.length} note(s) were left as they are because each holds a change saved moments ago that the Engine has not read yet; the Engine reads them against the new schema within seconds.`,
-            details: { notes: skipped.slice(0, 20), total: skipped.length },
-          }] : []),
+          ...unreadFilesSkipped(propagation?.skipped_unread ?? []),
         ]);
       } catch (err) {
         if (err instanceof ClassificationError) return fail(err.code, err.message, {details:err.details as Record<string,unknown>});

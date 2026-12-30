@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useTool } from '../lib/data.js';
-import { engine } from '../lib/server.js';
+import { engine, ToolError } from '../lib/server.js';
 
 export interface TypeRow { name: string; display_name: string | null; node_count: number; has_schema: boolean; claim_count: number | null; default_directory: string | null }
 
@@ -14,3 +14,7 @@ export function useVizTypeNames(): string[] {
   const types = useTypes();
   return useMemo(() => types.map((type) => type.name), [types]);
 }
+
+/** The vault map names a type for daily notes and one for tasks whether or not the vault has it: said so, and where to change it. */
+export const withoutType = (error: unknown, type: string, what: string): unknown =>
+  error instanceof ToolError && error.code === 'UNKNOWN_TYPE' ? new Error(`Your vault has no “${type}” type, which its vault map names for ${what}. Add the type on the Schema page, or choose another in Settings, under Vault map.`) : error;

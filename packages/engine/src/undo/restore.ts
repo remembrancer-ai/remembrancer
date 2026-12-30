@@ -10,7 +10,7 @@ import { existsSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { executeMutation } from '../pipeline/execute.js';
 import { assertFileAsIndexed } from '../pipeline/file-as-indexed.js';
-import { catalogIdentity, sameCatalogIdentity, shareCatalogs, type CatalogIdentity, type SharedCatalogs } from '../pipeline/shared-catalogs.js';
+import { RunCatalogs, type SharedCatalogs } from '../pipeline/shared-catalogs.js';
 import { executeDeletion } from '../pipeline/delete.js';
 import { WriteLockManager } from '../sync/write-lock.js';
 import { reconstructValue } from '../pipeline/classify-value.js';
@@ -18,15 +18,15 @@ import { sha256 } from '../indexer/hash.js';
 import type { Conflict, ConflictReason, KeptMovedFile, RestoreResult, UndoSnapshotRow } from './types.js';
 import { getSnapshots, getOperation, markUndone } from './operation.js';
 import { restoreSchemaSnapshot, type SchemaRestoreFileAction } from './schema-snapshot.js';
-import { restoreGlobalFieldSnapshot, type GlobalFieldRestoreFileAction } from './global-field-snapshot.js';
+import { fieldValuesToRestore, restoreGlobalFieldSnapshot, type GlobalFieldRestoreFileAction } from './global-field-snapshot.js';
 import { safeVaultPath } from '../pipeline/safe-path.js';
 import { atomicWriteFile, readFileIfExists, readFileOrNull } from '../pipeline/file-writer.js';
-import { loadSchemaContext } from '../pipeline/schema-context.js';
+import { loadReferenceDefinitions, loadSchemaContext } from '../pipeline/schema-context.js';
 import { rejectedValueFields, validateProposedState } from '../validation/validate.js';
 import { renderNode } from '../renderer/render.js';
 import { computeFieldOrdering, frontmatterKeyOrder } from '../renderer/field-order.js';
 import { renderFieldsFile, renderSchemaFile, schemaFilePath } from '../schema/render.js';
-import { readExplicitNullFields, renameExplicitNullField } from '../fields/explicit-null.js';
+import { readExplicitNullFields } from '../fields/explicit-null.js';
 import { assertFieldGuessCandidateIdentityBudget } from '../field-guess/candidate-contract.js';
 import { keptFileFields, readFileFields, type FileField } from '../pipeline/kept-file-fields.js';
 import { snapshotFileOnlyFields } from './file-only-fields.js';
@@ -130,6 +130,15 @@ export function detectConflicts(
       }
     }
   }
+  // A shared field's values changed since, on a node the operation holds no snapshot of (#1036).
+  if (tableExists(db, 'undo_global_field_snapshots')) {
+    const known = new Set(conflicts.map(c => c.node_id));
+    for (const conflict of fieldValuesToRestore(db, operation_id).conflicts) {
+      if (known.has(conflict.node_id)) continue;
+      known.add(conflict.node_id);
+      conflicts.push({ operation_id, reason: 'modified_after_operation', ...conflict });
+    }
+  }
   return conflicts;
 }
 
@@ -194,7 +203,10 @@ export function restoreOperation(
 
   let undone = 0;
   const deletedNodeIds: string[] = [];
-  let skipped = 0;
+  const left = new Set([...conflictedIds].filter(id => resolveMap.get(id) !== 'revert'));
+  // A node only a field's change wrote has no snapshot below to count.
+  const ownSnapshot = new Set(snapshots.map(s => s.node_id));
+  let skipped = [...left].filter(id => !ownSnapshot.has(id) && resolveMap.get(id) === 'skip').length;
   let blockedSchemaExports: string[] = [];
   let keptFiles: KeptMovedFile[] = [];
   const fileEffects: RestoreFileEffects = {
@@ -216,21 +228,8 @@ export function restoreOperation(
       // Global fields before node snapshots so later node restores validate
       // against restored global field definitions.
       for (const snap of globalFieldSnaps) {
-        const markerNodeIds = (db.prepare(
-          'SELECT node_id FROM node_explicit_null_fields WHERE field_name = ? ORDER BY node_id',
-        ).all(snap.field_name) as Array<{ node_id: string }>).map(row => row.node_id);
-        const snapRow = db.prepare(
-          'SELECT was_new, was_renamed_from FROM undo_global_field_snapshots WHERE operation_id = ? AND field_name = ?',
-        ).get(operation_id, snap.field_name) as { was_new: number; was_renamed_from: string | null } | undefined;
-        const action = restoreGlobalFieldSnapshot(db, operation_id, snap.field_name, vaultPath);
-        if (snapRow?.was_renamed_from) {
-          renameExplicitNullField(db, snap.field_name, snapRow.was_renamed_from);
-        }
-        if (action) {
-          // Undoing a creation leaves every note as it is, empty values included.
-          if (snapRow?.was_new !== 1) action.nodeIds = [...new Set([...action.nodeIds, ...markerNodeIds])].sort();
-          fileEffects.globalFieldActions.push(action);
-        }
+        const action = restoreGlobalFieldSnapshot(db, operation_id, snap.field_name, vaultPath, left);
+        if (action) fileEffects.globalFieldActions.push(action);
       }
 
       // Schema/global snapshots can re-enable AI candidate identities. Keep
@@ -248,7 +247,7 @@ export function restoreOperation(
       const buckets = { create: [] as UndoSnapshotRow[], update: [] as UndoSnapshotRow[], delete: [] as UndoSnapshotRow[] };
       for (const s of snapshots) {
         const resolution = resolveMap.get(s.node_id);
-        if (conflictedIds.has(s.node_id) && resolution !== 'revert') {
+        if (left.has(s.node_id)) {
           if (resolution === 'skip') skipped++;
           continue;
         }
@@ -270,17 +269,11 @@ export function restoreOperation(
       }
       // Like a rename's reference rewrites (#575), the restores share the node catalogs
       // their writes resolve links against. Each building its own from every node in the
-      // vault made an undo cost its notes times the vault's size (#589). A restore that puts
-      // back its note's path, title or types builds its own, as before; after a restore that
-      // changed its note's path, title, types or aliases, the next ones start a new set.
+      // vault made an undo cost its notes times the vault's size (#589, #1065).
       // Creates come first and each adds a note, so the set starts here.
-      let shared: SharedCatalogs | null = null;
+      const catalogs = new RunCatalogs(db);
       for (const s of buckets.update) {
-        const before = catalogIdentity(db, s.node_id);
-        const keepsIdentity = restoreKeepsIdentity(before, s);
-        if (keepsIdentity) shared ??= shareCatalogs(db);
-        const written = restoreUpdate(db, writeLock, vaultPath, s, keepsIdentity ? shared ?? undefined : undefined);
-        if (!keepsIdentity || !sameCatalogIdentity(before, catalogIdentity(db, s.node_id))) shared = null;
+        const written = catalogs.write(s.node_id, shared => restoreUpdate(db, writeLock, vaultPath, s, shared));
         if (written) {
           fileEffects.nodeWrites.set(written.node_id, {
             file_path: written.file_path,
@@ -418,18 +411,6 @@ function restoreCreate(
   return { node_id: result.node_id, file_path: result.file_path, touched, ...(fileOnly.length > 0 ? { file_only: fileOnly } : {}) };
 }
 
-/**
- * Whether restoring `snap` leaves its note's path, title and types as they are now, so the
- * write can resolve against catalogs built before it (an undo write keeps the title given).
- */
-function restoreKeepsIdentity(current: CatalogIdentity | null, snap: UndoSnapshotRow): boolean {
-  if (current === null || snap.types === null) return false;
-  const types = [...(JSON.parse(snap.types) as string[])].sort();
-  return current.file_path === snap.file_path
-    && current.title === (snap.title ?? '')
-    && isDeepStrictEqual(current.types, types);
-}
-
 /** Restore an updated node to its pre-state. */
 function restoreUpdate(
   db: Database.Database,
@@ -492,8 +473,10 @@ function restoreUpdate(
 }
 
 /**
- * The snapshot's file-only fields an update's restore writes back (#656): only those the
- * restore changes, since a field it leaves alone keeps what the file shows now, as before.
+ * The snapshot's file-only fields an update's restore writes back (#656): those the restore
+ * changes, and those the file no longer has. A write that emptied or merged away such a field
+ * leaves the database as it was, with no value, so only the file tells that the text is gone
+ * (#1013). Any other field keeps what the file shows now, as before.
  * None when the file holds an edit the database has not read: the restore cannot tell that
  * text from the operation's, and must not put old text over it.
  */
@@ -509,7 +492,8 @@ function restorableFileOnlyFields(
   const content = movedFrom !== undefined ? movedFrom.content : readFileOrNull(safeVaultPath(vaultPath, current.file_path));
   if (content !== null && (current.content_hash === null || sha256(content) !== current.content_hash)) return [];
   const changed = new Set(touched);
-  return fields.filter(field => changed.has(field.name));
+  const shown = new Set(readFileFields(content).map(field => field.name));
+  return fields.filter(field => changed.has(field.name) || !shown.has(field.name));
 }
 
 /** Undo a create by deleting the node that was created. */
@@ -768,7 +752,7 @@ function restoredNodeContent(
 
   const referenceFields = new Set<string>();
   const listReferenceFields = new Set<string>();
-  for (const [name, gf] of globalFields) {
+  for (const [name, gf] of loadReferenceDefinitions(db, globalFields, Object.keys(finalFields))) {
     if (gf.field_type === 'reference') referenceFields.add(name);
     if (gf.field_type === 'list' && gf.list_item_type === 'reference') listReferenceFields.add(name);
   }
@@ -963,28 +947,18 @@ function assertRestoredFilesAsIndexed(
     LEFT JOIN nodes n ON n.id = s.node_id
     WHERE s.operation_id = ? AND (n.file_path IS NULL OR s.was_deleted = 1 OR n.file_path = s.file_path)
   `);
-  const fieldSnapshots = tableExists(db, 'undo_global_field_snapshots')
-    // An undone create-global-field (`was_new`) removes the definition and writes no note; every
-    // other global-field restore rewrites the notes it recorded (`restoreGlobalFieldSnapshot`).
-    ? db.prepare('SELECT node_fields FROM undo_global_field_snapshots WHERE operation_id = ? AND was_new = 0')
-    : null;
+  const hasFieldSnapshots = tableExists(db, 'undo_global_field_snapshots');
   for (const operationId of operationIds) {
     const conflicted = new Set(
       detectConflicts(db, vaultPath, operationId, getSnapshots(db, operationId), operationsInThisCall).map(c => c.node_id),
     );
-    for (const row of snapshots.all(operationId) as Array<{ node_id: string }>) {
-      if (conflicted.has(row.node_id) && resolution.get(row.node_id) !== 'revert') continue;
-      nodeIds.add(row.node_id);
-    }
-    // A global field's restore rewrites the notes it recorded whatever their conflicts say.
-    for (const row of (fieldSnapshots?.all(operationId) ?? []) as Array<{ node_fields: string }>) {
-      let entries: unknown;
-      try { entries = JSON.parse(row.node_fields); } catch { continue; }
-      if (!Array.isArray(entries)) continue;
-      for (const entry of entries) {
-        const nodeId = (entry as { node_id?: unknown } | null)?.node_id;
-        if (typeof nodeId === 'string') nodeIds.add(nodeId);
-      }
+    const written = [
+      ...(snapshots.all(operationId) as Array<{ node_id: string }>).map(row => row.node_id),
+      ...(hasFieldSnapshots ? fieldValuesToRestore(db, operationId).node_ids : []),
+    ];
+    for (const nodeId of written) {
+      if (conflicted.has(nodeId) && resolution.get(nodeId) !== 'revert') continue;
+      nodeIds.add(nodeId);
     }
   }
   const current = db.prepare('SELECT file_path FROM nodes WHERE id = ?');

@@ -44,10 +44,29 @@ export function VizKanban({ rows, groupBy, displayFields, onOpenPreview, refFiel
     );
   }
 
+  const groups = groupRows(rows, groupBy, scale);
+
+  /** Left and Right go to the column beside; with Shift, the card goes there, as if dragged. */
+  function handleKeyDown(e: React.KeyboardEvent<HTMLElement>) {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    const card = (e.target as Element).closest<HTMLElement>('.kcard');
+    if (step === 0 || !card || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const at = groups.findIndex((g) => g.rows.some((r) => r.id === card.dataset['rowId']));
+    const beside = groups[at + step];
+    if (at === -1 || !beside) return;
+    if (e.shiftKey) { setStatus?.(card.dataset['rowId']!, groupBy, beside.value); return; }
+    const index = groups[at]!.rows.findIndex((r) => r.id === card.dataset['rowId']);
+    const next = beside.rows[Math.min(index, beside.rows.length - 1)];
+    const to = [...e.currentTarget.querySelectorAll<HTMLElement>('.kcard')].find((el) => el.dataset['rowId'] === next?.id);
+    to?.querySelector<HTMLElement>('.kc-title button')?.focus({ preventScroll: true });
+    to?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
+
   return (
     <div className="viz-body">
-      <div className="vkanban">
-        {groupRows(rows, groupBy, scale).map((g) => {
+      <div className="vkanban" onKeyDown={handleKeyDown}>
+        {groups.map((g) => {
           const width = columnWidths?.[g.value];
           return (
             <div
@@ -71,6 +90,7 @@ export function VizKanban({ rows, groupBy, displayFields, onOpenPreview, refFiel
                   <div
                     className="kcard"
                     key={r.id}
+                    data-row-id={r.id}
                     draggable={setStatus ? true : undefined}
                     onDragStart={setStatus ? (e) => e.dataTransfer.setData('text/plain', r.id) : undefined}
                     title={groupsOnList && onSetStatus ? GROUPED_ON_LIST_HINT : undefined}

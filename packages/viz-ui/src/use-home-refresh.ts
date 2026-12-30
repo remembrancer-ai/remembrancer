@@ -1,19 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { HomeRefreshError, HomeRefreshNotSentError, isHomeRefreshTerminal, type HomeRefreshApi, type HomeRefreshPreview, type HomeRefreshRequest, type HomeRefreshStatus } from '@vault/query-core';
-export type HomeRefreshResume = { request_id: string; vault_namespace: string };
+/** A rebuild that was sent, as the host saves it. A request saved before #85 has no page. */
+export type HomeRefreshResume = { request_id: string; vault_namespace: string; /** The page it rebuilds, to name it by. */ title?: string; node_id?: string };
 export type HomeRefreshProps = {
   api: HomeRefreshApi; outputRevisionId?: string; expectedNamespace: string; resume?: HomeRefreshResume;
   /** Clearing must compare expectedRequestId so an old panel cannot erase a newer request. */
   onPersist: (resume: HomeRefreshResume | null, expectedRequestId?: string) => Promise<void>;
   onClose: () => void; onInspect: (outputId: string, nodeId: string) => void;
 };
+function pageOf({ target_kind: kind, page_title, home_title, guard }: HomeRefreshPreview): Pick<HomeRefreshResume, 'title' | 'node_id'> {
+  const title = kind === 'page' ? page_title : home_title;
+  return { ...(title ? { title } : {}), ...(guard ? { node_id: guard.page_node_id ?? guard.home_node_id } : {}) };
+}
 export function useHomeRefresh(props: HomeRefreshProps) {
   const [preview, setPreview] = useState<HomeRefreshPreview | null>(null);
   const [status, setStatus] = useState<HomeRefreshStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const epoch = useRef(0), inFlight = useRef(false);
-  const request = useRef<{ value: HomeRefreshRequest; attempted: boolean } | null>(null);
+  const request = useRef<{ value: HomeRefreshRequest; page: Pick<HomeRefreshResume, 'title' | 'node_id'>; attempted: boolean } | null>(null);
   const resumeId = props.resume?.request_id;
   const readStatus = async (id: string) => {
     if (inFlight.current) return;
@@ -48,14 +53,18 @@ export function useHomeRefresh(props: HomeRefreshProps) {
     const timer = setTimeout(() => void readStatus(status.request_id), 2000);
     return () => clearTimeout(timer);
   }, [status, error]);
+  // Shown here, so there is nothing left to tell (#85). One that may have run with nothing to show for it
+  // stays saved until the reader dismisses it.
+  const settledId = status && isHomeRefreshTerminal(status.phase) && status.phase !== 'uncertain' ? status.request_id : null;
+  useEffect(() => { if (settledId) props.onPersist(null, settledId).catch(() => { /* It is told again next time. */ }); }, [settledId]);
   const confirm = async () => {
     if (inFlight.current || status || (!request.current && (!preview?.eligible || !preview.guard))) return;
     const turn = epoch.current; inFlight.current = true; setBusy(true); setError(null);
-    request.current ??= { value: { request_id: crypto.randomUUID(), guard: preview!.guard!, confirm_paid: true }, attempted: false };
+    request.current ??= { value: { request_id: crypto.randomUUID(), guard: preview!.guard!, confirm_paid: true }, page: pageOf(preview!), attempted: false };
     const submission = request.current, submitted = submission.value;
     const previouslyAttempted = submission.attempted;
     try {
-      await props.onPersist({ request_id: submitted.request_id, vault_namespace: submitted.guard.vault_namespace });
+      await props.onPersist({ request_id: submitted.request_id, vault_namespace: submitted.guard.vault_namespace, ...submission.page });
       if (turn !== epoch.current) {
         if (!submission.attempted) await props.onPersist(null, submitted.request_id);
         return;
@@ -64,7 +73,7 @@ export function useHomeRefresh(props: HomeRefreshProps) {
       const result = await props.api.execute(submitted);
       // Target collision can return another active request. Keep that identity for reopen.
       if (turn === epoch.current && result.request_id !== submitted.request_id)
-        await props.onPersist({ request_id: result.request_id, vault_namespace: submitted.guard.vault_namespace });
+        await props.onPersist({ request_id: result.request_id, vault_namespace: submitted.guard.vault_namespace, ...submission.page });
       if (turn === epoch.current) setStatus(result);
     } catch (cause) {
       // A host can still abort during async preflight inside execute. This proves

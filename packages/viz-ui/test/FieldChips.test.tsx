@@ -16,6 +16,7 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import type { Schema, SchemaField, FilterChip, CallerFragment } from "@vault/query-core";
 import { FieldChips } from "../src/FieldChips.js";
 import { withClient } from "./_render-viz.js";
+import { choose, optionsOf } from '../../chat-ui/test/choose.js';
 
 // Minimal mock client for link-chip renders (only queryNodes is used by LinkEditor)
 const _linkMockClient = {
@@ -629,7 +630,7 @@ describe("FieldChips — date chip", () => {
 
   it("makes \"due in the next 7 days\" from the editor: today to 7 days from today (#846)", () => {
     const { onSetChip, rerender } = dateChips({ gte: "", lte: "" });
-    fireEvent.change(screen.getByLabelText("from: which day"), { target: { value: "today" } });
+    choose(screen.getByLabelText("from: which day"), "today");
     expect(onSetChip).toHaveBeenLastCalledWith("due", { gte: "$today", lte: "" });
 
     const next = vi.fn();
@@ -639,15 +640,15 @@ describe("FieldChips — date chip", () => {
     );
     // Today has no date to pick.
     expect(screen.queryByLabelText("from")).toBeNull();
-    fireEvent.change(screen.getByLabelText("to: which day"), { target: { value: "ahead" } });
+    choose(screen.getByLabelText("to: which day"), "ahead");
     expect(next).toHaveBeenLastCalledWith("due", { gte: "$today", lte: "$today+1d" });
   });
 
   it("shows a saved day as its count, and a new count replaces it; an unfinished count waits (#846)", () => {
     const { onSetChip } = dateChips({ gte: "$today-3d", lte: "$today+7d" });
-    expect((screen.getByLabelText("from: which day") as HTMLSelectElement).value).toBe("ago");
+    expect((screen.getByLabelText("from: which day") as HTMLButtonElement).value).toBe("ago");
     expect((screen.getByLabelText("from: days") as HTMLInputElement).value).toBe("3");
-    expect((screen.getByLabelText("to: which day") as HTMLSelectElement).value).toBe("ahead");
+    expect((screen.getByLabelText("to: which day") as HTMLButtonElement).value).toBe("ahead");
     expect(screen.getByLabelText("to: days").getAttribute("title")).toBe("today + 7 days");
 
     fireEvent.change(screen.getByLabelText("to: days"), { target: { value: "14" } });
@@ -662,7 +663,7 @@ describe("FieldChips — date chip", () => {
   it("goes back to a date, which leaves the bound open until one is picked (#846)", () => {
     const { onSetChip } = dateChips({ gte: "$today", lte: "2026-06-30" });
     expect((screen.getByLabelText("to") as HTMLInputElement).value).toBe("2026-06-30");
-    fireEvent.change(screen.getByLabelText("from: which day"), { target: { value: "date" } });
+    choose(screen.getByLabelText("from: which day"), "date");
     expect(onSetChip).toHaveBeenLastCalledWith("due", { gte: "", lte: "2026-06-30" });
   });
 });
@@ -781,7 +782,7 @@ describe("how a row compares (#890)", () => {
     );
     return onSetChip;
   }
-  const choices = (name: string) => [...(screen.getByLabelText(name) as HTMLSelectElement).options].map((o) => o.text);
+  const choices = (name: string) => optionsOf(screen.getByLabelText(name)).map((o) => o.text);
 
   it("offers the comparisons the field can hold", () => {
     row("status", { one_of: [] });
@@ -796,11 +797,11 @@ describe("how a row compares (#890)", () => {
 
   it("'status is not done' can be moved to another value or another comparison", () => {
     const onSet = row("status", { ne: "done" });
-    expect((screen.getByLabelText("status comparison") as HTMLSelectElement).value).toBe("is_not");
+    expect((screen.getByLabelText("status comparison") as HTMLButtonElement).value).toBe("is_not");
     expect(screen.getByRole("button", { name: "done" }).getAttribute("data-on")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "open" }));
     expect(onSet).toHaveBeenLastCalledWith("status", { ne: "open" });
-    fireEvent.change(screen.getByLabelText("status comparison"), { target: { value: "any_of" } });
+    choose(screen.getByLabelText("status comparison"), "any_of");
     expect(onSet).toHaveBeenLastCalledWith("status", { one_of: ["done"] });
   });
 
@@ -812,36 +813,36 @@ describe("how a row compares (#890)", () => {
 
   it("'due before today' keeps its edge when its day changes, and drops it when asked", () => {
     const onSet = row("due", { gte: "", lte: "$today", below: true });
-    expect((screen.getByLabelText("to: edge") as HTMLSelectElement).selectedOptions[0]!.text).toBe("before");
-    fireEvent.change(screen.getByLabelText("to: which day"), { target: { value: "ahead" } });
+    expect(screen.getByLabelText("to: edge").textContent).toBe("before");
+    choose(screen.getByLabelText("to: which day"), "ahead");
     expect(onSet).toHaveBeenLastCalledWith("due", { gte: "", lte: "$today+1d", below: true });
-    fireEvent.change(screen.getByLabelText("to: edge"), { target: { value: "inside" } });
+    choose(screen.getByLabelText("to: edge"), "inside");
     expect(onSet).toHaveBeenLastCalledWith("due", { gte: "", lte: "$today" });
   });
 
   it("'due today' is one day, not a range", () => {
     const onSet = row("due", { eq: "$today" });
-    expect((screen.getByLabelText("day: which day") as HTMLSelectElement).value).toBe("today");
-    fireEvent.change(screen.getByLabelText("due comparison"), { target: { value: "is_not" } });
+    expect((screen.getByLabelText("day: which day") as HTMLButtonElement).value).toBe("today");
+    choose(screen.getByLabelText("due comparison"), "is_not");
     expect(onSet).toHaveBeenLastCalledWith("due", { ne: "$today" });
   });
 
   it("a number's range can leave out its ends", () => {
     const onSet = row("score", { min: "2", max: "" });
-    fireEvent.change(screen.getByLabelText("min: edge"), { target: { value: "outside" } });
+    choose(screen.getByLabelText("min: edge"), "outside");
     expect(onSet).toHaveBeenLastCalledWith("score", { min: "2", max: "", above: true });
   });
 
   it("a number can be any of a few", () => {
     const onSet = row("score", { any: "1, 3" });
-    expect((screen.getByLabelText("score comparison") as HTMLSelectElement).value).toBe("any_of");
+    expect((screen.getByLabelText("score comparison") as HTMLButtonElement).value).toBe("any_of");
     fireEvent.change(screen.getByLabelText("score value"), { target: { value: "1, 3, 5" } });
     expect(onSet).toHaveBeenLastCalledWith("score", { any: "1, 3, 5" });
   });
 
   it("set and empty need no value", () => {
     row("place", { exists: false });
-    expect((screen.getByLabelText("place comparison") as HTMLSelectElement).value).toBe("empty");
+    expect((screen.getByLabelText("place comparison") as HTMLButtonElement).value).toBe("empty");
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 

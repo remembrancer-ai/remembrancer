@@ -25,6 +25,7 @@ import {
   upgradeToWikiStatusVersions,
   upgradeToWikiEvidenceSnapshots,
   upgradeToFallbackEvents,
+  upgradeToNotDuplicates,
 } from '../../src/db/migrate.js';
 
 export function createTestDb(options: { verbose?: (message?: unknown) => void } = {}): Database.Database {
@@ -62,5 +63,6 @@ export function createTestDb(options: { verbose?: (message?: unknown) => void } 
   upgradeToWikiStatusVersions(db);
   upgradeToWikiEvidenceSnapshots(db);
   upgradeToFallbackEvents(db);
+  upgradeToNotDuplicates(db);
   return db;
 }

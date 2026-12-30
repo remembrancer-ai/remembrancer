@@ -40,7 +40,7 @@ export function VizTaskList({ rows: given, sort, displayFields, onOpenPreview, r
     const status = statusField === null ? '' : fieldText(r.fields[statusField]);
     const done = statusField !== null && vocabulary.taskDoneStatuses.includes(status);
     return (
-      <div className={`vtask${done ? ' done' : ''}`} key={r.id}>
+      <div className={`vtask${done ? ' done' : ''}`} key={r.id} data-row-id={r.id}>
         {statusField === null || !checkbox ? null : onToggle ? (
           <button
             className={`cbox${done ? ' done' : ''}`}

@@ -95,7 +95,7 @@ export class ReadIndex<T> {
     }
   }
 
-  private set(value: T): void {
+  protected set(value: T): void {
     if (JSON.stringify(value) === JSON.stringify(this.value)) return;
     this.value = value;
     for (const listener of [...this.listeners]) listener();

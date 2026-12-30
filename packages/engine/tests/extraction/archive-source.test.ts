@@ -9,6 +9,8 @@ import { upgradeForArchiveLog, upgradeForAttachmentTranscripts, upgradeForMateri
 import { ArchiveLog as ArchiveLogStore } from '../../src/extraction/archive-log.js';
 import { TranscriptStore } from '../../src/extraction/transcript-store.js';
 import { verifyEligibility, archiveSource, ARCHIVE_DIR, type ArchiveDeps } from '../../src/mcp/tools/archive-source.js';
+import { createGlobalField } from '../../src/global-fields/crud.js';
+import { createSchemaDefinition } from '../../src/schema/crud.js';
 import { WriteLockManager } from '../../src/sync/write-lock.js';
 
 function sha256(buf: Buffer | string): string {
@@ -288,6 +290,40 @@ describe('archiveSource (single mode)', () => {
     expect(existsSync(join(dir, 'Attachments/rec.m4a'))).toBe(true);
     expect(new ArchiveLogStore(db).totals().sources).toBe(0);
     expect(db.prepare('SELECT COUNT(*) c FROM undo_operations').get()).toEqual({ c: 0 });
+  });
+
+  it('a missing note stops the archive as it stops the preview, and is named (#1027)', async () => {
+    seedWithReferencingNote();
+    unlinkSync(join(dir, 'note.md'));
+    const preview = await archiveSource(deps, { vault_path: 'Attachments/rec.m4a', dry_run: true });
+    const result = await archiveSource(deps, { vault_path: 'Attachments/rec.m4a' });
+    expect(result).toMatchObject({ ok: false, code: 'CONTENT_HASH_MISMATCH', message: expect.stringContaining('A node that links to the attachment has no file on disk: "note" (note.md).') });
+    expect(preview).toEqual(result);
+    expect(existsSync(join(dir, 'Attachments/rec.m4a'))).toBe(true);
+    expect(existsSync(join(dir, 'Transcripts/rec.md'))).toBe(false);
+  });
+
+  it('a note that already lacks a required field is repointed and named once, however many recordings it embeds (#1027)', async () => {
+    createGlobalField(db, { name: 'priority', field_type: 'string', required: true });
+    createSchemaDefinition(db, { name: 'task', field_claims: [{ field: 'priority' }] });
+    const content = '---\ntypes:\n  - task\n---\n![[a.m4a]] and ![[b.m4a]]';
+    writeFileSync(join(dir, 'task.md'), content);
+    db.prepare('INSERT INTO nodes (id, file_path, title, body, content_hash) VALUES (?, ?, ?, ?, ?)')
+      .run('task1', 'task.md', 'task', '![[a.m4a]] and ![[b.m4a]]', sha256(content));
+    db.prepare("INSERT INTO node_types (node_id, schema_type, sort_order) VALUES ('task1', 'task', 0)").run();
+    for (const ref of ['a.m4a', 'b.m4a']) {
+      seedAttachment(dir, store, `Attachments/${ref}`, { embedRef: ref });
+      db.prepare("INSERT INTO relationships (source_id, target, rel_type, context) VALUES ('task1', ?, 'wiki-link', 'ctx')").run(ref);
+    }
+    const warning = { code: 'LINKING_NODE_INVALID', details: { total: 1, linking_nodes: [{ node_id: 'task1', issues: [{ code: 'REQUIRED_MISSING', field: 'priority' }] }] } };
+    const about = (r: Awaited<ReturnType<typeof archiveSource>>) => (r.ok ? r.warnings ?? [] : []).filter(w => w.code === 'LINKING_NODE_INVALID');
+
+    expect(about(await archiveSource(deps, { vault_path: 'Attachments/a.m4a', dry_run: true }))).toMatchObject([warning]);
+    expect(about(await archiveSource(deps, { sweep: { min_age_days: 0 } }))).toMatchObject([warning]);
+    const done = await archiveSource(deps, { sweep: { min_age_days: 0 }, dry_run: false });
+    expect(done).toMatchObject({ ok: true, data: { archived: [{ repointed_notes: 1 }, { repointed_notes: 1 }], errors: [] } });
+    expect(about(done)).toMatchObject([warning]);
+    expect(readFileSync(join(dir, 'task.md'), 'utf8')).toBe(content.replace('a.m4a', 'a').replace('b.m4a', 'b'));
   });
 
   it('dry_run rejects a missing note that materialization would repoint without side effects', async () => {
@@ -572,7 +608,7 @@ describe('archiveSource (sweep mode)', () => {
       expect(result.data.would_reclaim_bytes).toBe(0);
       expect(result.data.errors).toEqual([{
         vault_path: 'Attachments/a.m4a',
-        error: expect.stringContaining('changed on disk'),
+        error: expect.stringContaining('A node that links to the attachment has no file on disk: "missing-sweep-ref" (missing-sweep-ref.md).'),
       }]);
     }
     expect(existsSync(join(dir, 'Attachments/a.m4a'))).toBe(true);

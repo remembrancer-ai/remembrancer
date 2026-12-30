@@ -69,10 +69,11 @@ export interface ProposedMutation {
   linkCanonicalizer?: LinkCanonicalizer;
   /** Internal: the v2 catalog this write resolves its references against, in
    * place of one built from every node for this write alone. Called after the
-   * node's own row is written. A caller passes one only for a run of writes
-   * that leave every note's path, title and types as they are (a rename's
-   * reference rewrites, #575; an undo's restores, #589), so the catalog stays
-   * current across the run (pipeline/shared-catalogs.ts). */
+   * node's own row is written, or in a write that finds nothing to change. A
+   * caller passes one only for a run of writes that leave every note's path,
+   * title and types as they are, or one that follows what each write changed
+   * (`RunCatalogs`: a bulk update, a rename, an undo; #1062, #1065), so the
+   * catalog stays current across the run (pipeline/shared-catalogs.ts). */
   referenceCatalog?: () => ReferenceCatalog;
   /** Internal: the same for v1, a lookup that answers as `resolveTarget` does,
    * in place of its queries, which read every node for a target that names no
@@ -85,6 +86,12 @@ export interface ProposedMutation {
   /** Internal: keep the stored title instead of the filename's. A link-repair
    * re-save must not reset a drifted title other links may still need. */
   keepStoredTitle?: boolean;
+  /** Internal: the write a rename, a move, a merge or an embed repoint makes to a node that
+   * links to the one it changes: the node's links change and nothing else (#1009, #1027). A field
+   * merge writes the nodes that have the field the same way (#1013). A problem its stored state already has
+   * doesn't refuse the write, a stored value its field doesn't allow stays as it is, and no
+   * default is filled in. Read only for a tool write to an existing node. */
+  linkRewrite?: boolean;
   /** Internal, undo only: the fields whose lines only the note's file held before the
    * operation, from its snapshot (#656). Each is written back as typed where the restored
    * state does not hold it, as a kept field is (#501). */

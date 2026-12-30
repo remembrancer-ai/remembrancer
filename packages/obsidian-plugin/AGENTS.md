@@ -15,24 +15,26 @@ package map; this file keeps the critical client boundaries in context.
 - Engine remains authoritative for vault nodes, settings, models, conversations, boards,
   usage, and every governed mutation. Never write Engine SQLite from the plugin. Vault
   Markdown is written only in the root `AGENTS.md` exception, inside Obsidian so it works
-  without Engine: task notes, made, edited and renamed; and on a note of any other type the
-  vault defines, the fields its types' schemas define and nothing else (#869). All of it
-  goes through one module, `src/tasks/task-writer.ts`: chips, their menus, the dialogs and
-  "Convert line to task" call it and never Obsidian's file API themselves. The one edit of a
-  note's text that is not a task's is the link `src/tasks/convert-line.ts` puts where a
-  converted line was, in the editor the user is typing in. `test/writes.test.ts` fails on a
+  without Engine: task notes, made, edited and renamed; a note of any type the vault defines,
+  made from a line the user gives that type, or that type added to the note the line links to
+  (#1030); and on a note of any other type the vault defines, the fields its types' schemas
+  define and nothing else (#869). All of it
+  goes through one module, `src/tasks/task-writer.ts`: chips, their menus, the dialogs, the menu
+  of types and "Convert line to task" call it and never Obsidian's file API themselves. The one
+  edit of a note's text that is not a task's is the link `src/tasks/line-link.ts` puts where a
+  line was that became a node, in the editor the user is typing in. `test/writes.test.ts` fails on a
   vault write anywhere else. The writer judges the note as it is at the moment it writes
   (`NotATask`, `NotEditable`), so a chip or a dialog left open over a note that became
   something else changes nothing. Which fields those are is `editableFields`
-  (`src/engine/note-types.ts`), the one place that says so for the menus, the dialog and the
+  (`@vault/client-core/fields`), the one place that says so for the menus, the dialog and the
   writer. Anything else that changes a note goes through Engine's tools; a second writer, or
-  a wider write (the text, name or types of a note that is not a task, a page Engine writes),
+  a wider write (the text or name of a note that is not a task, a type taken away, a page Engine writes),
   is a change to the root rule and the owner's to decide.
 - Where a change is written follows what the surface reads (the owner's line, #840): what
   reads the note writes the note, what reads Engine writes through Engine. The editor (a chip
   in a note, in Live Preview or Reading view) and its side tools (the related-notes panel, the task
-  dialog, "Convert line to task") read the notes and write them. "Edit fields" saves on the side
-  it was opened from. A pane that shows Engine's
+  dialog, "Convert line to task", the form for a line that is given a type) read the notes and
+  write them. "Edit fields" saves on the side it was opened from. A pane that shows Engine's
   data (Boards, chat, and any new one) writes through Engine: it takes its chips as
   `taskChips.throughEngine(engineNoteWriter(conn.call), …)` with its own vault map, never
   `taskChips` itself. That write reads the note from Engine, checks the file is the text Engine
@@ -40,7 +42,7 @@ package map; this file keeps the critical client boundaries in context.
   because `update-node` writes the whole note from what Engine holds.
   `test/writes.test.ts` holds both halves. A new surface gets its side from what it reads;
   a pane fed by Engine that writes Markdown is the owner's to decide.
-- The plugin does not decide what data means. A task note it writes has to be complete,
+- The plugin does not decide what data means. A note it makes has to be complete,
   because Engine's watcher reads files and never writes them, so a rule about what a note
   holds (what a default's date token means, #842; what a status change does to a task's
   completed day, #841, in `src/tasks/task-writer.ts` and nowhere else) is applied here by

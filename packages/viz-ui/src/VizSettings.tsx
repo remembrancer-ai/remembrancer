@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Select } from "@vault/chat-ui/select";
 import { useDismissOnOutside } from "./use-dismiss-on-outside.js";
 import type { VizSpec, SortOption } from "./viz-spec.js";
 import { SORT_OPTIONS, showsLinkCounts } from "./viz-spec.js";
@@ -73,16 +74,15 @@ export function VizSettingsPanel({
       {onSortChange !== undefined && (
         <label className="viz-settings-row">
           <span className="viz-settings-label">Sort</span>
-          <select
-            aria-label="Sort"
+          <Select
+            label="Sort"
             value={sortKey ?? 'file_mtime:desc'}
-            onChange={(e) => {
-              const opt = SORT_OPTIONS.find((o) => o.key === e.target.value);
+            options={SORT_OPTIONS.map((o) => ({ value: o.key, label: o.label }))}
+            onChange={(key) => {
+              const opt = SORT_OPTIONS.find((o) => o.key === key);
               if (opt) onSortChange(opt);
             }}
-          >
-            {SORT_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
-          </select>
+          />
         </label>
       )}
     </>

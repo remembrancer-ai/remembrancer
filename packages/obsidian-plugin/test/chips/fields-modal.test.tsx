@@ -5,13 +5,14 @@ import { FieldsModal } from '../../src/chips/fields-modal.js';
 import { taskKind, writeNoteFields } from '../../src/tasks/task-writer.js';
 import { fakeVault, frontmatterOf } from '../tasks/fake-vault.js';
 import { TYPES, VAULT } from '../tasks/fixtures.js';
+import { choose } from '../../../chat-ui/test/choose.js';
 
 afterEach(() => { cleanup(); document.body.replaceChildren(); });
 
 const ALPHA = 'Projects/Alpha.md';
 const NOTE = '---\ntypes:\n  - project\nstatus: open\npeople:\n  - "[[Avery]]"\nsecret: keep\ncreated: 2026-12-01T10:00:00\n---\n\nThe plan.\n';
 
-async function opened(path = ALPHA, text: Record<string, string> = {}, write?: () => Promise<void>) {
+async function opened(path = ALPHA, text: Record<string, string> = {}, write?: () => Promise<void>, active?: string) {
   const vault = fakeVault({
     [ALPHA]: NOTE,
     'Meetings/Kickoff.md': '---\ntypes:\n  - meeting\ndate: "[[2026-12-13]]"\n---\n',
@@ -21,7 +22,7 @@ async function opened(path = ALPHA, text: Record<string, string> = {}, write?: (
   }, ['Projects', 'People', 'Meetings']);
   const notify = vi.fn();
   const openFile = vi.fn();
-  const app = { ...vault.app, workspace: { getLeaf: () => ({ openFile }) } };
+  const app = { ...vault.app, workspace: { getLeaf: () => ({ openFile }), getActiveFile: () => active === undefined ? null : vault.app.vault.getAbstractFileByPath(active) } };
   const rule = { types: new Map(TYPES.map(type => [type.name, type])), wikiType: 'wiki', typeKey: 'types' };
   const writes = vi.fn(write ?? ((file: TFile, fields: object, seen: object) =>
     writeNoteFields(app as never, file, fields as never, seen as never, taskKind('types', VAULT, 'UTC'), rule)));
@@ -34,13 +35,13 @@ async function opened(path = ALPHA, text: Record<string, string> = {}, write?: (
   const save = async () => { fireEvent.click(ui.getByRole('button', { name: 'Save' })); await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); };
   return { vault, modal, ui, notify, openFile, writes, isOpen, save };
 }
-const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+const type = (el: HTMLElement, value: string) => el instanceof HTMLButtonElement ? choose(el, value) : fireEvent.change(el, { target: { value } });
 
 describe('"Edit fields": the fields of a note that is no task (#869)', () => {
   it("shows its type's fields with what the note holds, and no title or text to change", async () => {
     const { modal, ui } = await opened();
     expect(modal.titleEl.textContent).toBe('Alpha');
-    expect((ui.getByLabelText('Status') as HTMLSelectElement).value).toBe('open');
+    expect((ui.getByLabelText('Status') as HTMLButtonElement).value).toBe('open');
     expect(ui.getByText('Avery')).toBeTruthy();
     for (const absent of ['Title', 'Details', 'Created', 'Secret']) expect(ui.queryByLabelText(absent)).toBeNull();
     expect(document.activeElement).toBe(ui.getByLabelText('Status'));
@@ -101,7 +102,7 @@ describe('"Edit fields": the fields of a note that is no task (#869)', () => {
     await save();
     expect(ui.getByRole('alert').textContent).toBe('Not saved: status is now “in-progress”');
     expect(isOpen()).toBe(true);
-    expect((ui.getByLabelText('Status') as HTMLSelectElement).value).toBe('done');
+    expect((ui.getByLabelText('Status') as HTMLButtonElement).value).toBe('done');
     expect(frontmatterOf(vault.notes.get(ALPHA)!)['status']).toBe('in-progress');
   });
 
@@ -115,6 +116,17 @@ describe('"Edit fields": the fields of a note that is no task (#869)', () => {
     fireEvent.click(ui.getByRole('button', { name: 'Open note' }));
     expect(isOpen()).toBe(false);
     expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ path: ALPHA }));
+  });
+
+  it('offers the open project first for an empty field, without filling it in (#1060)', async () => {
+    const { ui, save, writes } = await opened('Meetings/Kickoff.md', { 'Projects/Zeta.md': '---\ntypes:\n  - project\n---\n' }, undefined, 'Projects/Zeta.md');
+    expect(ui.queryByText('Zeta')).toBeNull();
+    const box = ui.getByRole('combobox', { name: 'Project' });
+    fireEvent.focus(box);
+    expect(ui.getAllByRole('option').map(o => o.textContent)).toEqual(['ZetaProjects', 'AlphaProjects']);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await save();
+    expect(writes.mock.calls[0]![1 as never]).toEqual({ project: ['[[Zeta]]'] });
   });
 
   it('says so, and opens no form, for a note that has no fields to edit by the time it is read', async () => {

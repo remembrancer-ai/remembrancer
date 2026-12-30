@@ -6,6 +6,7 @@ import { TaskWriter } from '../../src/tasks/task-writer.js';
 import type { TaskSchema } from '../../src/engine/task-schema.js';
 import { fakeVault, frontmatterOf } from './fake-vault.js';
 import { TASK_SCHEMA, VAULT } from './fixtures.js';
+import { choose } from '../../../chat-ui/test/choose.js';
 
 afterEach(() => { cleanup(); document.body.replaceChildren(); });
 
@@ -17,11 +18,11 @@ const NOTES = (): Record<string, string> => ({
   'Projects/Project Beta.md': '---\ntypes:\n  - project\n---\n',
 });
 
-async function opened(input: (vault: ReturnType<typeof fakeVault>) => TaskModalInput, options: { schema?: TaskSchema | null } = {}) {
-  const vault = fakeVault(NOTES(), ['Tasks', 'Projects']);
+async function opened(input: (vault: ReturnType<typeof fakeVault>) => TaskModalInput, options: { schema?: TaskSchema | null; open?: string; notes?: Record<string, string> } = {}) {
+  const vault = fakeVault({ ...NOTES(), ...options.notes }, ['Tasks', 'Projects']);
   const notify = vi.fn();
   const openFile = vi.fn();
-  const app = { ...vault.app, workspace: { getLeaf: () => ({ openFile }) } };
+  const app = { ...vault.app, workspace: { getLeaf: () => ({ openFile }), getActiveFile: () => options.open === undefined ? null : vault.app.vault.getAbstractFileByPath(options.open) } };
   const context = () => ({ vault: VAULT, timeZone: 'UTC' });
   const schema = () => options.schema === undefined ? TASK_SCHEMA : options.schema;
   const now = () => new Date('2026-12-13T09:05:07Z');
@@ -39,15 +40,15 @@ async function opened(input: (vault: ReturnType<typeof fakeVault>) => TaskModalI
   return { vault, notify, openFile, modal: m, ui: ui!, isOpen, save, settle, writer };
 }
 const file = (vault: ReturnType<typeof fakeVault>, path: string) => vault.app.vault.getAbstractFileByPath(path) as TFile;
-const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
+const type = (el: HTMLElement, value: string) => el instanceof HTMLButtonElement ? choose(el, value) : fireEvent.change(el, { target: { value } });
 
 describe('the task dialog: a new task (#814)', () => {
   it("starts with the kind's defaults and writes what the form holds", async () => {
     const onSaved = vi.fn();
     const { vault, ui, isOpen, save, modal } = await opened(() => ({ mode: 'create', onSaved }));
     expect(modal!.titleEl.textContent).toBe('New task');
-    expect((ui.getByLabelText('Status') as HTMLSelectElement).value).toBe('open');
-    expect((ui.getByLabelText('Priority') as HTMLSelectElement).value).toBe('normal');
+    expect((ui.getByLabelText('Status') as HTMLButtonElement).value).toBe('open');
+    expect((ui.getByLabelText('Priority') as HTMLButtonElement).value).toBe('normal');
     expect((ui.getByLabelText('Scheduled') as HTMLInputElement).value).toBe('2026-12-13');
     // The stamps and the completed day are nobody's to fill in.
     expect(ui.queryByLabelText('Date created')).toBeNull();
@@ -99,10 +100,45 @@ describe('the task dialog: a new task (#814)', () => {
     expect(frontmatterOf(vault.notes.get('Tasks/Plan the launch.md')!)).toMatchObject({ project: ['[[Project Beta]]'], blockedBy: ['[[Send the deck]]'] });
   });
 
+  it('has the project that is open filled in, to be changed or cleared before it is saved (#1060)', async () => {
+    const create = () => ({ mode: 'create', title: 'Plan the launch' }) as const;
+    const { vault, ui, save } = await opened(create, { open: 'Projects/Project Alpha.md' });
+    expect(ui.getByText('Project Alpha')).toBeTruthy();
+    await save();
+    expect(frontmatterOf(vault.notes.get('Tasks/Plan the launch.md')!)['project']).toEqual(['[[Project Alpha]]']);
+    cleanup();
+    const again = await opened(create, { open: 'Projects/Project Alpha.md' });
+    fireEvent.click(again.ui.getByRole('button', { name: 'Remove Project Alpha' }));
+    await again.save();
+    expect(frontmatterOf(again.vault.notes.get('Tasks/Plan the launch.md')!)).not.toHaveProperty('project');
+  });
+
+  it("has the open task's project, not the task itself as what blocks it, and what the caller presets first", async () => {
+    const { ui } = await opened(() => ({ mode: 'create' }), { open: 'Tasks/Call the buyer.md' });
+    expect(ui.getAllByRole('button', { name: /^Remove / }).map(button => button.getAttribute('aria-label'))).toEqual(['Remove Project Alpha']);
+    cleanup();
+    const preset = await opened(() => ({ mode: 'create', preset: { project: ['[[Project Beta]]'] } }), { open: 'Tasks/Call the buyer.md' });
+    expect(preset.ui.getAllByRole('button', { name: /^Remove / }).map(button => button.getAttribute('aria-label'))).toEqual(['Remove Project Beta']);
+  });
+
+  it('links to the note the open one means, from any folder, and to nothing where that note links to nothing', async () => {
+    const meeting = (project: string) => ({ 'Trips/Kickoff.md': `---\ntypes:\n  - meeting\nproject: "${project}"\n---\n` });
+    const made = async (notes: Record<string, string>) => {
+      const { vault, save } = await opened(() => ({ mode: 'create', title: 'Book the train' }), { open: 'Trips/Kickoff.md', notes });
+      await save();
+      cleanup();
+      return frontmatterOf(vault.notes.get('Tasks/Book the train.md')!)['project'];
+    };
+    const beside = { 'Trips/Project Alpha.md': '---\ntypes:\n  - project\n---\n' };
+    expect(await made({ ...beside, ...meeting('[[./Project Alpha]]') })).toEqual(['[[Trips/Project Alpha]]']);
+    expect(await made({ ...beside, ...meeting('[[Project Alpha|the trip]]') })).toEqual(['[[Trips/Project Alpha]]']);
+    expect(await made(meeting('[[No such project]]'))).toBeUndefined();
+  });
+
   it('says what stops a save and saves nothing; Ctrl+Enter saves once it is put right', async () => {
     const { vault, ui, isOpen, save, settle } = await opened(() => ({ mode: 'create' }));
     await save();
-    expect(ui.getByRole('alert').textContent).toBe('A task needs a title.');
+    expect(ui.getByRole('alert').textContent).toBe('It needs a title.');
     expect(vault.app.vault.create).not.toHaveBeenCalled();
     expect(isOpen()).toBe(true);
     type(ui.getByLabelText('Title'), 'Send the deck');     // taken: the note gets a number
@@ -135,7 +171,7 @@ describe('the task dialog: an existing task', () => {
     const { vault, ui, isOpen, save, modal } = await opened(edit);
     expect(modal!.titleEl.textContent).toBe('Edit task');
     expect((ui.getByLabelText('Title') as HTMLInputElement).value).toBe('Call the buyer');
-    expect((ui.getByLabelText('Priority') as HTMLSelectElement).value).toBe('high');
+    expect((ui.getByLabelText('Priority') as HTMLButtonElement).value).toBe('high');
     expect((ui.getByLabelText('Details') as HTMLTextAreaElement).value).toBe('Bring the contract.');
     expect(ui.getByText('Project Alpha')).toBeTruthy();
     await save();
@@ -143,6 +179,20 @@ describe('the task dialog: an existing task', () => {
     expect(vault.app.fileManager.processFrontMatter).not.toHaveBeenCalled();
     expect(vault.app.vault.process).not.toHaveBeenCalled();
     expect(isOpen()).toBe(false);
+  });
+
+  it('is offered the open project first for an empty field, and not given it (#1060)', async () => {
+    const { vault, ui, save } = await opened(v => ({ mode: 'edit', file: file(v, 'Tasks/Send the deck.md') }), { open: 'Projects/Project Beta.md' });
+    expect(ui.queryByText('Project Beta')).toBeNull();
+    const box = ui.getByRole('combobox', { name: 'Project' });
+    fireEvent.focus(box);
+    expect(ui.getAllByRole('option').map(o => o.textContent)).toEqual(['Project BetaProjects', 'Project AlphaProjects']);
+    // Once something is typed the list is what matches it.
+    type(box, 'alpha');
+    expect(ui.getAllByRole('option').map(o => o.textContent)).toEqual(['Project AlphaProjects']);
+    type(ui.getByLabelText('Status'), 'done');
+    await save();
+    expect(frontmatterOf(vault.notes.get('Tasks/Send the deck.md')!)).not.toHaveProperty('project');
   });
 
   it('writes only what changed: a done status with its completed day, a cleared field, new text', async () => {
@@ -187,7 +237,7 @@ describe('the task dialog: an existing task', () => {
       v.notes.set('Tasks/Call the buyer.md', NOTE.replace('status: open', 'status: waiting').replace('scheduled: 2026-12-13', 'scheduled: 2026-12-13T09:30'));
       return edit(v);
     });
-    expect((ui.getByLabelText('Status') as HTMLSelectElement).value).toBe('waiting');
+    expect((ui.getByLabelText('Status') as HTMLButtonElement).value).toBe('waiting');
     const day = ui.getByLabelText('Scheduled') as HTMLInputElement;
     expect([day.type, day.value]).toEqual(['datetime-local', '2026-12-13T09:30']);
     type(ui.getByLabelText('Priority'), 'low');

@@ -4,15 +4,19 @@ import { EditorState } from '@codemirror/state';
 import { difference, lines, wrap } from '../src/note/commands.js';
 import { wikilinkAt } from '../src/note/editor.js';
 import { linkNames } from '../src/note/find.js';
-import { outlineOf, wordCount } from '../src/note/outline.js';
+import { headingLink, headingNamed, outlineOf, wordCount } from '../src/note/outline.js';
 import { imagePaths } from '../src/note/read.js';
 import { NotePicker } from '../src/ui/note-picker.js';
+import { Dialog } from '../src/ui/parts.js';
 import { engine, ToolError } from '../src/lib/server.js';
 import { createNamed } from '../src/note/create.js';
 import { folderTree } from '../src/note/tree.js';
 import { marked } from '../src/pages/search.js';
 
 afterEach(cleanup);
+// jsdom has the element without its methods.
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
 
 const run = (doc: string, edit: ReturnType<typeof wrap>, anchor = 0, head = anchor): { doc: string; at: number } => {
   const state = EditorState.create({ doc, selection: { anchor, head } });
@@ -48,15 +52,23 @@ describe('formatting', () => {
 it('knows which note a click in a line is on', () => {
   const line = 'See [[Acme|the buyer]] and [[Plan#Risks]].';
   expect(wikilinkAt(line, 8)).toBe('Acme');
-  expect(wikilinkAt(line, 30)).toBe('Plan');
+  expect(wikilinkAt(line, 30)).toBe('Plan#Risks');
   expect(wikilinkAt(line, 1)).toBeNull();
 });
 
 it('outlines headings, not comments in code', () => {
   expect(outlineOf('# One\ntext\n```sh\n# not this\n```\n## Two **bold** [[Acme|buyer]] ##\n#tag\n')).toEqual([
-    { level: 1, text: 'One', line: 1 }, { level: 2, text: 'Two bold buyer', line: 6 },
+    { level: 1, text: 'One', written: 'One', line: 1 }, { level: 2, text: 'Two bold buyer', written: 'Two **bold** [[Acme|buyer]]', line: 6 },
   ]);
   expect(wordCount('Two words, [[and links]] too: it’s 6')).toBe(7);
+});
+
+it('finds the heading a link names, however Obsidian wrote it', () => {
+  const headings = outlineOf('# Plan: part #1\n## Risks\n# Later\n## Risks\n## What [[Acme|they]] said?\n## Use `fetch` here\n# Last [one](https://acme.example)\n## End\n');
+  expect(headings.map(({ written }) => headingLink(written))).toEqual(['Plan part 1', 'Risks', 'Later', 'Risks', 'What Acme they said?', 'Use fetch here', 'Last one (https //acme.example)', 'End']);
+  expect(['Plan part 1', 'plan: part 1', 'Risks', 'Later#Risks', 'What Acme they said', 'Use fetch here', 'Use `fetch` here', 'Risk', 'Risks#Later#Plan', 'Plan part 1#End', 'Later#End'].map((named) => headingNamed(headings, named))).toEqual([0, 0, 1, 3, 4, 5, 5, -1, -1, -1, -1]);
+  // The first "Part" has no "Risks" in it, the second does.
+  expect(headingNamed(outlineOf('# Part\n# Other\n## Risks\n# Part\n## Sub\n### Risks\n'), 'Part#Risks')).toBe(5);
 });
 
 it('builds the tree with the folders between, and totals', () => {
@@ -74,6 +86,11 @@ it('marks what matched, and shows any other markup as text', () => {
   const { container } = render(<p>{marked('the <mark>freeze</mark> <img src=x onerror=alert(1)>')}</p>);
   expect(container.querySelector('mark')?.textContent).toBe('freeze');
   expect(container.querySelector('img')).toBeNull();
+});
+
+it('shows a link in what was found as it reads in a node', () => {
+  const { container } = render(<p>{marked('…asks [[People/Dana|Dana]] about the <mark>freeze</mark> in [[Acme]], see ![[Pl')}</p>);
+  expect(container.textContent).toBe('…asks Dana about the freeze in Acme, see Pl');
 });
 
 it('finds a Markdown image from the top of the vault, then from the note', () => {
@@ -115,5 +132,21 @@ it('gives a note the next free name, and passes on any other refusal', async () 
   expect(await createNamed('Plan', 'text')).toEqual({ node_id: 'n3', title: 'Plan 3' });
   run.mockRejectedValueOnce(new ToolError('VALIDATION_FAILED', 'No'));
   await expect(createNamed('Plan', 'text')).rejects.toThrow('No');
+  vi.restoreAllMocks();
+});
+
+it('shows a dialog again that the browser closed while it is still open here', () => {
+  const show = vi.fn(function (this: HTMLDialogElement) { this.open = true; });
+  vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(show);
+  const { unmount } = render(<Dialog title="New node" onClose={() => {}} keep>Unsaved</Dialog>);
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog');
+  dialog.open = false;
+  fireEvent(dialog, new Event('close'));
+  expect(show).toHaveBeenCalledTimes(2);
+  expect(dialog.open).toBe(true);
+  dialog.open = false;
+  unmount();
+  fireEvent(dialog, new Event('close'));
+  expect(show).toHaveBeenCalledTimes(2);
   vi.restoreAllMocks();
 });

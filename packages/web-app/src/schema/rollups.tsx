@@ -7,6 +7,7 @@ import { noteHref } from '../lib/vault.js';
 import { Link } from '../ui/link.js';
 import { useTypes } from '../note/types.js';
 import { Button, Dialog, Quiet, Row, Section, Shown, Trouble } from '../ui/parts.js';
+import { byName, Pick } from '../ui/pick.js';
 import { ConfirmChange } from './type-dialogs.js';
 import { schemaTrouble, useTypeDetail, type Changed, type Metric, type Relation, type Rollup, type TypeDetail } from './schema.js';
 
@@ -83,11 +84,12 @@ function NewRollup({ type, onClose }: { type: TypeDetail; onClose: () => void })
   return (
     <Dialog title={`A figure for each ${type.name}`} onClose={onClose} keep={busy}>
       <form className="wa-form" onSubmit={save}>
-        <label><span>Linked type</span><select className="wa-select" value={other} onChange={(event) => { setOther(event.target.value); setVia(''); setField(''); }}><option value="">Pick one</option>{rows.filter((row) => row.has_schema && (row.claim_count ?? 0) > 0).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
-        {other && from.data && (pointing.length === 0 ? <p>No field of {other} links to a {type.name}.</p> : <label><span>Linked through the field</span><select className="wa-select" value={link} onChange={(event) => setVia(event.target.value)}>{pointing.map((candidate) => <option key={candidate.name}>{candidate.name}</option>)}</select></label>)}
-        <label><span>Show</span><select className="wa-select" value={what} onChange={(event) => { setWhat(event.target.value as What); setField(''); }}><option value="count">How many there are</option><option value="percentage">Share with a value</option><option value="min">The first date</option><option value="max">The last date</option></select></label>
-        {what !== 'count' && other && from.data && (choices.length === 0 ? <p>{other} has no {what === 'percentage' ? 'field with choices' : 'date field'}.</p> : <label><span>Field</span><select className="wa-select" value={chosen?.name ?? ''} onChange={(event) => setField(event.target.value)}>{choices.map((candidate) => <option key={candidate.name}>{candidate.name}</option>)}</select></label>)}
-        {what === 'percentage' && values.length > 0 && <label><span>Value</span><select className="wa-select" value={wanted} onChange={(event) => setValue(event.target.value)}>{values.map((option) => <option key={option}>{option}</option>)}</select></label>}
+        <label><span>Linked type</span><Pick label="Linked type" value={other} onChange={(name) => { setOther(name); setVia(''); setField(''); }} placeholder="Pick one" options={byName(rows.filter((row) => row.has_schema && (row.claim_count ?? 0) > 0).map((row) => row.name))} /></label>
+        {other && from.data && (pointing.length === 0 ? <p>No field of {other} links to a {type.name}.</p> : <label><span>Linked through the field</span><Pick label="Linked through the field" value={link} onChange={setVia} options={byName(pointing.map((candidate) => candidate.name))} /></label>)}
+        <label><span>Show</span><Pick<What> label="Show" value={what} onChange={(next) => { setWhat(next); setField(''); }}
+          options={[{ value: 'count', label: 'How many there are' }, { value: 'percentage', label: 'Share with a value' }, { value: 'min', label: 'The first date' }, { value: 'max', label: 'The last date' }]} /></label>
+        {what !== 'count' && other && from.data && (choices.length === 0 ? <p>{other} has no {what === 'percentage' ? 'field with choices' : 'date field'}.</p> : <label><span>Field</span><Pick label="Field" value={chosen?.name ?? ''} onChange={setField} options={byName(choices.map((candidate) => candidate.name))} /></label>)}
+        {what === 'percentage' && values.length > 0 && <label><span>Value</span><Pick label="Value" value={wanted} onChange={setValue} options={byName(values)} /></label>}
         <label><span>Name</span><input className="wa-input" required maxLength={80} value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Tasks done" /></label>
         {error && <Trouble>{error}</Trouble>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={busy || !ready}>{busy ? 'Saving…' : 'Add figure'}</Button></div>
@@ -103,7 +105,7 @@ export function Rollups({ type }: { type: TypeDetail }) {
   const [removing, setRemoving] = useState<Rollup | null>(null);
   const { relations, rollups } = type.relationship_views;
   // The relation stays: others may have saved it, and it can be read by itself.
-  const without = (gone: Rollup): object => ({
+  const without = (gone: Rollup): { name: string; [more: string]: unknown } => ({
     name: type.name, expected_relationship_views_hash: type.relationship_views_hash,
     relationship_views: { version: 1, relations: relations.map(({ definition }) => definition), rollups: rollups.map(({ definition }) => definition).filter((rollup) => rollup.name !== gone.name) },
   });
@@ -112,7 +114,7 @@ export function Rollups({ type }: { type: TypeDetail }) {
       {rollups.length === 0 && <Quiet>None yet. A figure sums up the nodes linked to each {type.name}, such as how many there are or what share is done.</Quiet>}
       {rollups.map(({ definition, state, unit }) => (
         <div key={definition.name}>
-          <Row title={definition.label || definition.name} note={<>{rollupWords(definition, relations.find((relation) => relation.definition.name === definition.relation)?.definition)}{state !== 'valid' && ' · uses a deleted field or type'}</>}>
+          <Row title={definition.label || definition.name} note={<>{rollupWords(definition, relations.find((relation) => relation.definition.name === definition.relation)?.definition)}{state !== 'valid' && ' · doesn’t work, because a field or type it uses is gone or has changed'}</>}>
             {state === 'valid' && <Button pressed={open === definition.name} onClick={() => setOpen(open === definition.name ? null : definition.name)}>{open === definition.name ? 'Hide' : 'Show'}</Button>}<Button icon="trash" label="Remove" onClick={() => setRemoving(definition)} /></Row>
           {open === definition.name && <Figures type={type.name} rollup={definition} unit={unit} />}
         </div>

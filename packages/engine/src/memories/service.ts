@@ -25,6 +25,7 @@ import {
 } from './owner-word.js';
 import { calendarDate, wikiTimeZone } from '../wiki/today.js';
 import { addsTo, contextForQuestion, LineVectors, markShown, MAX_ALWAYS_SHOWN, ALWAYS_SHOWN_CHARS, type QuestionArgs, type QuestionContext } from './for-question.js';
+import { addDateConditions, MEMORY_DAY_FILTERS } from './date-filters.js';
 import { deleteMergeScores, type CreateMergeScore, type MergeScoreRecorder } from './merge-scores.js';
 import {
   EntityIndex, MAX_SUBJECTS, addSubjects, allSubjectNames, carrySubjects, deleteSubjects, replaceSubjects,
@@ -553,6 +554,12 @@ export function recordOwnerWord(db: Database.Database, id: number, word: OwnerWo
     recordMemoryHistory(db, id, 'owner', `${word.act.replace('_', ' ')} by the user (${word.via})`, previous, now);
   }
   writeOwnerWord(db, id, word);
+}
+
+/** Put a new word of the owner's on a memory whose text stands. Call inside a transaction. */
+export function restateMemory(db: Database.Database, id: number, word: OwnerWord, now: string): void {
+  recordOwnerWord(db, id, word, now);
+  db.prepare('UPDATE memories SET updated_at = ? WHERE id = ?').run(now, id);
 }
 
 const isSettled = (row: MemoryRow | undefined): boolean => row !== undefined && ownerWordOf(row) !== null;
@@ -1372,7 +1379,7 @@ export class MemoryService {
             if (!answered && subjects && subjects.length > 0) addSubjects(this.db, existing.id, subjects, setBy, now);
             if (!answered) addSource(this.db, existing.id, params.evidence!, now);
             // They said again what is already their word: it is as of now, and any question about it is answered.
-            if (params.owner !== undefined && isSettled(existing)) this.restated(existing.id, ownerWord('confirmed', params.owner, now), now);
+            if (params.owner !== undefined && isSettled(existing)) restateMemory(this.db, existing.id, ownerWord('confirmed', params.owner, now), now);
             // A contradiction they have already answered raises no question either: this one says the opposite (#937).
             if (!answered) asks(existing.id);
           })();
@@ -1554,12 +1561,6 @@ export class MemoryService {
     return this.answeredByOwner(row.content, about, { node_id: row.evidence_node_id ?? undefined, ref: row.evidence_ref ?? undefined, at: row.created_at }, row.id)?.refusal !== undefined;
   }
 
-  /** Put a new word of the owner's on a memory whose text stands. Call inside a transaction. */
-  private restated(id: number, word: OwnerWord, now: string): void {
-    recordOwnerWord(this.db, id, word, now);
-    this.db.prepare('UPDATE memories SET updated_at = ? WHERE id = ?').run(now, id);
-  }
-
   /**
    * The owner says word for word what a live memory already says: it takes their word, and what they
    * say it is about, instead of being refused as a repeat.
@@ -1581,7 +1582,7 @@ export class MemoryService {
       }
       if (subjects && subjects.length > 0) addSubjects(this.db, repeat.id, subjects, setBy, now);
       addSource(this.db, repeat.id, params.evidence!, now);
-      this.restated(repeat.id, word, now);
+      restateMemory(this.db, repeat.id, word, now);
     })();
     const row = getMemoryRow(this.db, repeat.id);
     if (!row) return { ok: false, error: err('INTERNAL_ERROR', `memory ${repeat.id} vanished during create`) };
@@ -2101,6 +2102,8 @@ export class MemoryService {
   list(params: ListMemoriesArgs, opts: ListMemoriesOptions = {}): ServiceResult<{ memories: Array<Memory & { distance?: number }>; total: number; query?: string; search_mode?: 'semantic' }> {
     const vector = opts.queryVector;
     const search = params.query !== undefined && vector === undefined;
+    const unread = MEMORY_DAY_FILTERS.find(name => params[name] !== undefined && !(/^\d{4}-\d{2}-\d{2}$/.test(params[name]) && isRealDay(params[name])));
+    if (unread !== undefined) return { ok: false, error: err('INVALID_PARAMS', `${unread} takes a day written YYYY-MM-DD; got "${params[unread]}"`) };
     try {
       const conditions: string[] = [];
       const args: unknown[] = [];
@@ -2153,6 +2156,7 @@ export class MemoryService {
       if (params.owner_word === 'settled') conditions.push('m.owner_word_json IS NOT NULL');
       if (params.owner_word === 'open') conditions.push('m.open_question_json IS NOT NULL');
       addTemporalReadConditions(conditions, args, params.expire_reasons !== undefined ? { ...params, include_superseded: true } : params, 'm');
+      addDateConditions(conditions, args, params, wikiTimeZone(this.db));
       // A meaning-based search scans every vector the filters leave, not a vec0 KNN: the KNN's
       // top k is taken before the filters, so a narrow filter could find nothing. A scan of a few
       // thousand vectors is a few milliseconds (as consolidation replay does). Memories past the

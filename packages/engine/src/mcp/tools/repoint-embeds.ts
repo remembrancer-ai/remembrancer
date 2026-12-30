@@ -13,11 +13,12 @@
 // `fsRollback`) so the re-renders are atomic with the caller's other mutations
 // — same pattern as `executeRename`.
 
-import { createFieldMap } from '../../fields/field-map.js';
 import type Database from 'better-sqlite3';
-import { assertToolMutationFilePresent, executeMutation } from '../../pipeline/execute.js';
-import { assertFileAsIndexed, indexedContentHash } from '../../pipeline/file-as-indexed.js';
-import { reconstructValue } from '../../pipeline/classify-value.js';
+import { executeMutation } from '../../pipeline/execute.js';
+import { indexedContentHash } from '../../pipeline/file-as-indexed.js';
+import { checkLinkingNodes, type LinkingChange, type LinkingNodeIssues } from '../../pipeline/link-rewrite.js';
+import { assertLinkingFilesWritable } from '../../pipeline/linking-files.js';
+import { loadNodeState } from '../../pipeline/node-state.js';
 import { rewriteBodyWikiLinks } from './rename-node.js';
 import { PipelineError } from '../../pipeline/types.js';
 import type { WriteLockManager } from '../../sync/write-lock.js';
@@ -27,6 +28,8 @@ type RepointEmbedTarget = {
   readonly nodeId: string;
   readonly filePath: string;
   readonly title: string;
+  readonly types: string[];
+  readonly fields: Record<string, unknown>;
   readonly newBody: string;
 };
 
@@ -48,8 +51,7 @@ function planRepointEmbedTargets(
 
   const targets: RepointEmbedTarget[] = [];
   for (const { source_id } of referencing) {
-    const node = db.prepare('SELECT file_path, title, body FROM nodes WHERE id = ?')
-      .get(source_id) as { file_path: string; title: string | null; body: string } | undefined;
+    const node = loadNodeState(db, source_id);
     if (!node) continue;
 
     const newBody = rewriteBodyWikiLinks(node.body, distinct, newTitle);
@@ -58,6 +60,8 @@ function planRepointEmbedTargets(
       nodeId: source_id,
       filePath: node.file_path,
       title: node.title ?? '',
+      types: node.types,
+      fields: node.currentFields,
       newBody,
     });
   }
@@ -65,26 +69,31 @@ function planRepointEmbedTargets(
 }
 
 /**
- * Read-only parity guard for a future repoint. It checks only nodes selected by
- * the same relationship query and body-rewrite predicate as the live path.
+ * Refuse unless every node can be written now, naming all that can't: each is rendered whole, so
+ * its file must be there and hold no save the Engine has not read yet (#855). Returns the nodes
+ * that already had problems of their own, which a new embed neither causes nor mends (#1027).
+ */
+function checkRepointTargets(db: Database.Database, vaultPath: string, newTitle: string, targets: readonly RepointEmbedTarget[]): LinkingNodeIssues[] {
+  const change: LinkingChange = {
+    refused: `The transcript node "${newTitle}" was not created`,
+    one: 'a node that links to the attachment', many: 'nodes that link to the attachment',
+  };
+  assertLinkingFilesWritable(db, vaultPath, change, targets.map(target => ({ ...target, simulated: false })));
+  return checkLinkingNodes(db, change, targets);
+}
+
+/**
+ * What a future repoint would do, checked as the live path checks it. It covers only nodes
+ * selected by the same relationship query and body-rewrite predicate as the live path.
  */
 export function preflightRepointEmbedRefs(
   db: Database.Database,
   vaultPath: string,
   refs: Array<string | null>,
   newTitle: string,
-): number {
+): { targets: number; linkingNodeIssues: LinkingNodeIssues[] } {
   const targets = planRepointEmbedTargets(db, refs, newTitle, null);
-  for (const target of targets) {
-    assertToolMutationFilePresent(db, vaultPath, {
-      source: 'tool',
-      node_id: target.nodeId,
-      file_path: target.filePath,
-    });
-    // The live write renders the note whole, so it is refused over a save not read yet (#855).
-    assertFileAsIndexed(db, vaultPath, target.nodeId, target.filePath);
-  }
-  return targets.length;
+  return { targets: targets.length, linkingNodeIssues: checkRepointTargets(db, vaultPath, newTitle, targets) };
 }
 
 export function repointEmbedRefs(
@@ -97,29 +106,21 @@ export function repointEmbedRefs(
   syncLogger?: SyncLogger,
   undoContext?: { operation_id: string },
   fsRollback?: { push(undo: () => void): void },
-): { updated: number; changedNodeIds: string[] } {
-  let updated = 0;
-  const changedNodeIds: string[] = [];
-  for (const target of planRepointEmbedTargets(db, refs, newTitle, excludeNodeId)) {
-    // Load types and fields only when a mutation will actually occur.
-    const types = (db.prepare('SELECT schema_type FROM node_types WHERE node_id = ?')
-      .all(target.nodeId) as Array<{ schema_type: string }>).map(t => t.schema_type);
-    const fields = createFieldMap<unknown>();
-    const fieldRows = db.prepare(
-      'SELECT field_name, value_text, value_number, value_date, value_json FROM node_fields WHERE node_id = ?'
-    ).all(target.nodeId) as Array<{ field_name: string; value_text: string | null; value_number: number | null; value_date: string | null; value_json: string | null }>;
-    for (const r of fieldRows) fields[r.field_name] = reconstructValue(r);
-
+): { updated: number; changedNodeIds: string[]; linkingNodeIssues: LinkingNodeIssues[] } {
+  const targets = planRepointEmbedTargets(db, refs, newTitle, excludeNodeId);
+  const linkingNodeIssues = checkRepointTargets(db, vaultPath, newTitle, targets);
+  for (const target of targets) {
     // executeMutation re-reads value_raw_text for orphan fields from the DB,
     // so passing reconstructed bare values does not strip orphan wikilinks.
     try {
       executeMutation(db, writeLock, vaultPath, {
         source: 'tool',
+        linkRewrite: true,
         node_id: target.nodeId,
         file_path: target.filePath,
         title: target.title,
-        types,
-        fields,
+        types: target.types,
+        fields: target.fields,
         body: target.newBody,
         // Rendered whole from the database: never over a save the watcher has not read (#855).
         expectedDiskContentHash: indexedContentHash(db, target.nodeId),
@@ -130,8 +131,6 @@ export function repointEmbedRefs(
       }
       throw e;
     }
-    updated++;
-    changedNodeIds.push(target.nodeId);
   }
-  return { updated, changedNodeIds };
+  return { updated: targets.length, changedNodeIds: targets.map(target => target.nodeId), linkingNodeIssues };
 }

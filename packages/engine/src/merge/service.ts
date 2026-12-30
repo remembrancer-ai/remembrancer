@@ -16,9 +16,11 @@ import { rewriteBodyWikiLinksWith } from '../parser/wiki-links.js';
 import { reconstructValue } from '../pipeline/classify-value.js';
 import { executeDeletion } from '../pipeline/delete.js';
 import type { ReferenceDiagnostic } from '../pipeline/diagnostics.js';
-import { ContentHashMismatchError, executeMutation } from '../pipeline/execute.js';
+import { executeMutation } from '../pipeline/execute.js';
 import { readFileIfExists } from '../pipeline/file-writer.js';
 import { keptFileFields, readFileFields } from '../pipeline/kept-file-fields.js';
+import { checkLinkingNodes, type LinkingChange, type LinkingNodeIssues } from '../pipeline/link-rewrite.js';
+import { assertLinkingFilesWritable } from '../pipeline/linking-files.js';
 import { safeVaultPath } from '../pipeline/safe-path.js';
 import { loadSchemaContext } from '../pipeline/schema-context.js';
 import { catalogIdentity, sameCatalogIdentity, shareCatalogs, type SharedCatalogs } from '../pipeline/shared-catalogs.js';
@@ -39,6 +41,9 @@ import { moveDueNote } from '../memories/attention.js';
 import { moveSources } from '../memories/sources.js';
 import { WIKI_HOME_ORDER_SQL } from '../wiki/home-order.js';
 import { textOutsideSections } from '../wiki/sections.js';
+import { MERGED_HEADING, newText } from './new-text.js';
+
+export { MERGED_HEADING };
 
 /**
  * Merging notes (#645): one note is kept and one or more others are folded into it and removed.
@@ -79,10 +84,9 @@ export const MERGE_LIMITS = {
   maxMerged: 10,
   /** Rewritten notes named in the result. */
   shownNotes: 20,
+  /** Characters shown of the part of a text that is added. */
+  shownText: 1000,
 } as const;
-
-/** The heading a merged note's text goes under in the kept note. */
-export const MERGED_HEADING = 'Merged from';
 
 export class MergeError extends Error {
   override readonly name = 'MergeError';
@@ -167,8 +171,10 @@ export interface MergeReport {
   body: {
     /** The merged note's text was supplied by the caller. */
     supplied: boolean;
-    /** Merged notes whose text was added under a heading. */
+    /** Merged notes whose text, or the part of it the kept note did not have, was added under a heading. */
     joined: string[];
+    /** Of each of those, how many lines are added, and whether they are its whole text. `text` shows a part, cut when long. */
+    added: Array<{ note: string; lines: number; whole: boolean; text?: string }>;
     /** Merged notes whose text the merged note already holds, and merged notes with no text. */
     same_text: string[];
     empty: string[];
@@ -697,25 +703,23 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
 
   // ── Text: the kept note's, then each merged note's own text under a heading.
   const joined: string[] = [];
+  const added: MergeReport['body']['added'] = [];
   const sameText: string[] = [];
   const empty: string[] = [];
   let body = kept.body;
   if (request.body !== undefined) {
     body = request.body;
   } else {
-    // Texts are compared with line endings and trailing spaces set aside, as the duplicate finder
-    // compares them. What is carried over is the text as written: two spaces at a line's end
-    // are a line break in Markdown.
-    const held = new Set([normalizeBody(kept.body)]);
+    // Only what the text does not hold yet is added, so near copies do not leave it there twice
+    // (#985). What is carried over is as written: two spaces at a line's end are a line break in Markdown.
     for (const note of merged) {
-      const key = normalizeBody(note.body);
-      if (key === '') { empty.push(note.id); continue; }
-      if (held.has(key)) { sameText.push(note.id); continue; }
-      held.add(key);
+      if (normalizeBody(note.body) === '') { empty.push(note.id); continue; }
+      const more = newText(body, note.body);
+      if (more === null) { sameText.push(note.id); continue; }
       joined.push(note.id);
-      const text = note.body.replace(/^(?:[ \t]*\r?\n)+/, '').replace(/\s+$/, '');
+      added.push({ note: note.id, lines: more.lines, whole: more.whole, ...(more.whole ? {} : { text: more.text.length > MERGE_LIMITS.shownText ? `${more.text.slice(0, MERGE_LIMITS.shownText)}…` : more.text }) });
       // An empty note takes the first text as its own; after that, each text says where it came from.
-      body = normalizeBody(body) === '' ? text : `${body.replace(/\s+$/, '')}\n\n## ${MERGED_HEADING} ${note.title}\n\n${text}`;
+      body = normalizeBody(body) === '' ? more.text : `${body.replace(/\s+$/, '')}\n\n## ${MERGED_HEADING} ${note.title}\n\n${more.text}`;
     }
     if (joined.length > 0) body += '\n';
   }
@@ -788,7 +792,7 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
       fields: { carried, combined: combinedFields, conflicts: [...conflicts.values()], set },
       types_added: typesAdded,
       aliases_added: aliasesAdded,
-      body: { supplied: request.body !== undefined, joined, same_text: sameText, empty },
+      body: { supplied: request.body !== undefined, joined, added, same_text: sameText, empty },
       links: {
         notes: sourceWrites.length,
         examples: sourceWrites.slice(0, MERGE_LIMITS.shownNotes).map(write => refOf(write.note)),
@@ -813,7 +817,7 @@ export function planMerge(db: Database.Database, vaultPath: string, request: Mer
 }
 
 /** Every note whose file a merge works from: those it rewrites and those it removes. */
-export function filesUsed(plan: MergePlan): NoteState[] {
+function filesUsed(plan: MergePlan): NoteState[] {
   return [plan.kept, ...plan.merged, ...plan.wikiPages, ...plan.sourceWrites.map(write => write.note)];
 }
 
@@ -822,20 +826,19 @@ export function filesUsed(plan: MergePlan): NoteState[] {
  * or is missing: the merge works from the database, so that text would be lost. The watcher
  * reads an edit within seconds, and the caller tries again. Checked for the kept note, the
  * merged notes, the wiki pages removed with them and every note whose links are rewritten, in a
- * preview too.
+ * preview too; the refusal (LinkingFilesError) names all that fail.
+ *
+ * A file that is gone is a change the Engine has not read either. The kept note matters most: an
+ * exact copy folded into it needs no write, so no write would notice, and the merge would remove
+ * the last file left.
  */
-export function assertFilesAsIndexed(vaultPath: string, plan: MergePlan): void {
-  for (const note of filesUsed(plan)) {
-    const content = readFileIfExists(safeVaultPath(vaultPath, note.file_path));
-    // A file that is gone is a change the Engine has not read either. The kept note matters
-    // most: an exact copy folded into it needs no write, so no write would notice, and the
-    // merge would remove the last file left.
-    if (content === null) throw new ContentHashMismatchError(note.id, note.content_hash ?? 'a file', null);
-    if (note.content_hash === null) continue;
-    const onDisk = sha256(content);
-    if (onDisk !== note.content_hash) throw new ContentHashMismatchError(note.id, note.content_hash, onDisk);
-  }
+export function assertFilesAsIndexed(db: Database.Database, vaultPath: string, plan: MergePlan): void {
+  assertLinkingFilesWritable(db, vaultPath, { refused: 'Nothing was merged', one: 'a node this merge uses', many: 'nodes this merge uses' },
+    filesUsed(plan).map(note => ({ nodeId: note.id, title: note.title, filePath: note.file_path, simulated: false })));
 }
+
+/** The nodes that only have their links to a merged node rewritten, as a refusal names them. */
+const LINKING: LinkingChange = { refused: 'Nothing was merged', one: 'a node that links to a merged one', many: 'nodes that link to a merged one' };
 
 export interface MergeDeps {
   db: Database.Database;
@@ -849,6 +852,8 @@ export interface MergeRun {
   changedNodeIds: string[];
   /** Typed references the merge leaves unresolved. */
   referenceDiagnostics: ReferenceDiagnostic[];
+  /** Notes whose links were rewritten and that already had problems, which are left as they are (#1027). */
+  linkingNodeIssues: LinkingNodeIssues[];
 }
 
 class PreviewRollback extends Error {
@@ -881,6 +886,8 @@ function moveRows(db: Database.Database, keptId: string, mergedIds: readonly str
 
 /**
  * Apply a plan in one transaction. A dry run writes to the database only and rolls back.
+ * Refused before anything is written when notes that link to a merged one can't take the new
+ * link: LinkingNodesInvalidError, naming all of them.
  * A live run's file writes are queued on `fsRollback` for the caller to reverse if this throws.
  */
 export function runMerge(
@@ -894,6 +901,8 @@ export function runMerge(
   const logger = dryRun ? undefined : deps.syncLogger;
 
   const transaction = db.transaction((): MergeRun => {
+    const linkingNodeIssues = checkLinkingNodes(db, LINKING, plan.sourceWrites.map(({ note, types, fields }) =>
+      ({ nodeId: note.id, title: note.title, filePath: note.file_path, types, fields })));
     // Where each link to a merged note is bound now, for an undo to bind it there again (#665).
     if (undo) captureLinkBindings(db, undo.operation_id, [...plan.merged, ...plan.wikiPages].map(note => note.id));
     // Subjects that reach a merged note only by name are linked to it first, so they move with it (#554).
@@ -915,10 +924,11 @@ export function runMerge(
     }
 
     const diagnostics: ReferenceDiagnostic[] = [];
-    const write = (change: NoteWrite, shared: SharedCatalogs | null): void => {
+    const write = (change: NoteWrite, shared: SharedCatalogs | null, linkRewrite: boolean): void => {
       try {
         const result = executeMutation(db, writeLock, vaultPath, {
           source: 'tool',
+          linkRewrite,
           node_id: change.note.id,
           file_path: change.note.file_path,
           title: change.note.title,
@@ -939,7 +949,7 @@ export function runMerge(
       }
     };
 
-    if (plan.keptWrite) write(plan.keptWrite, null);
+    if (plan.keptWrite) write(plan.keptWrite, null, false);
     // A link whose text already names the kept note (`[[Sam]]`, bound to a same-titled copy that
     // is now gone) is not rewritten, so no write binds it again. Bind every such link as a
     // newly created note binds the links waiting for it.
@@ -958,13 +968,14 @@ export function runMerge(
       const before = catalogIdentity(db, change.note.id);
       const keepsName = before !== null && before.file_path === change.note.file_path && before.title === titleFromFilename(change.note.file_path);
       if (keepsName) shared ??= shareCatalogs(db);
-      write(change, keepsName ? shared : null);
+      write(change, keepsName ? shared : null, true);
       if (!keepsName || !sameCatalogIdentity(before, catalogIdentity(db, change.note.id))) shared = null;
     }
 
     const run: MergeRun = {
       changedNodeIds: [...(plan.keptWrite ? [plan.kept.id] : []), ...plan.sourceWrites.map(change => change.note.id)],
       referenceDiagnostics: diagnostics,
+      linkingNodeIssues,
     };
     if (dryRun) throw new PreviewRollback(run);
     return run;

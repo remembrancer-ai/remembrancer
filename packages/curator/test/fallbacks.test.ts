@@ -160,7 +160,7 @@ describe('dossiers that carry on without a read (#770)', () => {
       webSearch: async () => ({ provider: 'exa', results: [{ title: 'Dana Whitfield joins Northwind', url: 'https://example.com/a', snippet: 'Dana Whitfield of Northwind.' }] }),
       fetchUrl: timedOut, findNodesByExactTitle: timedOut, getNode: timedOut,
     };
-    const plan = { wanted: true, on: true, reason: null, query: 'Dana Whitfield Northwind', names: ['Dana Whitfield'], companies: ['Northwind'], who: 'Dana Whitfield at Northwind' };
+    const plan = { wanted: true, on: true, reason: null, query: 'Dana Whitfield Northwind', names: ['Dana Whitfield'], companies: ['Northwind'], needsDetail: false, detail: null, detailWords: [], who: 'Dana Whitfield at Northwind' };
     const web = await searchDossierWeb(engine as never, { webSearchResults: 5, webFetchTop: 1, webFetchCharCap: 4000 }, plan, false);
     // The company's own name still matches: only its aliases were lost.
     expect(web.results).toHaveLength(1);

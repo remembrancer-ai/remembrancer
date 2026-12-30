@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { withoutLinkBrackets } from '@vault/chat-ui/markdown';
 import { useAction, useTool } from '../lib/data.js';
 import { ago, bytes, count, counted, dayText } from '../lib/format.js';
 import { go, href, usePlace } from '../lib/router.js';
@@ -19,9 +20,9 @@ const MODES = [{ id: 'hybrid', label: 'Both' }, { id: 'semantic', label: 'Meanin
 type Where = 'notes' | 'files' | 'web';
 const WHERE = [{ id: 'notes', label: 'Nodes', icon: 'file' }, { id: 'files', label: 'Files and transcripts', icon: 'mic' }, { id: 'web', label: 'The web', icon: 'globe' }] as const;
 
-/** A snippet with the words that matched marked, from the Engine's `<mark>` tags. Anything else in it stays text. */
+/** A snippet with the words that matched marked, from the Engine's `<mark>` tags. Its links read as in a note, and anything else in it stays text. */
 export function marked(snippet: string): ReactNode {
-  return snippet.split(/(<mark>.*?<\/mark>)/s).map((part, i) => {
+  return withoutLinkBrackets(snippet).split(/(<mark>.*?<\/mark>)/s).map((part, i) => {
     const hit = /^<mark>(.*)<\/mark>$/s.exec(part);
     return hit ? <mark key={i}>{hit[1]}</mark> : <Fragment key={i}>{part}</Fragment>;
   });
@@ -203,7 +204,7 @@ export default function SearchPage() {
   };
   const submit = (event: FormEvent): void => { event.preventDefault(); show({ q: text.trim() }); };
   return (
-    <div className="wa-page">
+    <div className="wa-page" data-list>
       <Head title="Search" note="Nodes, files and the web" />
       <form className="wa-bar" role="search" onSubmit={submit}>
         <input className="wa-input wa-spring" type="search" aria-label="Search for" placeholder={where === 'web' ? 'Words, or a page’s address' : where === 'files' ? 'Part of a file’s name' : 'What are you looking for?'} value={text} onChange={(event) => { setText(event.target.value); if (where === 'files') show({ q: event.target.value }, true); }} />

@@ -3,30 +3,9 @@ import { parseYaml } from 'obsidian';
 import { convertLineToTask } from '../../src/tasks/convert-line.js';
 import { TaskWriter, type CreatedTask, type NewTask } from '../../src/tasks/task-writer.js';
 import type { TaskSchema } from '../../src/engine/task-schema.js';
+import { fakeEditor } from './fake-editor.js';
 import { fakeVault } from './fake-vault.js';
 import { TASK_SCHEMA, VAULT } from './fixtures.js';
-
-interface Pos { line: number; ch: number }
-
-/** An editor over lines of text, with a cursor or a selection. */
-function fakeEditor(text: string, from: Pos, to: Pos = from) {
-  const lines = text.split('\n');
-  const editor = {
-    lines,
-    cursor: to,
-    getCursor: (which?: string) => which === 'from' ? from : to,
-    getLine: (n: number) => lines[n] ?? '',
-    getValue: () => lines.join('\n'),
-    lineCount: () => lines.length,
-    replaceRange: vi.fn((replacement: string, start: Pos, end: Pos) => {
-      const before = lines[start.line]!.slice(0, start.ch);
-      const after = lines[end.line]!.slice(end.ch);
-      lines.splice(start.line, end.line - start.line + 1, ...`${before}${replacement}${after}`.split('\n'));
-    }),
-    setCursor: vi.fn((pos: Pos) => { editor.cursor = pos; }),
-  };
-  return editor;
-}
 
 function setup(options: { notes?: Record<string, string>; schema?: TaskSchema | null } = {}) {
   const vault = fakeVault(options.notes ?? {}, ['Tasks']);
@@ -132,6 +111,26 @@ describe('convertLineToTask (#814)', () => {
     await convert(editor);
     expect(editor.lines).toEqual(['intro', '- [[Call Avery]]', 'after']);
     expect(vault.notes.get('Tasks/Call Avery.md')!.endsWith('---\n\n- bring the contract\n- and a pen\n\nLinks: [[Avery]]\n')).toBe(true);
+  });
+
+  it('takes the bullets under the line along, and nothing beside them (#1030)', async () => {
+    const { vault, convert } = setup({ notes: { 'Notes/Today.md': '' } });
+    const editor = fakeEditor('---\ntags:\n  - home\n---\n- [ ] Order paint\n\t- white, see [[#Colours]]\n\t\t- matt\n\t- blue\n- Later', { line: 4, ch: 9 });
+    await convert(editor);
+    expect(editor.lines.slice(4)).toEqual(['- [[Order paint]]', '- Later']);
+    expect(vault.notes.get('Tasks/Order paint.md')!.endsWith('---\n\n- white, see [[Today#Colours]]\n\t- matt\n- blue\n')).toBe(true);
+  });
+
+  it('leaves a line of a table, of code or of the properties alone', async () => {
+    const { vault, notify, convert } = setup();
+    for (const [text, line] of [['| a | b |\n|---|---|\n| x | y |', 2], ['```\nx\n```', 1], ['---\ntitle: x\n---\ny', 1]] as const) {
+      const editor = fakeEditor(text, { line, ch: 1 });
+      await convert(editor);
+      expect(editor.lines.join('\n')).toBe(text);
+    }
+    expect(notify).toHaveBeenCalledTimes(3);
+    expect(notify).toHaveBeenCalledWith("This line is part of a table, of code or of the note's properties, so it can't become a node.");
+    expect(vault.app.vault.create).not.toHaveBeenCalled();
   });
 
   it('a selection ending at the start of a line does not take that line', async () => {

@@ -251,3 +251,69 @@ describe('a project\'s notes around it, for its subject reads (#719)', () => {
     expect(projectSubjectIds({} as never)).toEqual([]);
   });
 });
+
+describe('what replaced an ended memory (#908)', () => {
+  const subject = { rootId: 'root', homeId: null, names: [], evidenceNodeIds: [] };
+  const ended = (id: number, by: number | null, over: Partial<Memory> = {}) => mem(id, { invalid_at: '2026-06-08T00:00:00.000Z', superseded_by: by, ...over });
+  /** The root's memories, and every memory there is for a read by id. */
+  const holding = (root: Memory[], others: Memory[] = []) => engine(f => {
+    const ids = f.ids as number[] | undefined;
+    const memories = ids ? [...root, ...others].filter(m => ids.includes(m.id)) : f.node_id === 'root' ? root : [];
+    return { memories, total: memories.length };
+  });
+
+  it('comes with it, right after it', async () => {
+    const e = holding([ended(1, 9), mem(2)], [mem(9)]);
+    const out = await selectWikiMemories(e, subject, { includeProvenance: true });
+    expect(out.memories.map(m => m.id)).toEqual([1, 9, 2]);
+    expect(out.omitted).toBe(0);
+    expect(e.calls.filter(f => f.ids)).toEqual([{ ids: [9], include_superseded: true, limit: 1, includeProvenance: true }]);
+  });
+
+  it('is the one that holds now, when what replaced it was replaced too', async () => {
+    const e = holding([ended(1, 7)], [mem(7, { expired_at: '2026-07-01', superseded_by: 8 }), ended(8, 9), mem(9)]);
+    const out = await selectWikiMemories(e, subject, { includeProvenance: false });
+    expect(out.memories.map(m => [m.id, m.superseded_by])).toEqual([[1, 9], [9, undefined]]);
+  });
+
+  it('is not read or repeated when the build has it already', async () => {
+    const e = holding([mem(9), ended(1, 9), ended(2, 9)]);
+    const out = await selectWikiMemories(e, subject, { includeProvenance: false });
+    expect(out.memories.map(m => m.id)).toEqual([9, 1, 2]);
+    expect(e.calls.some(f => f.ids)).toBe(false);
+  });
+
+  it('is left out where nothing holds now: no replacement, one retired for good, or a ring', async () => {
+    const e = holding([ended(1, null), ended(2, 7), ended(3, 4), ended(4, 3)], [mem(7, { expired_at: '2026-07-01' })]);
+    const out = await selectWikiMemories(e, subject, { includeProvenance: false });
+    expect(out.memories.map(m => m.id)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('keeps to the limit, and counts what it pushed out', async () => {
+    const full = Array.from({ length: SUBJECT_MEMORY_LIMIT - 1 }, (_, i) => mem(100 + i));
+    const out = await selectWikiMemories(holding([ended(1, 9), ...full], [mem(9)]), subject, { includeProvenance: false });
+    expect(out.memories).toHaveLength(SUBJECT_MEMORY_LIMIT);
+    expect(out.memories.slice(0, 2).map(m => m.id)).toEqual([1, 9]);
+    expect(out.omitted).toBe(1);
+  });
+
+  it('never takes the place of a rule that holds', async () => {
+    const rules = Array.from({ length: SUBJECT_MEMORY_LIMIT - 1 }, (_, i) => mem(100 + i, { category: 'rule' }));
+    const ids = async (root: Memory[], now: Memory) => (await selectWikiMemories(holding(root, [now]), subject, { includeProvenance: false })).memories.map(m => m.id);
+    const held = rules.map(m => m.id);
+    // A fact stays out; a rule takes the place of the one that ended.
+    expect(await ids([ended(1, 9, { category: 'rule' }), ...rules], mem(9))).toEqual([1, ...held]);
+    expect(await ids([ended(1, 9, { category: 'rule' }), ...rules], mem(9, { category: 'rule' }))).toEqual([9, ...held]);
+  });
+
+  it('leaves the build its memories when it can\'t be read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const e = holding([ended(1, 9), mem(2)]);
+    const answer = e.listMemoriesWithTotal.getMockImplementation()!;
+    e.listMemoriesWithTotal.mockImplementation(async f => { if (f.ids) throw new Error('down'); return answer(f); });
+    const out = await selectWikiMemories(e, subject, { includeProvenance: false });
+    expect(out.memories.map(m => m.id)).toEqual([1, 2]);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+});

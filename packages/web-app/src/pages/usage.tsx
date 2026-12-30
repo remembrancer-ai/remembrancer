@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useAction, useRead, useTool } from '../lib/data.js';
 import { count, counted, dayText, money, tokens } from '../lib/format.js';
 import { go, href, usePlace } from '../lib/router.js';
@@ -8,6 +8,7 @@ import type { CuratorStatus } from '../lib/types.js';
 import { useVault } from '../lib/vault.js';
 import { Icon } from '../ui/icon.js';
 import { Link } from '../ui/link.js';
+import { DayBox } from '../ui/day-box.js';
 import { Head } from '../ui/head.js';
 import { Button, ButtonLink, Card, Meter, Popover, Quiet, Shown, Tabs } from '../ui/parts.js';
 import { SpendChart } from '../usage/chart.js';
@@ -49,17 +50,6 @@ function Budget() {
       </div>
     </Card>
   );
-}
-
-/** A day to pick. Typing one passes through other days, so it counts once the reader stops, or leaves the box. */
-function DayBox({ value, onChange, ...limits }: { id: string; value: string; min?: string; max?: string; onChange: (day: string) => void }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  const settle = (): void => { if (text !== value) { if (text >= '2000') onChange(text); else setText(value); } };
-  const latest = useRef(settle);
-  latest.current = settle;
-  useEffect(() => { const timer = setTimeout(() => latest.current(), 1200); return () => clearTimeout(timer); }, [text]);
-  return <input className="wa-input" type="date" value={text} {...limits} onBlur={settle} onKeyDown={(event) => { if (event.key === 'Enter') settle(); }} onChange={(event) => setText(event.target.value)} />;
 }
 
 /** What the numbers leave out or rest on, a line each. */
@@ -104,8 +94,8 @@ export default function UsagePage() {
               <button key={words} type="button" className="wa-menu-item" aria-pressed={on} onClick={() => { change({ ...next }); close(); }}><span>{words}</span>{on && <Icon name="check" size={14} />}</button>
             ))}
             <div className="wa-filters">
-              <label htmlFor="usage-from">From</label><DayBox id="usage-from" value={range.from} max={range.to} onChange={(from) => change({ from, to: range.to })} />
-              <label htmlFor="usage-to">To</label><DayBox id="usage-to" value={range.to} min={range.from} onChange={(to) => change({ from: range.from, to })} />
+              <label htmlFor="usage-from">From</label><DayBox id="usage-from" firstYear="2000" value={range.from} max={range.to} onChange={(from) => change({ from, to: range.to })} />
+              <label htmlFor="usage-to">To</label><DayBox id="usage-to" firstYear="2000" value={range.to} min={range.from} onChange={(to) => change({ from: range.from, to })} />
             </div>
           </>
         )}</Popover>

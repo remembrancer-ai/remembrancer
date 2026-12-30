@@ -6,7 +6,7 @@ import { deriveReferenceContexts } from '../pipeline/relationships.js';
 import type { ReferenceDiagnostic } from '../pipeline/diagnostics.js';
 import { candidateKeysForNode, targetMatchesKeys } from './candidate-keys.js';
 import { anchoredLinkName } from './resolve.js';
-import { buildReferenceCatalog, resolveRelationship, type ReferenceRequest, type Resolution } from './relationship-policy.js';
+import { buildReferenceCatalog, resolveRelationship, type ReferenceCatalog, type ReferenceRequest, type Resolution } from './relationship-policy.js';
 
 export interface NodeResolutionIdentity {
   id: string;
@@ -57,15 +57,49 @@ interface Edge { id: number; source_id: string; target: string; rel_type: string
 function assertTransaction(db: Database.Database): void {
   if (!db.inTransaction) throw new Error('Typed reference refresh requires an owning write transaction');
 }
-function typedEdges(db: Database.Database): Edge[] {
+function typedEdges(db: Database.Database, among = '', params: readonly string[] = []): Edge[] {
   return db.prepare(`SELECT relationships.id, source_id, target, rel_type, resolved_target_id,
     gf.reference_target AS requiredType FROM relationships
     JOIN global_fields gf ON gf.name = relationships.rel_type
-    WHERE ${TYPED_REFERENCE_EDGE_SQL}`).all() as Edge[];
+    WHERE ${among === '' ? '' : `relationships.id IN (${among}) AND `}${TYPED_REFERENCE_EDGE_SQL}`).all(...params) as Edge[];
 }
-function refreshEdges(db: Database.Database, edges: Edge[], options: { collectUnbound?: boolean } = {}): TypedRefreshStats {
+
+/**
+ * The typed edges a changed node can bind or unbind, and some it can't. Asking every edge whether
+ * it is a typed one that names the node made each move and type change of a bulk update cost the
+ * whole vault (#1065). A node that keeps its name changes only the edges bound to it, those that
+ * name its path, and those that ask for a type it gained or lost; the indexes find the first two.
+ */
+function typedEdgesNear(db: Database.Database, change: { before: NodeResolutionIdentity | null; after: NodeResolutionIdentity | null }): Edge[] {
+  const { before, after } = change;
+  const nodes = [before, after].filter(node => node !== null);
+  const keys = nodes.map(candidateKeysForNode);
+  const paths = keys.flatMap(key => [key.file_path, key.pathStem]).filter(path => path !== null);
+  const listed = (values: readonly unknown[]) => values.map(() => '?').join(', ');
+  const near = [`SELECT id FROM relationships WHERE resolved_target_id IN (${listed(nodes)})`,
+    `SELECT id FROM relationships WHERE target IN (${listed(paths)})`,
+    // A link to a heading or block in it (#613): `$` is the character after `#`.
+    ...paths.map(() => 'SELECT id FROM relationships WHERE target >= ? AND target < ?')];
+  const params = [...nodes.map(node => node.id), ...paths, ...paths.flatMap(path => [`${path}#`, `${path}$`])];
+  const keepsName = before !== null && after !== null && before.title === after.title && keys[0].basename === keys[1].basename;
+  const changedTypes = keepsName ? [...before.types.filter(type => !after.types.includes(type)), ...after.types.filter(type => !before.types.includes(type))] : [];
+  if (!keepsName || asksForType(db, changedTypes)) {
+    const names = keys.flatMap(key => [key.title?.toLowerCase() ?? key.basenameLower, key.basenameNfcLower, `${key.basenameNfcLower}.md`]);
+    // SQLite folds the case of ASCII only, so a target with any other character is always one of these.
+    near.push(`SELECT id FROM relationships WHERE LOWER(target) IN (${listed(names)}) OR instr(target, '#') > 0 OR target GLOB '*[^ -~]*'`);
+    params.push(...names);
+  }
+  return typedEdges(db, near.join(' UNION '), params);
+}
+
+function asksForType(db: Database.Database, types: readonly string[]): boolean {
+  return types.length > 0
+    && db.prepare(`SELECT 1 FROM global_fields WHERE reference_target IN (${types.map(() => '?').join(', ')})`).get(...types) !== undefined;
+}
+
+function refreshEdges(db: Database.Database, edges: Edge[], options: { collectUnbound?: boolean; catalog?: () => ReferenceCatalog } = {}): TypedRefreshStats {
   if (edges.length === 0) return { scanned: 0, changed: 0, ...(options.collectUnbound ? { unbound: [] } : {}) };
-  const catalog = buildReferenceCatalog(db);
+  const catalog = options.catalog?.() ?? buildReferenceCatalog(db);
   const update = db.prepare('UPDATE relationships SET resolved_target_id = ? WHERE id = ?');
   const cache = new Map<string, { request: ReferenceRequest; resolution: Resolution }>();
   const unbound: ReferenceDiagnostic[] = [];
@@ -88,7 +122,12 @@ function refreshEdges(db: Database.Database, edges: Edge[], options: { collectUn
 }
 
 /** Refresh only the derived index, never source fields, versions, files or embeddings. */
-export function refreshTypedReferences(db: Database.Database, change: ReferenceChange): TypedRefreshStats {
+export function refreshTypedReferences(
+  db: Database.Database,
+  change: ReferenceChange,
+  /** A catalog of the vault after the change, which a run of writes shares (#1065). */
+  catalog?: () => ReferenceCatalog,
+): TypedRefreshStats {
   assertTransaction(db);
   if (readReferencePolicyVersion(db) !== 2) return { scanned: 0, changed: 0 };
   if (change.kind === 'field') return refreshFields(db, change.names);
@@ -100,7 +139,7 @@ export function refreshTypedReferences(db: Database.Database, change: ReferenceC
   }
   const keys = identities.map(candidateKeysForNode);
   const ids = new Set(identities.map(node => node.id));
-  const affected = typedEdges(db).filter(edge => {
+  const affected = typedEdgesNear(db, change).filter(edge => {
     if (edge.resolved_target_id !== null && ids.has(edge.resolved_target_id)) return true;
     const target = edge.target.endsWith('.md') ? edge.target.slice(0, -3) : edge.target;
     // A link to a heading or block names the note before its `#` (#613).
@@ -109,7 +148,7 @@ export function refreshTypedReferences(db: Database.Database, change: ReferenceC
       || target.normalize('NFC').toLowerCase() === key.basenameNfcLower
       || (name !== null && targetMatchesKeys(name, key)));
   });
-  return refreshEdges(db, affected, { collectUnbound: true });
+  return refreshEdges(db, affected, { collectUnbound: true, catalog });
 }
 
 /** Caller runs this after the complete index, including offline deletions. */

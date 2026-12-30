@@ -20,6 +20,7 @@ import {
   upgradeToMemoryHistory,
   retireMemoryConsolidationPending, upgradeToMemoryChangedBy, upgradeToMemoryOwnerWord, upgradeToMemorySubjects, upgradeToMemoryMergeScores, upgradeToMemorySources, upgradeToMemoriesForQuestions, upgradeToMemoryChecks, upgradeToOAuthReuseTimes,
   upgradeToFallbackEvents,
+  upgradeToNotDuplicates,
   dropRetiredNodeFacts,
   upgradeToProvenance,
   upgradeToWikiStatusVersions,
@@ -58,6 +59,7 @@ import { recordFallback } from './fallbacks/record.js';
 import { KnownWebAddresses } from './web/known-addresses.js';
 import { ExtractionCache } from './extraction/cache.js';
 import { TranscriptStore } from './extraction/transcript-store.js';
+import { stopEmbedding } from './search/stop-embedding.js';
 import { createSubprocessEmbedder, resolveModelsDir, type Embedder, type PairScorer } from './search/embedder.js';
 import { createEmbeddingIndexer, type EmbeddingIndexer } from './search/indexer.js';
 import { CURRENT_SEARCH_VERSION, getSearchVersion, setSearchVersion, planSearchUpgrade } from './db/search-version.js';
@@ -130,6 +132,7 @@ addUndoLinkBindings(db);
 addUndoMemorySubjects(db); // memory subjects a merge moved, for its undo (#554)
 addUndoMemorySources(db); // and the memory sources
 addUiHints(db);
+upgradeToNotDuplicates(db);
 upgradeForAttachmentTranscripts(db);
 upgradeForMaterializedTranscripts(db);
 upgradeForArchiveLog(db);
@@ -530,6 +533,8 @@ if (embeddingIndexer) {
 
   const backgroundProcess = async () => {
     const summary = await embeddingIndexer!.processAll();
+    // Stopped part-way, it says nothing of the rest: the version waits for a start that gets through.
+    if (summary.stopped) return;
     if (summary.completed > 0) {
       console.log(`Embedded ${summary.completed} items (${summary.skipped} unchanged, ${summary.failed} failed)`);
     }
@@ -759,15 +764,15 @@ async function shutdown(): Promise<void> {
   deepgramConfirmations?.stop();
   openRouterReconciliation?.stop();
   // Stop new file events, let in-flight index ops finish (they enqueue
-  // embeddings), then drain the embedding queue while the embedder is still
-  // alive — otherwise a background embed could run writeGroup against a
-  // closing DB (T0.3). Only then shut the embedder down and close the DB.
+  // embeddings), then stop embedding: a background embed must not run
+  // writeGroup against a closing DB (T0.3). What is still queued is left for
+  // the next start, which queues every node (#982). The DB closes last, and
+  // the process exits in the same tick.
   await watcher.close();
   await mutex.onIdle();
-  await embeddingIndexer?.drain();
   mergeScores?.stop();
   noteLines.stop();
-  await embedderRef?.shutdown();
+  await stopEmbedding(embeddingIndexer, embedderRef);
   db.close();
   process.exit(0);
 }

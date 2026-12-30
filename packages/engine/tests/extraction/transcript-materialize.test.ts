@@ -490,28 +490,41 @@ describe('materializeTranscript (core)', () => {
     expect(existsSync(join(dir, 'Transcripts/a[b.md'))).toBe(false);
   });
 
-  it('returns VALIDATION_FAILED naming the note when a repointed note fails re-validation', () => {
+  it('repoints a note that already lacks a required field, changing only the embed, and names it (#1027)', () => {
     // A 'task' type with a globally-required field and no default.
     createGlobalField(db, { name: 'priority', field_type: 'string', required: true });
     createSchemaDefinition(db, { name: 'task', field_claims: [{ field: 'priority' }] });
 
     // A task note that embeds the attachment but is MISSING the required field.
+    const content = '---\ntypes:\n  - task\n---\n![[Attachments/rec.mp3]]';
     db.prepare('INSERT INTO nodes (id, file_path, title, body, content_hash) VALUES (?, ?, ?, ?, ?)')
-      .run('bad1', 'BrokenTask.md', 'BrokenTask', '![[Attachments/rec.mp3]]', 'h');
-    writeFileSync(join(dir, 'BrokenTask.md'), '![[Attachments/rec.mp3]]');
+      .run('bad1', 'BrokenTask.md', 'BrokenTask', '![[Attachments/rec.mp3]]', sha256(content));
+    writeFileSync(join(dir, 'BrokenTask.md'), content);
     db.prepare('INSERT INTO node_types (node_id, schema_type, sort_order) VALUES (?, ?, ?)')
       .run('bad1', 'task', 0);
     db.prepare('INSERT INTO relationships (source_id, target, rel_type, context) VALUES (?, ?, ?, ?)')
       .run('bad1', 'Attachments/rec.mp3', 'wiki-link', 'ctx');
 
+    const named = [{ node_id: 'bad1', title: 'BrokenTask', file_path: 'BrokenTask.md', issues: [expect.objectContaining({ code: 'REQUIRED_MISSING', field: 'priority' })] }];
+    const preview = materializeTranscript(deps(), { embed_ref: 'Attachments/rec.mp3', dry_run: true });
+    expect(preview).toMatchObject({ ok: true, linkingNodeIssues: named });
     const out = materializeTranscript(deps(), { embed_ref: 'Attachments/rec.mp3' });
+    expect(out).toMatchObject({ ok: true, linkingNodeIssues: named, data: { references_repointed: 1 } });
+    expect(readFileSync(join(dir, 'BrokenTask.md'), 'utf8')).toBe(content.replace('Attachments/rec.mp3', 'rec'));
+  });
 
-    expect(out.ok).toBe(false);
-    if (!out.ok) {
-      expect(out.code).toBe('VALIDATION_FAILED');
-      expect(out.details?.node_file_path).toBe('BrokenTask.md');
-      expect((out.details?.issues as Array<{ code: string }>).some(i => i.code === 'REQUIRED_MISSING')).toBe(true);
+  it('names every note whose file can\'t be written, preview and write alike (#1027)', () => {
+    for (const id of ['One', 'Two']) {
+      db.prepare('INSERT INTO nodes (id, file_path, title, body, content_hash) VALUES (?, ?, ?, ?, ?)')
+        .run(id, `${id}.md`, id, '![[Attachments/rec.mp3]]', 'as it was before the last save');
+      writeFileSync(join(dir, `${id}.md`), '![[Attachments/rec.mp3]] and more');
+      db.prepare('INSERT INTO relationships (source_id, target, rel_type, context) VALUES (?, ?, ?, ?)').run(id, 'Attachments/rec.mp3', 'wiki-link', 'ctx');
     }
+    const preview = materializeTranscript(deps(), { embed_ref: 'Attachments/rec.mp3', dry_run: true });
+    const out = materializeTranscript(deps(), { embed_ref: 'Attachments/rec.mp3' });
+    expect(out).toMatchObject({ ok: false, code: 'CONTENT_HASH_MISMATCH', details: { unread_file_change: true, linking_nodes: [{ title: 'One' }, { title: 'Two' }] } });
+    if (!out.ok) expect(out.message).toContain('The transcript node "rec" was not created, and nothing was written. 2 nodes that link to the attachment hold a change the Engine has not read yet: "One" (One.md); "Two" (Two.md).');
+    expect(preview).toEqual(out);
     // Rollback intact: no transcript node, no file on disk.
     expect(db.prepare('SELECT 1 FROM nodes WHERE file_path = ?').get('Transcripts/rec.md')).toBeUndefined();
     expect(existsSync(join(dir, 'Transcripts/rec.md'))).toBe(false);

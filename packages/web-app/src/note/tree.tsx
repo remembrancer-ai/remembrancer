@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { useRead, useTool } from '../lib/data.js';
 import { count } from '../lib/format.js';
 import { engine } from '../lib/server.js';
@@ -92,9 +92,20 @@ export function FolderTree({ current, path }: { current: string | null; path: st
     const down = parts.map((_part, i) => parts.slice(0, i + 1).join('/'));
     setOpen((was) => (down.every((folder) => was.has(folder)) ? was : new Set([...was, ...down])));
   }, [path]);
+  /** Right opens a folder and goes into it, Left closes it and goes up to the one it is in. */
+  const keys = (event: KeyboardEvent): void => {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    const leaf = (event.target as Element).closest<HTMLElement>('.wa-leaf');
+    if (step === 0 || !leaf || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const isOpen = leaf.getAttribute('aria-expanded');
+    event.preventDefault();
+    if (isOpen === (step === 1 ? 'false' : 'true')) { leaf.click(); return; }
+    const near = step === -1 ? leaf.closest('.wa-branch-in')?.parentElement : isOpen === null ? null : leaf.nextElementSibling;
+    near?.querySelector<HTMLElement>('.wa-leaf')?.focus();
+  };
   const toggle = (folder: string): void => { const next = new Set(open); if (!next.delete(folder)) next.add(folder); save(next); };
   return (
-    <nav className="wa-tree" aria-label="Folders">
+    <nav className="wa-tree" aria-label="Folders" onKeyDown={keys}>
       <Shown read={read}>{() => (
         <>
           {tree.folders.map((folder) => <Branch key={folder.path} folder={folder} open={open} toggle={toggle} current={current} />)}

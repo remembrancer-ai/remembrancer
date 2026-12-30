@@ -7,6 +7,7 @@ import { noteHref } from '../lib/vault.js';
 import { useTypes } from '../note/types.js';
 import { Link } from '../ui/link.js';
 import { Button, Pager, Shown, Trouble } from '../ui/parts.js';
+import { byName, none, Pick } from '../ui/pick.js';
 
 interface Ref { id: string; title: string }
 interface Missing { name: string; other_spellings: string[]; notes: number; likely_type: string | null; examples: Ref[]; existing_note?: Ref; create?: { title: string; directory?: string; types?: string[] }; create_note?: string }
@@ -45,7 +46,7 @@ export function MissingNotes() {
                 <td className="is-num">{count(entry.notes)}</td>
                 <td className="wa-dim">{entry.examples.slice(0, 2).map((note, i) => <span key={note.id}>{i > 0 && ', '}<Link className="wa-link" to={noteHref({ nodeId: note.id })}>{note.title}</Link></span>)}</td>
                 <td>{entry.existing_note ? <span className="wa-dim">Probably <Link className="wa-link" to={noteHref({ nodeId: entry.existing_note.id })}>{entry.existing_note.title}</Link>, spelled another way</span>
-                  : <select className="wa-select" aria-label={`Type for ${entry.name}`} value={typeOf(entry)} onChange={(event) => setGiven({ ...given, [entry.name]: event.target.value })}><option value="">None</option>{types.map((row) => <option key={row.name}>{row.name}</option>)}</select>}</td>
+                  : <Pick label={`Type for ${entry.name}`} value={typeOf(entry)} onChange={(type) => setGiven({ ...given, [entry.name]: type })} options={[none(), ...byName(types.map((row) => row.name))]} />}</td>
               </tr>
             ))}
           </tbody></table></div>

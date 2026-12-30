@@ -10,6 +10,7 @@ import type { CallerFragment, Schema, SchemaField, StripState } from '@vault/que
 import type { VizSpec } from '../src/viz-spec.js';
 import { VizToolbar, type VizToolbarQuery } from '../src/VizToolbar.js';
 import type { VizQueryVM } from '../src/use-viz-query.js';
+import { choose } from '../../chat-ui/test/choose.js';
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
@@ -111,7 +112,7 @@ describe('Filter popover rows (#617)', () => {
     pick('title contains');
     fireEvent.change(screen.getByLabelText('title-contains'), { target: { value: 'plan' } });
     pick('unresolved links');
-    fireEvent.change(screen.getByLabelText('unresolved comparison'), { target: { value: 'gte' } });
+    choose(screen.getByLabelText('unresolved comparison'), 'gte');
 
     fireEvent.click(screen.getByRole('button', { name: 'remove title contains filter' }));
     expect(onStrip).toHaveBeenLastCalledWith(expect.objectContaining({ title_contains: '' }));
@@ -139,7 +140,7 @@ describe('Filter popover rows (#617)', () => {
     render(<Harness initial={{ title_contains: 'plan', link_counts: { unresolved: { op: 'gte', value: 1 } } }} />);
     openFilter();
     expect((screen.getByLabelText('title-contains') as HTMLInputElement).value).toBe('plan');
-    expect((screen.getByLabelText('unresolved comparison') as HTMLSelectElement).value).toBe('gte');
+    expect((screen.getByLabelText('unresolved comparison') as HTMLButtonElement).value).toBe('gte');
     expect(screen.queryByLabelText('links in comparison')).toBeNull();
     expect(screen.queryByLabelText('links out comparison')).toBeNull();
     // Nothing takes focus on its own when the popover opens.
@@ -154,7 +155,7 @@ describe('Filter popover rows (#617)', () => {
     openFilter();
     fireEvent.change(screen.getByLabelText('title-contains'), { target: { value: '' } });
     expect(screen.getByLabelText('title-contains')).toBeDefined();
-    fireEvent.change(screen.getByLabelText('links in comparison'), { target: { value: '' } });
+    choose(screen.getByLabelText('links in comparison'), '');
     expect(screen.getByLabelText('links in comparison')).toBeDefined();
   });
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { EditorView } from '@codemirror/view';
 import { App } from '../src/app.js';
 import { go } from '../src/lib/router.js';
 import { add, arrive, close, lose, restore, type Open } from '../src/note/tabs.js';
@@ -69,11 +70,12 @@ describe('on the page', () => {
     localStorage.setItem('remembrancer.note-mode', 'read');
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
       if (url.endsWith('/session')) return json({ signedIn: true, curator: false, providers: [] });
-      const message = JSON.parse(String(init.body)) as { id?: number; method: string; params?: { name?: string; arguments?: { node_id?: string; title?: string; node_ids?: string[] } } };
+      const message = JSON.parse(String(init.body)) as { id?: number; method: string; params?: { name?: string; arguments?: { node_id?: string; title?: string; node_ids?: string[]; links?: string[] } } };
       if (message.id === undefined) return new Response(null, { status: 202 });
       const { name, arguments: asked = {} } = message.params ?? {};
       const note = NOTES.find((one) => one.id === asked.node_id || one.title === asked.title);
-      const answer = name === 'query-nodes' ? { ok: true, data: { nodes: asked.node_ids ? NOTES.filter((one) => asked.node_ids!.includes(one.id)) : NOTES, total: 3 } }
+      const named = NOTES.filter((one) => asked.links?.includes(one.title));
+      const answer = name === 'query-nodes' && asked.links ? { ok: true, data: { nodes: named, link_targets: asked.links.map((link) => ({ link, node_id: named.find((one) => one.title === link)?.id ?? null })) } } : name === 'query-nodes' ? { ok: true, data: { nodes: asked.node_ids ? NOTES.filter((one) => asked.node_ids!.includes(one.id)) : NOTES, total: 3 } }
         : name === 'get-node' && note ? { ok: true, data: note } : { ok: false, error: { code: 'X', message: 'Not in this test' } };
       return json({ jsonrpc: '2.0', id: message.id, result: message.method === 'tools/call' ? { content: [{ type: 'text', text: JSON.stringify(answer) }] } : {} });
     });
@@ -83,6 +85,47 @@ describe('on the page', () => {
   const strip = (): string[] => within(screen.getByRole('group', { name: 'Open nodes' })).getAllByRole('link').map((tab) => tab.textContent! + (tab.getAttribute('aria-current') ? '*' : ''));
   const tabs = (...wanted: string[]): Promise<void> => waitFor(() => expect(strip()).toEqual(wanted));
   const inList = async (title: string): Promise<HTMLElement> => screen.findByText(title, { selector: '.wa-link' });
+
+  it('has buttons on a phone for what Tab and Alt with an arrow do to a list item (#989)', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 760px)', addEventListener: () => {}, removeEventListener: () => {} }));
+    localStorage.setItem('remembrancer.note-mode', 'edit');
+    const listed = { ...NOTES[0]!, id: 'n4', title: 'Jobs', file_path: 'Jobs.md', body: '- sow\n- water\n  - seedlings' };
+    NOTES.push(listed);
+    go('/app/note/n4');
+    render(<App />);
+    const text = await screen.findByLabelText('Node text');
+    const written = (): string => [...text.querySelectorAll('.cm-line')].map((line) => line.textContent).join('\n');
+    await waitFor(() => expect(written()).toBe(listed.body));
+    const view = EditorView.findFromDOM(text)!;
+    view.dispatch({ selection: { anchor: 8 } });
+    const press = (name: string): void => { fireEvent.click(screen.getByRole('button', { name })); };
+    press('Move in a level');
+    expect(written()).toBe('- sow\n  - water\n    - seedlings');
+    press('Move out a level');
+    expect(written()).toBe(listed.body);
+    press('Move up');
+    expect(written()).toBe('- water\n  - seedlings\n- sow');
+    press('Move down');
+    expect(written()).toBe(listed.body);
+    NOTES.pop();
+  });
+
+  it.each(['read', 'edit'])('opens the task a chip names in a new tab with the middle button, from a table too: %s (Codex, #1006)', async (mode) => {
+    localStorage.setItem('remembrancer.note-mode', mode);
+    const more = [{ ...NOTES[0]!, id: 'n4', title: 'Jobs', file_path: 'Jobs.md', body: '| Job |\n| --- |\n| [[Sow beans]] |\n\nAnd [[Sow beans]].' }, { ...NOTES[0]!, id: 'n5', title: 'Sow beans', file_path: 'Sow beans.md', types: ['task'], fields: { status: 'open' } }];
+    NOTES.push(...more as typeof NOTES);
+    go('/app/note/n4');
+    render(<App />);
+    for (const place of ['td', 'p, .cm-line']) {
+      const chip = await waitFor(() => { const found = [...document.querySelectorAll('.vz-chip-title')].find((one) => one.closest(place)); expect(found).toBeTruthy(); return found!; });
+      // As a browser sends them.
+      for (const type of ['mousedown', 'mouseup', 'auxclick']) fireEvent(chip, new MouseEvent(type, { bubbles: true, cancelable: true, button: 1 }));
+      await tabs('Jobs', 'Sow beans*');
+      fireEvent.click(screen.getByRole('button', { name: 'Close Sow beans' }));
+      await tabs('Jobs*');
+    }
+    NOTES.splice(3);
+  });
 
   it('opens notes in one tab until another is asked for', async () => {
     go('/app/note');

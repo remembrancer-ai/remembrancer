@@ -160,6 +160,38 @@ it('retains a selected historical generation outside the refreshed first page', 
     ).toBe('old'),
   );
 });
+it('goes on to the new latest build when it is read again on the latest one (#85)', async () => {
+  let latest = 'out';
+  const call: CallFn = (req) =>
+    req.arguments.select === 'node'
+      ? Promise.resolve(env({ select: 'node', outputs: [{ ...(inputPage(latest) as any).output }], current_provenance: 'captured', next_cursor: null }))
+      : defaultCall(req);
+  const { result } = renderHook(
+    () => useProvenanceInspector({ target, connectionKey: 1, hasInspectionTool: true, preferredOutputId: 'out' }),
+    { wrapper: ({ children }) => <VizClientProvider call={call}>{children}</VizClientProvider> },
+  );
+  await waitFor(() => expect(result.current.outputPages[0]?.data).toBeTruthy());
+  latest = 'new';
+  act(() => result.current.refresh());
+  await waitFor(() => expect(result.current.outputPages[0]?.data?.output.receipt.output_revision_id).toBe('new'));
+});
+it('keeps an older build chosen while a re-read is on its way (#85)', async () => {
+  let latest = 'out';
+  const call: CallFn = (req) =>
+    req.arguments.select === 'node'
+      ? Promise.resolve(env({ select: 'node', outputs: [{ ...(inputPage(latest) as any).output }], current_provenance: 'captured', next_cursor: null }))
+      : defaultCall(req);
+  const { result } = renderHook(
+    () => useProvenanceInspector({ target, connectionKey: 1, hasInspectionTool: true }),
+    { wrapper: ({ children }) => <VizClientProvider call={call}>{children}</VizClientProvider> },
+  );
+  await waitFor(() => expect(result.current.outputPages[0]?.data).toBeTruthy());
+  latest = 'new';
+  act(() => { result.current.refresh(); result.current.selectOutput('old'); });
+  await waitFor(() => expect(result.current.history[0]?.data?.outputs[0]?.receipt.output_revision_id).toBe('new'));
+  await waitFor(() => expect(result.current.outputPages[0]?.data).toBeTruthy());
+  expect(result.current.selectedOutputId).toBe('old');
+});
 it('loads a preferred generation outside the first history page', async () => {
   const calls: string[] = [];
   const call: CallFn = async (request) => {

@@ -4,8 +4,8 @@ import type { CheckResult, Engine } from '../engine.js';
 
 /**
  * What the nightly comparison of similar memories decided about each pair, before the memory check took
- * its place. Nothing writes verdicts here any more; they are read, so that the check does not merge two
- * memories already told apart. One row a pair, keyed (id_a, id_b) with id_a < id_b always.
+ * its place. They are read, so that the check does not merge two memories already told apart; the only
+ * new ones are the user's (`keepApart`). One row a pair, keyed (id_a, id_b) with id_a < id_b always.
  */
 export function createReconcileTable(db: Database.Database): void {
   db.exec(`
@@ -26,6 +26,12 @@ export function createReconcileTable(db: Database.Database): void {
  * whatever changes on either memory since.
  */
 export const BROUGHT_BACK = 'brought_back';
+
+/** The user turned down a merge of these two. Their word is on one of them, so without this the other would be merged into it next. */
+export function keepApart(db: Database.Database, idA: number, idB: number, now: Date = new Date()): void {
+  db.prepare("INSERT OR REPLACE INTO reconcile_ledger (id_a, id_b, updated_at_a, updated_at_b, verdict, adjudicated_at) VALUES (?, ?, '', '', ?, ?)")
+    .run(...orderPair(idA, idB), BROUGHT_BACK, now.toISOString());
+}
 
 /** Normalize a pair to (low, high) — the ledger's key invariant. */
 function orderPair(a: number, b: number): [number, number] {
@@ -67,15 +73,19 @@ export function unsettledPairsSafe(db: Database.Database, ids: readonly number[]
  * The memory check has judged these memories: what it left of a pair is as the notes have it, or an open
  * question. Only of a pair in line whose other memory it was shown (`told`; Codex, #930).
  */
-export function pairsChecked(db: Database.Database, judged: ReadonlyArray<Pick<CheckResult, 'memory_id' | 'told'>>): void {
-  const done = db.prepare("UPDATE reconcile_ledger SET verdict = 'checked' WHERE verdict = 'handed_on' AND id_a = ? AND id_b = ?");
-  db.transaction(() => { for (const { memory_id, told } of judged) for (const other of told ?? []) done.run(...orderPair(memory_id, other)); })();
+export function pairsChecked(db: Database.Database, judged: ReadonlyArray<Pick<CheckResult, 'memory_id' | 'told'>>, now: Date = new Date()): void {
+  const done = db.prepare("UPDATE reconcile_ledger SET verdict = 'checked', adjudicated_at = ? WHERE verdict = 'handed_on' AND id_a = ? AND id_b = ?");
+  db.transaction(() => { for (const { memory_id, told } of judged) for (const other of told ?? []) done.run(now.toISOString(), ...orderPair(memory_id, other)); })();
 }
 
-/** What the check did to these was taken back, so their pairs are unsettled again. They are not put in line anew. */
-export function pairsUnchecked(db: Database.Database, ids: readonly number[]): void {
-  const done = db.prepare("UPDATE reconcile_ledger SET verdict = 'handed_on' WHERE verdict = 'checked' AND (id_a = ? OR id_b = ?)");
-  db.transaction(() => { for (const id of ids) done.run(id, id); })();
+/**
+ * What the check did to these was taken back, so their pairs are unsettled again. They are not put in line
+ * anew. A pair settled before the undone run started (`since`) was settled by another, and stays so (#936);
+ * with no start known, every pair of the memory is unsettled.
+ */
+export function pairsUnchecked(db: Database.Database, undone: ReadonlyArray<{ memory_id: number; since?: string | undefined }>): void {
+  const done = db.prepare("UPDATE reconcile_ledger SET verdict = 'handed_on' WHERE verdict = 'checked' AND (id_a = @id OR id_b = @id) AND adjudicated_at >= @since");
+  db.transaction(() => { for (const { memory_id: id, since = '' } of undone) done.run({ id, since }); })();
 }
 
 /** Pairs handed on in one night. */

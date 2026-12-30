@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseYaml, stringifyYaml } from 'obsidian';
-import { partsIn } from '../../src/tasks/day-time.js';
 import {
-  availableName, creationFields, cutTitle, fitsFileName, isEmptyValue, MAX_NAME_BYTES, taskFileName, taskNoteText, newTaskFileName,
-} from '../../src/tasks/new-task.js';
+  availableName, creationFields, cutTitle, fitsFileName, isEmptyValue, MAX_NAME_BYTES, partsIn, taskFileName, taskNoteText, newTaskFileName,
+} from '@vault/client-core/form';
 import type { TaskSchema } from '../../src/engine/task-schema.js';
 import { TASK_SCHEMA } from './fixtures.js';
 

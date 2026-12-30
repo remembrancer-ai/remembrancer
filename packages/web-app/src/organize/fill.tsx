@@ -5,6 +5,7 @@ import { useTypes } from '../note/types.js';
 import { RunDialog } from '../runs/run-dialog.js';
 import { ChooseNotes, chosenQuery, EVERY_NOTE } from '../runs/scope.js';
 import type { TypeField } from '../schema/schema.js';
+import { byName, Pick } from '../ui/pick.js';
 
 /** Fills chosen fields of one type from the notes' own text. */
 export function FillFields({ type: given = '', fields: wanted, onClose }: { type?: string; fields?: string[]; onClose: () => void }) {
@@ -19,7 +20,7 @@ export function FillFields({ type: given = '', fields: wanted, onClose }: { type
   useEffect(() => { if (schema.data && !wanted) setPicked(schema.data.fields.filter((field) => field.ai_guessable).map((field) => field.name)); }, [schema.data, wanted]);
   return (
     <RunDialog job="fill-fields" ready={type !== '' && picked.length > 0} args={{ fields: picked, ...chosenQuery({ kind: type, folder }), ...(replace ? { replace_invalid: true } : {}) }} onClose={onClose}>
-      <label><span>Type</span><select className="wa-select" value={type} onChange={(event) => { setType(event.target.value); setPicked([]); }}><option value="">Pick one</option>{types.map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
+      <label><span>Type</span><Pick label="Type" value={type} onChange={(name) => { setType(name); setPicked([]); }} placeholder="Pick one" options={byName(types.map((row) => row.name))} /></label>
       <ChooseNotes withKind={false} value={{ kind: type, folder }} onChange={(next) => setFolder(next.folder)} />
       {fields.length > 0 && <div className="wa-field"><span>Fields to fill</span><div className="wa-kinds">{fields.map(({ name }) => <label key={name} className="wa-check"><input type="checkbox" checked={picked.includes(name)} onChange={(event) => setPicked(event.target.checked ? [...picked, name] : picked.filter((entry) => entry !== name))} /><span>{name}</span></label>)}</div></div>}
       <label className="wa-check"><input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} /><span>Also replace values that don’t fit the field<span className="wa-dim">Such as a date that says “TBD”, or a status that isn’t on the list. You can undo this.</span></span></label>

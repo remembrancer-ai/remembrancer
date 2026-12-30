@@ -5,12 +5,13 @@ import { ok, fail } from './errors.js';
 import { deleteGlobalField } from '../../global-fields/crud.js';
 import { renderFieldsFile, renderSchemaFile } from '../../schema/render.js';
 import { createOperation, finalizeOperation } from '../../undo/operation.js';
-import { captureGlobalFieldSnapshot } from '../../undo/global-field-snapshot.js';
+import { captureGlobalFieldSnapshot, recordValuesAfter } from '../../undo/global-field-snapshot.js';
 
 export function registerDeleteGlobalField(server: McpServer, db: Database.Database, ctx?: { vaultPath?: string }): void {
   server.tool(
     'delete-global-field',
-    'Deletes a global field definition. Removes schema claims but preserves node field values as orphans.',
+    'Deletes a global field definition. Removes schema claims but preserves node field values as orphans. '
+    + 'To take the values off the nodes too, then call update-node with query { fields: { <name>: { exists: true } } } and set_fields { <name>: null }.',
     {
       name: z.string().describe('Field name to delete'),
     },
@@ -30,6 +31,7 @@ export function registerDeleteGlobalField(server: McpServer, db: Database.Databa
         const tx = db.transaction(() => {
           captureGlobalFieldSnapshot(db, operation_id, name, { was_deleted: true });
           result = deleteGlobalField(db, name);
+          recordValuesAfter(db, operation_id, name);
         });
         tx();
 

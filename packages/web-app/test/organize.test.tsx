@@ -8,6 +8,7 @@ import { useToasts } from '../src/lib/toasts.js';
 import { changedHere, kindWords, parseDefault, propagationWords, schemaTrouble, type TypeField } from '../src/schema/schema.js';
 import { linesOf } from '../src/schema/field-form.js';
 import { rollupWords, shortName } from '../src/schema/rollups.js';
+import { choose } from '../../chat-ui/test/choose.js';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -54,7 +55,7 @@ describe('types by likeness', () => {
     vi.spyOn(engine, 'run').mockImplementation(async (name, args) => ({ data: (name === 'list-schemas' ? [{ name: 'recipe', has_schema: true, node_count: 0 }] : name === 'update-node' ? { updated: 0, skipped: 0, errors: [{ node_id: 'a', file_path: 'Import/Bean stew.md', error: 'serves: not a number' }] } : 'members_of' in (args as object) ? { total: 1, members: [{ id: 'a', title: 'Bean stew', path: '' }] } : survey) as never, warnings: [] }));
     const said = renderHook(() => useToasts()).result;
     render(<SurveyUntyped />);
-    fireEvent.change(await screen.findByLabelText('Type for Bean stew'), { target: { value: 'recipe' } });
+    choose(await screen.findByLabelText('Type for Bean stew'), 'recipe');
     fireEvent.click(screen.getByText('Give 2 a type'));
     await waitFor(() => expect(said.current.map((toast) => toast.text)).toContain('1 node could not be changed. Bean stew: serves: not a number'));
     expect(failedWords([])).toBe('');
@@ -101,7 +102,7 @@ describe('the schema in words', () => {
   });
 
   it('gives each reason of a refusal, not only their number', () => {
-    expect(schemaTrouble(new ToolError('VALIDATION_FAILED', 'Schema change rejected: 1 validation group(s).', { groups: [{ message: 'Field x does not allow required overrides.' }] }))).toBe('Field x does not allow required overrides.');
+    expect(schemaTrouble(new ToolError('VALIDATION_FAILED', 'Schema change rejected: 1 validation group(s).', { groups: [{ reason: 'REQUIRED_MISSING', field: 'owner', count: 2, message: '2 node(s) are missing' }, { reason: 'UNKNOWN_FIELD', field: 'due', count: 1, message: 'Claim references' }] }))).toBe('2 nodes have no “owner”, which is required. There is no field “due” any more.');
     expect(schemaTrouble(new Error('gone'))).toBe('gone');
   });
 

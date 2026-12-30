@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { TFile } from 'obsidian';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Notice, TFile } from 'obsidian';
 import { DEFAULT_VIEW_VOCABULARY } from '@vault/viz-ui';
 import VaultEnginePlugin from '../../src/main.js';
 import { VaultMapIndex, vaultMapFrom, type VaultMap } from '../../src/engine/vault-map.js';
@@ -7,6 +7,7 @@ import { EngineTypeKey } from '../../src/engine/type-key.js';
 import { TaskSchemaIndex, type TaskSchema } from '../../src/engine/task-schema.js';
 import type { LastKnown } from '../../src/engine/last-known.js';
 import { NoteTypesIndex, type DefinedType } from '../../src/engine/note-types.js';
+import { TypePicker } from '../../src/tasks/type-menu.js';
 import { PROJECT, TASK_SCHEMA, TYPES } from './fixtures.js';
 
 vi.mock('../../src/view/engine-view.js', () => ({ EngineView: class {}, VIEW_TYPE_ENGINE: 'engine' }));
@@ -29,6 +30,7 @@ interface Command {
 const note = (path: string): TFile => Object.assign(new TFile(), { path, basename: path.replace(/^.*\//, '').replace(/\.md$/, ''), extension: 'md' });
 const TASK = note('Tasks/Call the buyer.md');
 const PERSON = note('People/Avery.md');
+const WIKI_PAGE = note('Wikis/Home.md');
 
 /** The plugin's task tools wired up over an Engine the test answers for. */
 function wired(settings: Record<string, unknown>, engine: { map?: () => Promise<VaultMap>; key?: () => Promise<string>; schema?: (type: string) => Promise<TaskSchema | null>; types?: () => Promise<DefinedType[]> } = {}) {
@@ -53,7 +55,7 @@ function wired(settings: Record<string, unknown>, engine: { map?: () => Promise<
   const plugin = Object.assign(Object.create(VaultEnginePlugin.prototype), {
     registerView: (type: string, make: unknown) => { views.set(type, make); }, activateView,
     vaultMap, typeKey, taskSchema, noteTypes, rememberTimer: null,
-    settings: { engineUrl: URL, taskTools: false, ...settings },
+    settings: { engineUrl: URL, taskTools: false, typeCharacter: '', ...settings },
     taskWriter: { unavailable: () => 'not in this test' },
     taskChips: {
       vocabulary: () => DEFAULT_VIEW_VOCABULARY,
@@ -61,7 +63,8 @@ function wired(settings: Record<string, unknown>, engine: { map?: () => Promise<
       resolve: () => null, facts: () => null,
     },
     openTask,
-    app: { workspace, vault: { getAbstractFileByPath: (path: string) => [TASK, PERSON].find(f => f.path === path) ?? null } },
+    app: { workspace, vault: { getAbstractFileByPath: (path: string) => [TASK, PERSON].find(f => f.path === path) ?? null },
+      metadataCache: { getFileCache: (file: TFile) => file === WIKI_PAGE ? { frontmatter: { types: ['wiki'] } } : null } },
     register: vi.fn(), registerEvent: vi.fn(), addCommand: (command: Command) => { commands.push(command); }, saveData,
   });
   (plugin as unknown as { registerTasks(): void }).registerTasks();
@@ -235,6 +238,73 @@ it("keeps the vault's types for the next start while chips for every type are on
   expect(restarted.noteTypes.byName().get('project')).toEqual(PROJECT);
 });
 
+it('reads and keeps the types for the menu that gives a line one, unless it is turned off (#1030)', async () => {
+  const engine = { map: async () => MAP, key: async () => 'kind', types: vi.fn(async () => TYPES) };
+  const { plugin, vaultMap } = wired({ typeCharacter: '#' }, engine);
+  vaultMap.refresh();
+  await settle();
+  expect(plugin.settings.lastKnown.noteTypes).toEqual(TYPES);
+});
+
+describe('"Turn line into a node…" (#1030)', () => {
+  function menu(settings: Record<string, unknown>, types: () => Promise<DefinedType[]>) {
+    const set = wired(settings, { types });
+    const suggests: unknown[] = ['tags'];
+    const { plugin } = set;
+    plugin.app.workspace.editorSuggest = { suggests };
+    plugin.registerEditorSuggest = (one: unknown) => { suggests.push(one); };
+    plugin.turnIntoNode = vi.fn();
+    plugin.registerTypeMenu();
+    const editor = { getCursor: () => ({ line: 0, ch: 3 }), posToOffset: () => 0, getValue: () => '- Kickoff' };
+    return { ...set, suggests, editor, command: set.commands.find(c => c.id === 'turn-line-into-node')! };
+  }
+
+  it('is there in every note, whatever the settings say, and its menu comes before the tags', () => {
+    const { command, editor, suggests } = menu({}, async () => TYPES);
+    expect(command.name).toBe('Turn line into a node…');
+    expect(command.editorCheckCallback!(true, editor, { file: null })).toBe(false);
+    expect(command.editorCheckCallback!(true, editor, { file: PERSON })).toBe(true);
+    expect(suggests[1]).toBe('tags');
+  });
+
+  it("reads the types when they aren't known yet, and offers those a node can be made of", async () => {
+    const opened = vi.spyOn(TypePicker.prototype, 'open');
+    const read = vi.fn(async () => TYPES), { plugin, command, editor } = menu({}, read);
+    command.editorCheckCallback!(false, editor, { file: PERSON });
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(plugin.typeOptions().map((type: { name: string }) => type.name)).toEqual(['project', 'meeting', 'person']);
+    expect(opened).toHaveBeenCalledTimes(1);
+    // Kept by an earlier version, a type doesn't say where its nodes go: it is not offered until it is read again.
+    plugin.noteTypes = new NoteTypesIndex(async () => TYPES);
+    plugin.noteTypes.seed(TYPES.map(({ newNotes: _newNotes, ...type }) => type));
+    expect(plugin.typeOptions()).toEqual([]);
+    opened.mockRestore();
+  });
+
+  it('leaves a line of a page Engine writes alone, as "Convert line to task" does', async () => {
+    const notices = (Notice as unknown as { messages: string[] }).messages;
+    notices.length = 0;
+    const { commands, command, editor, plugin } = menu({ taskTools: true }, async () => TYPES);
+    // Also by the vault map alone, while the types aren't known.
+    plugin.vaultMap.seed(vaultMapFrom({ domains: { vault: { effective: { wikiType: 'wiki' } } } }));
+    command.editorCheckCallback!(false, editor, { file: WIKI_PAGE });
+    commands.find(c => c.id === 'convert-line-to-task')!.editorCheckCallback!(false, editor, { file: WIKI_PAGE });
+    await settle();
+    const said = "Remembrancer writes this page itself, so a line of it can't become a node.";
+    expect(notices).toEqual([said, said]);
+  });
+
+  it("says so when the types can't be read", async () => {
+    const notices = (Notice as unknown as { messages: string[] }).messages;
+    notices.length = 0;
+    const { command, editor } = menu({}, async () => { throw new Error('offline'); });
+    command.editorCheckCallback!(false, editor, { file: PERSON });
+    await settle();
+    expect(notices).toEqual(['This needs one connection to Engine first, to learn your types.']);
+  });
+});
+
 it('keeps nothing under a new address until the Engine there has answered', async () => {
   const map = vi.fn<() => Promise<VaultMap>>().mockResolvedValueOnce(MAP).mockRejectedValue(new Error('offline'));
   const { plugin, vaultMap, taskSchema, saveData } = wired({ taskTools: true }, { map, key: async () => 'kind', schema: async () => TASK_SCHEMA });
@@ -258,7 +328,7 @@ it('saveSettings forgets the copy when the Engine address changes, and keeps it 
   const fixture = (engineUrl: string) => Object.assign(Object.create(VaultEnginePlugin.prototype), {
     app: { workspace: { getLeavesOfType: () => [] } }, inspectionSequence: 0,
     inspectionConnection: { url: URL, token: '', curatorUrl: '', curatorToken: '' },
-    settings: { engineUrl, token: '', curatorUrl: '', curatorToken: '', lastKnown: KNOWN },
+    settings: { engineUrl, token: '', curatorUrl: '', curatorToken: '', typeCharacter: '', lastKnown: KNOWN },
     saveData: vi.fn(async () => {}),
     projectWikis: { reset: vi.fn() }, typeKey: { reset: vi.fn(), seed: vi.fn() }, vaultMap: { reset: vi.fn(), seed: vi.fn() },
     taskSchema: { reset: vi.fn(), seed: vi.fn() }, noteTypes: { forget: vi.fn(), refresh: vi.fn(), seed: vi.fn() },

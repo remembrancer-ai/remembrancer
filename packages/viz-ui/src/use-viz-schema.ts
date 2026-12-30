@@ -8,6 +8,7 @@
  */
 import { useState, useEffect } from "react";
 import { sharedSchema, type Client, type Schema } from "@vault/query-core";
+import { onSchemasChanged, schemasVersion, useSchemasVersion } from "./schemas-changed.js";
 import { useVizClient } from "./viz-client-context.js";
 
 // ---------- module-level cache ----------
@@ -19,7 +20,7 @@ let typesCache: string[] | null = null;
 let typesInFlight: Promise<string[]> | null = null;
 let typeCountsCache: Record<string, number> | null = null;
 
-/** Clear all caches. Exposed for testing only — do not call in production. */
+/** Clear all caches. Exposed for testing only — do not call in production (`schemasChanged` does it for types' fields). */
 export function _resetCachesForTest(): void {
   schemaCache.clear();
   schemaInFlight.clear();
@@ -27,28 +28,30 @@ export function _resetCachesForTest(): void {
   typesInFlight = null;
   typeCountsCache = null;
 }
+onSchemasChanged(() => { schemaCache.clear(); schemaInFlight.clear(); });
 
 /** A type's schema: cached, or fetched once however many views ask. Null when it can't be read. */
 function loadSchema(client: Client, type: string): Promise<Schema | null> {
   const cached = schemaCache.get(type);
   if (cached !== undefined) return Promise.resolve(cached);
-  let inFlight = schemaInFlight.get(type);
-  if (!inFlight) {
-    inFlight = client
-      .describeSchema(type)
-      .then((env) => {
-        if (env.ok && Array.isArray(env.data.fields)) {
-          schemaCache.set(type, env.data);
-          return env.data;
-        }
-        return null;
-      })
-      .catch(() => null)
-      .finally(() => {
-        schemaInFlight.delete(type);
-      });
-    schemaInFlight.set(type, inFlight);
-  }
+  const waiting = schemaInFlight.get(type);
+  if (waiting) return waiting;
+  // An answer asked for before a change may be from before it: it isn't kept.
+  const asked = schemasVersion();
+  const inFlight: Promise<Schema | null> = client
+    .describeSchema(type)
+    .then((env) => {
+      if (env.ok && Array.isArray(env.data.fields)) {
+        if (asked === schemasVersion()) schemaCache.set(type, env.data);
+        return env.data;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (schemaInFlight.get(type) === inFlight) schemaInFlight.delete(type);
+    });
+  schemaInFlight.set(type, inFlight);
   return inFlight;
 }
 
@@ -61,6 +64,7 @@ function loadSchema(client: Client, type: string): Promise<Schema | null> {
 export function useVizSharedSchema(types: readonly string[]): Schema | null {
   const client = useVizClient();
   const key = JSON.stringify(types);
+  const version = useSchemasVersion();
   const [loaded, setLoaded] = useState<{ key: string; schema: Schema | null } | null>(null);
 
   useEffect(() => {
@@ -72,7 +76,7 @@ export function useVizSharedSchema(types: readonly string[]): Schema | null {
     });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, version]);
 
   return loaded?.key === key ? loaded.schema : null;
 }
@@ -87,6 +91,7 @@ export function useVizSchema(type: string | null): Schema | null {
     type !== null ? (schemaCache.get(type) ?? null) : null
   );
   const client = useVizClient();
+  const version = useSchemasVersion();
 
   useEffect(() => {
     if (type === null) return;
@@ -105,7 +110,7 @@ export function useVizSchema(type: string | null): Schema | null {
 
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [type]);
+  }, [type, version]);
 
   return schema;
 }
@@ -119,6 +124,7 @@ export function useVizSchemas(): Map<string, Schema> {
   const types = useVizTypes();
   const [schemas, setSchemas] = useState<Map<string, Schema>>(() => new Map());
   const client = useVizClient();
+  const version = useSchemasVersion();
 
   useEffect(() => {
     if (types.length === 0) return;
@@ -152,7 +158,7 @@ export function useVizSchemas(): Map<string, Schema> {
 
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [types.join(",")]);
+  }, [types.join(","), version]);
 
   return schemas;
 }

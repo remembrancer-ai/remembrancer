@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { VaultLinkProvider, type VaultLink } from '@vault/chat-ui/markdown';
+import { Icon } from './icon.js';
 import type { ViewVocabulary } from './view-vocabulary.js';
 import {
   dayLabel, dayWord, dueLabel, linkName, openBlockers, taskChipState, todayKey, type TaskFacts,
@@ -49,6 +50,9 @@ export interface TaskChipSource {
   pathOf?(link: string, sourcePath?: string): string | undefined;
   /** Open the host's menu for a chip at a point; none when absent (the browser's own menu shows). */
   openMenu?(at: { x: number; y: number }, link: string, sourcePath: string | undefined, seen: TaskFacts): void;
+  /** Whether a chip also has a button that opens the menu, for a host used where there is no
+   *  right-click: a phone, a keyboard (#977). When it shows is the host's style sheet's to say. Absent: no. */
+  menuButton?(): boolean;
 }
 
 const TaskChipContext = createContext<TaskChipSource | null>(null);
@@ -92,6 +96,15 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
   const today = todayKey(timeZone);
   const vocabulary = source.vocabulary();
   const chip = taskChipState(facts, vocabulary, today, timeZone);
+  const name = typeof label === 'string' ? label : link;
+  const more = (what: string) => source.openMenu && source.menuButton?.() === true && (
+    <button type="button" className="vz-chip-more" aria-haspopup="menu" aria-label={`Change ${name}`} title={what}
+      onClick={(e) => {
+        e.stopPropagation();
+        const box = e.currentTarget.getBoundingClientRect();
+        source.openMenu!({ x: box.left, y: box.bottom }, link, sourcePath, facts);
+      }}><Icon name="b-more" /></button>
+  );
   const details = source.details?.() === true;
   const menu = source.openMenu
     ? (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); source.openMenu!({ x: e.clientX, y: e.clientY }, link, sourcePath, facts); }
@@ -104,7 +117,7 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
     // A click on the icon or the detail, which are outside the link, opens the note as the link does.
     return (
       <span className={className} {...attributes} onContextMenu={menu}
-        onClick={(e) => { if (e.target === e.currentTarget) { e.stopPropagation(); onOpen(); } }}>{fallback}</span>
+        onClick={(e) => { if (e.target === e.currentTarget) { e.stopPropagation(); onOpen(); } }}>{fallback}{more('Fields')}</span>
     );
   }
   // A blocker is written in the task's own note, so it is looked up from there: the same task is
@@ -118,7 +131,6 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
     // The status alone: what follows from it (the completed day) is the writer's to add (#841).
     void source.setFields(link, sourcePath, { [chip.statusField]: chip.toggleTo }, facts);
   };
-  const name = typeof label === 'string' ? label : link;
   return (
     <span
       className={`vz-chip${chip.done ? ' done' : ''}${chip.overdue ? ' overdue' : ''}`}
@@ -156,6 +168,7 @@ export function TaskChip({ link, sourcePath, label, onOpen, fallback }: {
           {details ? `due ${dueWord ? dueWord.toLowerCase() : dueLabel(chip.due, today)}` : dueLabel(chip.due, today)}
         </span>
       )}
+      {more('Status and priority')}
     </span>
   );
 }

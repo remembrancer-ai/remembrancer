@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icon.js';
 import type { VizKind, VizRow, VizSpec } from './viz-spec.js';
-import { columnLabel, defaultDisplayFields, deriveVizTitle, foldedGroups, groupByOptions, groupsByDay, isServerColumn, nextTableSort, ranksByRelevance, sectionField, serverSortOf, showsLinkCounts, sortsByColumn, specTypes, specWithFoldToggled, tableSortOf, type ServerSortKey } from './viz-spec.js';
+import { columnLabel, defaultDisplayFields, deriveVizTitle, foldedGroups, groupByOptions, groupsByDay, isServerColumn, nextTableSort, ranksByRelevance, sectionField, serverSortOf, showsLinkCounts, sortsByColumn, specTypes, specWithFoldToggled, tableSortAs, tableSortOf, type ServerSortKey, type TableSort } from './viz-spec.js';
 import { VizTable, type RowSections } from './VizTable.js';
 import { VizKanban } from './VizKanban.js';
 import { VizTaskList } from './VizTaskList.js';
 import { VizCalendar } from './VizCalendar.js';
-import { VizToolbar } from './VizToolbar.js';
+import { VizToolbar, type FilterAsk } from './VizToolbar.js';
+import type { ColumnActions } from './ColumnMenu.js';
+import { useFieldMenu } from './field-menu.js';
+import { renameBackInView, renameInView } from './rename-in-view.js';
+import { vizWithDisplayFields } from './viz-query.js';
 import { VizRows } from './VizRows.js';
 import { useVizData } from './use-viz-data.js';
 import { sortMeaning, sortRows } from './viz-state.js';
@@ -24,6 +28,7 @@ import type { VizDraftAPI } from './use-viz-draft.js';
 import { useVizJustCreated, mergeJustCreated } from './use-viz-just-created.js';
 import { useVizExpand } from './use-viz-expand.js';
 import type { VizExpandAPI } from './use-viz-expand.js';
+import { useArrowKeys } from './arrow-keys.js';
 import { useSeedFields } from './use-seed-fields.js';
 import { useStatusScale, useVizClient, useVizTimeZone, useVizVocabulary } from './viz-client-context.js';
 import { calendarDateFields, enumValuesOf, viewStatusField } from './view-vocabulary.js';
@@ -54,7 +59,7 @@ function withColumnWidth(kind: 'kanban' | 'table', widths: unknown, key: string,
   return { kanban, table, [kind]: { ...(kind === 'kanban' ? kanban : table), [key]: width } };
 }
 
-export function VizCardView({ spec, kind, rows, total, ranked, loading, error, onKind, onRefresh, onPin, pinned, onClose, collapsed, onToggleCollapse, onOpenPreview, refFields, onSpecChange, edit: editProp, bulk: bulkProp, draft: draftProp, expand: expandProp, allSchemas: allSchemasProp, justAddedIds, presentation = 'card', toolbarActions, layoutTabs, onNewFields, phone, selecting }: {
+export function VizCardView({ spec, kind, rows, total, ranked, loading, error, onKind, onRefresh, onPin, pinned, onClose, collapsed, onToggleCollapse, onOpenPreview, refFields, onSpecChange, edit: editProp, bulk: bulkProp, draft: draftProp, expand: expandProp, allSchemas: allSchemasProp, justAddedIds, presentation = 'card', toolbarActions, layoutTabs, onNewFields, phone, selecting, usualColumns }: {
   spec: VizSpec;
   kind: VizKind;
   rows: VizRow[];
@@ -98,10 +103,13 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   phone?: boolean;
   /** On a phone: a tap picks a row for a change to many, where it otherwise opens it. */
   selecting?: boolean;
+  /** The columns VizCard shows when the view names none. */
+  usualColumns?: readonly string[];
 }) {
   const vocabulary = useVizVocabulary();
   const scale = useStatusScale();
   const timeZone = useVizTimeZone();
+  const arrowKeys = useArrowKeys<HTMLDivElement>();
   // The kanban's column field: the spec's, else the vault map's task status field. None: one column.
   const groupField = viewStatusField(spec, vocabulary);
   const hasRows = rows.length > 0;
@@ -224,15 +232,50 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
   // A list orders its loaded rows by a field the same way (#846); it has no headers, so its Sort
   // menu offers the view's properties.
   const columnSorts = sortsByColumn(kind);
-  const sortByColumn = (key: string): void => {
+  const sortBy = (next: TableSort): void => {
     if (!onSpecChange) return;
-    const next = nextTableSort(spec, key, ranked);
     if (next.client) {
       // Engine loads the rows by this field too: turned with it, or the far end of the result stays unloaded.
-      const query = spec.query['sort_by'] === key && !isServerColumn(key) ? { ...spec.query, sort_order: next.order } : spec.query;
+      const query = spec.query['sort_by'] === next.key && !isServerColumn(next.key) ? { ...spec.query, sort_order: next.order } : spec.query;
       onSpecChange({ ...spec, query, column_sort: { field: next.key, order: next.order } });
     }
     else vm.setSort(next.key as ServerSortKey, next.order);
+  };
+  const sortByColumn = (key: string): void => sortBy(nextTableSort(spec, key, ranked));
+
+  // What a column's menu changes. The host may take a while over a field's new name (a dialog), so that goes on
+  // the view as it is by then, if it is still here.
+  const fieldMenu = useFieldMenu();
+  const [filterAsk, setFilterAsk] = useState<FilterAsk | null>(null);
+  const now = useRef({ spec, onSpecChange });
+  now.current = { spec, onSpecChange };
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const change = (to: (shown: VizSpec) => VizSpec): void => {
+    if (!here.current) return;
+    const next = to(now.current.spec);
+    if (next !== now.current.spec) now.current.onSpecChange?.(next);
+  };
+  // A view that names no fields shows its usual columns, so where it has those the last one can't go.
+  const lastStays = spec.display_fields.length === 1 && (usualColumns?.length ?? 0) > 0;
+  const columns: ColumnActions | undefined = onSpecChange && {
+    sort: (key, order) => sortBy(tableSortAs(spec, key, order, ranked)),
+    arrange: (fields) => onSpecChange(vizWithDisplayFields(spec, fields)),
+    hide: (column) => {
+      if (column.is === 'links') return () => onSpecChange({ ...spec, show_link_counts: false });
+      if (column.is === 'version') return () => onSpecChange({ ...spec, show_version: false });
+      return column.is === 'name' || lastStays ? null : () => onSpecChange(vizWithDisplayFields(spec, spec.display_fields.filter((field) => field !== column.field)));
+    },
+    filter: (column) => {
+      if (column.is === 'version') return null;
+      if (column.is === 'field') return vm.addableFields.includes(column.field) || vm.chips.some((chip) => chip.field === column.field) ? () => setFilterAsk({ field: column.field }) : null;
+      return () => setFilterAsk({ row: column.is === 'name' ? 'title' : column.kind });
+    },
+    field: (field) => fieldMenu?.(field, (name) => {
+      const before = now.current.spec;
+      change((shown) => renameInView(shown, field, name));
+      return () => change((shown) => renameBackInView(shown, before, field, name));
+    }) ?? [],
   };
   // A column sort and sections (#573) both work on the loaded rows only: say so when the limit cut
   // the result off, since a section's count (or a whole section) can then come up short.
@@ -293,6 +336,7 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
         showRowFilter={false}
         sort={tableSort}
         onSort={onSpecChange ? sortByColumn : undefined}
+        columns={columns}
         sections={sections}
       />
     </>
@@ -393,11 +437,12 @@ export function VizCardView({ spec, kind, rows, total, ranked, loading, error, o
             actions={toolbarActions}
             layoutTabs={layoutTabs}
             phone={phone}
+            filterAsk={filterAsk}
           />
           {staleError && <div className="viz-stale" role="status">Couldn’t refresh. Showing previous results: {staleError}</div>}
           {sm.error && <div className="viz-stale" role="status">Couldn’t update this item: {sm.error}</div>}
           {sortNote && <div className="viz-sort-note" role="note">{sortNote}</div>}
-          <div className="viz-main">{body}</div>
+          <div className="viz-main" {...arrowKeys}>{body}</div>
           {/* A phone's toolbar has no results menu, which holds the limit in a wide window. */}
           {phone && cutOff && <div className="viz-more">{onSpecChange && vm.strip.limit < 200 && <button type="button" className="viz-tb-btn" onClick={() => vm.setStrip({ ...vm.strip, limit: Math.min(200, vm.strip.limit * 2) })}>Show more</button>}<span>{rows.length} of {total}</span></div>}
         </>
@@ -461,9 +506,10 @@ export function VizCard({ spec, onPin, pinned, onClose, collapsed, onToggleColla
   // Once schema is loaded, effectiveSpec carries those defaults — both useVizData and
   // VizCardView receive it so the live query's include_fields and the rendered columns agree.
   // When display_fields is non-empty OR schema hasn't loaded yet, effectiveSpec === spec.
+  const usualColumns = useMemo(() => (schema ? defaultDisplayFields(schema) : []), [schema]);
   const effectiveSpec = useMemo(
-    () => (spec.display_fields.length > 0 || !schema ? spec : { ...spec, display_fields: defaultDisplayFields(schema) }),
-    [spec, schema],
+    () => (spec.display_fields.length > 0 || !schema ? spec : { ...spec, display_fields: usualColumns }),
+    [spec, schema, usualColumns],
   );
 
   // Pin just-created rows visible until the query identity (filters/sort/type) changes.
@@ -539,6 +585,7 @@ export function VizCard({ spec, onPin, pinned, onClose, collapsed, onToggleColla
       onNewFields={onNewFields}
       phone={phone}
       selecting={selecting}
+      usualColumns={usualColumns}
     />
   );
 }

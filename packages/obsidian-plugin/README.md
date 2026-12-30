@@ -23,6 +23,7 @@ Engine (see [Task tools](#task-tools)) in Obsidian's `data.json`.
 | Note integration | Preview node links, bind a chat or board to the active note, and carry explicit note/board/node context into a turn |
 | Task chips | Draw links to tasks as chips with a box, priority and due day: in chat replies and board views always, in notes (Live Preview and Reading view) when the setting is on |
 | Chips for every type | Draw links to notes of every type your vault defines as chips: the type's icon, a project's status, a meeting's day. Right-click one to change its fields. Off until the setting is on |
+| A type on a line | Type `#` in a note and pick one of your types: the line becomes a node of that type, with the bullets under it as its text, and a link stays in its place. Works without Engine |
 | Task tools | Make a task from the line the cursor is on, create one in a dialog, and edit one without opening its note; set a task's due and scheduled days from its chip's menu. A task gets the task type's folder, fields and defaults. All of that works without Engine. Save a starter board of task views ("Create the Tasks board"). Off until the setting is on |
 | Related notes | A side panel with every note linked to or from the one you are editing, as chips, grouped by type; a note's tasks first, and for a task what it waits on. Works without Engine |
 | Provenance | Inspect retained inputs and current-source comparisons for generated project-home and subpage contributions without copying captures into plugin state |
@@ -110,6 +111,7 @@ Open **Settings → Remembrancer** and set:
 | Default search mode | `hybrid`, `semantic`, or `fts` ranking for the search modal |
 | Task chips in notes | Off by default. When on, links to tasks in your notes are drawn as task chips too (see below) |
 | Chips for every type | Off by default. When on, links to notes of every type your vault defines are chips, in notes, chat and Boards (see [Chips for every type](#chips-for-every-type)). Links to tasks are task chips in notes too then, whatever **Task chips in notes** says |
+| Character that gives a line a type | `#` by default: type it in a note to pick a type for the line (see [Give a line a type](#give-a-line-a-type)). Any other character works, except letters, digits and brackets. Leave it empty for no menu; `#` then only suggests tags, as Obsidian does by itself |
 | Task tools | Off by default. When on, the commands "Convert line to task", "Create task", "Edit task" and "Create the Tasks board" are available, a task chip's menu gains Edit task and the due and scheduled days, and the [related-notes panel](#the-related-notes-panel) makes and edits tasks (see [Task tools](#task-tools)) |
 | Fuller task chips | Off by default. When on, every task chip (notes, chat, Boards) also shows the task's scheduled day, writes Today, Tomorrow and Yesterday for those days, and carries a "blocked" mark while a task it is blocked by is still to do |
 
@@ -146,7 +148,8 @@ The plugin registers four ribbon actions and these command-palette entries:
 | Show pages built from current note | Opens the wiki panel on the current note with **Pages built from this node** open |
 | Create project wiki | On a project note with no wiki, checks for free, then registers the wiki and runs its first build once you confirm. Also in the note's context menu |
 | Create topic wiki from this note | On any note, checks for free, makes one small paid call to suggest the topic the note is about, then creates a paused topic wiki (or adds the note to a matching one) once you accept or edit it. Also in the note's context menu |
-| Build dossier for this note | On a person or company note, previews for free what a dossier would read and cost, then builds (or rebuilds) it once you confirm and offers to open the page. **Also search the web** (#745) sets `dossier_web: true` on the note with the build, shows the cost with the search, and is greyed out with the reason for a person whose note names no company. Also in the note's context menu as **Build dossier** |
+| Build dossier for this note | On a person or company note, previews for free what a dossier would read and cost, then builds (or rebuilds) it once you confirm and offers to open the page. **Also search the web** (#745) sets `dossier_web: true` on the note with the build, and shows the cost with the search. For a person whose note names no company, it asks what else identifies them (a company, a job or a city) and keeps that on the note as `dossier_web_detail` (#991). Also in the note's context menu as **Build dossier** |
+| Turn line into a node… | In a note, asks for one of your types and turns the line the cursor is on into a node of it (see [Give a line a type](#give-a-line-a-type)). Set a hotkey for it on Obsidian's Hotkeys page |
 | Merge this note into… | On any note but a wiki page, asks which note to keep, shows what the merge would do, and merges once you confirm. The dialog can undo it. Also in the note's context menu (see [Merge two notes](#merge-two-notes)) |
 
 ## Chat and model resolution
@@ -192,14 +195,17 @@ the streaming relay adapter.
   itself cannot expose a streaming response to the renderer.
 - Engine stores conversations, messages, document links, opaque client state, boards,
   and cards.
-- The plugin never writes Engine SQLite directly. It writes vault Markdown in two cases (#564,
-  #814 and #869, the owner's call), inside Obsidian as task plugins do, so they work offline:
+- The plugin never writes Engine SQLite directly. It writes vault Markdown in three cases (#564,
+  #814, #869 and #1030, the owner's call), inside Obsidian as task plugins do, so they work offline:
   - **Tasks.** A task chip's tick or menu choice sets a task note's frontmatter fields; the task
     dialog makes a task note, or edits one's fields and text and renames it; "Convert line to
     task" makes one and puts a link to it where the line was.
+  - **A line you give a type.** `#` in a note, or "Turn line into a node…", makes a node of the type
+    you pick and puts a link to it where the line was. A line that is only a link to a node gives
+    that node the type, beside the ones it has.
   - **The fields of any other note.** The menu of a chip in a note, and the Edit fields dialog
-    opened from it, set the fields your schemas define for the note's type. Never its text, its
-    name or its types, and nothing on a wiki page.
+    opened from it, set the fields your schemas define for the note's type. Never its text or its
+    name, and nothing on a wiki page.
 
   Every such write is in one module (`src/tasks/task-writer.ts`, with Obsidian's own file API),
   which never overwrites what its caller did not see and checks what the note is when it comes to
@@ -291,7 +297,9 @@ that root's title is a registered wiki with the same root. The home's `wiki_stat
 `get-node`, from the home itself or from the page that names the same root in `wiki_for` and has
 no `wiki_parent`, as Engine finds it, so a renamed home is still found. A build the home says is
 running counts even when Curator reports none, as a scheduled sweep's build is not one it reports.
-The toggle calls `set-wiki-paused`, then reads both again.
+A build in flight is read again every 5 seconds, and when it ends the panel reads the page again, so
+the new build shows (#85); someone on the latest build is shown the new latest, and an older build
+you chose stays chosen. The toggle calls `set-wiki-paused`, then reads both again.
 
 On a page Curator built, the panel answers three questions about the page:
 
@@ -435,10 +443,25 @@ over MCP and checks the caller holds the create tools.
 
 Configure a Curator endpoint and token with `curate:read` and `curate:trigger`.
 Both services must support rebuilding a single page. Submission saves only a request
-ID, Curator endpoint and Engine vault identity in view state; closing the panel does
-not cancel the server job. After a reload, or once its dialog is closed, the panel offers **Show
-status**, which reads the existing request without resubmitting. Restore the original endpoints before resuming after a
+ID, Curator endpoint, Engine vault identity and the page's title and node ID in view state; closing
+the panel does not cancel the server job. Restore the original endpoints before resuming after a
 connection change. Ambiguous submissions retry the same request ID.
+
+After a reload, or once its dialog is closed, a notice above the panel says how that rebuild
+stands (#85). It reads the request's status before it says anything, reads it again every 5 seconds
+while the rebuild runs, and never sends one:
+
+| The rebuild | The notice | Forgotten |
+|---|---|---|
+| Waiting or running | *"Acme Wiki - Risks" is being rebuilt*, with **Show status** | No |
+| Finished | *was rebuilt today 5:26 AM* | When you dismiss it, open the page, or see the result in the dialog |
+| Failed, or the page changed first | *wasn't rebuilt*, with **Show why** | When you dismiss it, open the page, or see the reason in the dialog |
+| Unclear: the model call may have been paid for | *It isn't clear whether … was rebuilt*, with **Show why** | Only when you dismiss it |
+| Unknown to the Curator | *The Curator hasn't received the request*, asked again every 15 seconds | Only when you dismiss it |
+| Its status can't be read | *Couldn't check on the rebuild*, with **Show status** | Only when you dismiss it |
+
+Forgetting one clears only that request ID from the view state, never a newer one, and leaves the
+Curator's own record as it is.
 Definitively rejected submissions clear their saved resume ID and require a fresh
 preview. Dismissing or replacing the panel also replaces its cached Curator client.
 If the panel closes before its request ID finishes saving, no request is sent and
@@ -562,8 +585,9 @@ schema) is a chip too, in notes, chat replies and board views:
   menu are Obsidian's own, and a long title wraps with its sentence.
 - **Right-click it** to change the note's fields: [the choices are its type's own](#editing-a-notes-fields).
 - **Without Engine** they keep working: the plugin keeps its last read of your types in `data.json`,
-  beside the vault map. Types are read only while the setting is on or the related-notes panel is
-  open, and again as you open notes once the last read is ten minutes old.
+  beside the vault map. Types are read only while the setting is on, the related-notes panel is
+  open or a character gives a line a type, and again as you open notes once the last read is ten
+  minutes old.
 
 ### Editing a note's fields
 
@@ -582,6 +606,8 @@ menu, on any link to the note.
 
 **Edit fields…** opens one dialog with all of the type's fields. It does not show the ones a schema
 fills in with a time stamp. It saves only what you changed, and asks before it drops changes.
+A link field that is empty lists the [likely note](#links-filled-in-from-the-open-note) first; nothing
+is filled in.
 
 ![The Edit fields dialog for a project, with fictional content](docs/images/edit-fields.png)
 
@@ -592,9 +618,54 @@ fills in with a time stamp. It saves only what you changed, and asks before it d
   into the note itself, which works without Engine; from chat and Boards, Edit fields included, through Engine, which
   checks the values and refuses a note that lacks a required field, naming it. Either way a value
   that changed since you saw it is left alone, and you are told.
-- **What it never does:** add or rename a note, change its text or its types, or set a field the
-  type does not have.
+- **What it never does:** rename a note, change its text or its types, or set a field the type
+  does not have.
 - **Several types:** a note gets the fields of all its types.
+
+## Give a line a type
+
+Type `#` in a note and your types come up. Pick one, and a form opens with the title taken from the
+line and the type's fields. Save it, and the line is a node: a link to it stays where the text was,
+and the bullets under the line are the node's text. Until you save, nothing is made and nothing in
+the note changes.
+
+- **While you type** the list narrows, by the start of any word of a type's name: `#note` finds
+  "Daily Note". `#` opens it at the start of a word or right after a link, and not in code, comments,
+  tables, links or the note's properties. While your types aren't known yet, `#` suggests tags as before.
+- **A word that is no type stays a tag:** press Enter or go on typing. "Create type" is last in the
+  list; it asks for a name and a folder and needs Engine. Add the type's fields in the web app.
+- **In a list** the line is its whole item: a further line of its text and every bullet under it go
+  along. Outside a list it is that one line.
+- **What stays on the line:** its indent, bullet or number, quote and heading marks. Before a task the
+  checkbox goes, since a task's chip has its own, and a ticked one makes a done task. Before any
+  other type it stays.
+- **A line that is only a link** to a node gives that node the type, beside the ones it has, and its
+  bullets stay where they are. A link to a node that isn't there yet makes the node.
+- **Not on a page Remembrancer writes**, such as a wiki page: its next build would write over the link.
+- **Another character, or none:** set **Character that gives a line a type** in the settings. With
+  none, `#` only suggests tags, as Obsidian does by itself.
+- **The command** "Turn line into a node…" does the same for the line the cursor is on, whatever that
+  setting says. Give it a hotkey on Obsidian's Hotkeys page.
+- **Undo** (Ctrl/Cmd+Z) puts the text back. The node that was made stays; delete it if you don't
+  want it.
+
+The node goes in its type's folder and is named and filled in as [a task made from a
+line](#convert-line-to-task) is, also without Engine.
+
+### Links filled in from the open note
+
+Make a node while you are on a project's note, and its project field already holds that project. The
+form `#` opens and the dialog for a new task do this for every link field that names the type it
+links to:
+
+- **The note you are on**, when it has that type.
+- **Else what that note links to** in the same field, when it is one note: a task made from a
+  meeting's note gets the meeting's project.
+
+What is filled in can be changed or cleared before you save. A field that has a default keeps it, and
+a field that links to the node's own type, such as a task's blocked-by, stays empty. In **Edit
+fields…** and **Edit task** nothing is filled in: the likely note is first in the field's list while
+nothing is typed. In a Boards or chat tab, the note you are on is the last one you had open.
 
 ## The related-notes panel
 
@@ -672,7 +743,8 @@ own, read from Engine's schema, so it fits whatever your tasks hold.
   field, which a status change sets.
 - **Details** is the note's text.
 
-A new task starts with the schema's defaults, and what the form holds when you save is what is
+A new task starts with the schema's defaults and the [links the open note
+suggests](#links-filled-in-from-the-open-note), and what the form holds when you save is what is
 written: clearing the scheduled day writes none. An edit writes only the fields you changed.
 A day that holds a time keeps it. A time written with its time zone (`…T01:00:00Z`) is shown as
 it is and can be cleared, not edited: the form's boxes hold a day or a local time, and would
@@ -707,7 +779,10 @@ drawn as a chip when **Task chips in notes** is on.
   (`[x]`) makes a done task. Nothing else is read out of the line. A line too long to name a
   file by (200 characters, or 240 bytes for scripts that take several bytes a character) gives
   the title its beginning and goes whole into the body.
+- **The bullets under it go along**, as the task's body. The items beside it stay.
 - **With several lines selected**, the first is the task and the others become its body.
+- **Not taken:** a line of a table, of code or of the note's properties, and any line of a page
+  Remembrancer writes, such as a wiki page.
 - **Links that move into the task** keep pointing where they did. A link is read from the note
   it is in, so one that would lead somewhere else from the task's folder (a relative address,
   a heading of the note the line was in) is written again for the task, as Obsidian would write
@@ -843,7 +918,7 @@ callback/source-range behavior and theme compatibility still need a host check.
 | `src/merge/` | Merge this note into…: the note picker, the dialog, and its calls to `merge-nodes` and `undo-operations` |
 | `src/search/` | Search modes, Engine adapter, and Obsidian modal |
 | `src/chips/` | Chips: the source (Obsidian's frontmatter, edits through the task writer or through Engine), the right-click menus (`field-menu.ts` builds the one for a type's fields), the Edit fields dialog, and drawing chips in notes (Reading view post-processor, Live Preview editor extension) |
-| `src/tasks/` | Task tools: the one module that writes notes (`task-writer.ts`), reading a line as a task, what a new task note holds, the task dialog (its form worked out from the schema, the note picker), the day menu, and the commands |
+| `src/tasks/` | Task tools: the one module that writes notes (`task-writer.ts`), the link in a line's place (`line-link.ts`), "Convert line to task", the menu of types (`type-menu.ts`) and the form it opens, the task dialog, the notes its picker offers, the day menu, and the commands. The form itself, what a new note holds and reading a line are shared: `@vault/client-core/form` and `@vault/client-core/lines` |
 | `src/related/` | The related-notes panel: its view, and how notes relate, worked out from Obsidian's cache and its index of links |
 | `src/models/` | Model discovery, catalog management, and modals |
 | `src/llm/` | Catalog-to-provider resolution and Engine streaming-relay fetch |
@@ -864,6 +939,12 @@ Build and test:
 npm run build -w vault-obsidian
 npm test -w vault-obsidian
 ```
+
+`styles.css` is built from `src/styles.css` and the shared packages' style sheets. Obsidian styles every
+bare `button` and `input`, with rules that are stronger than a single class of ours, so the build puts all of ours
+one step above them (`outrankObsidian` in `esbuild.config.mjs`), and `src/styles.css` takes Obsidian's
+fill and shadow off the buttons in the chat, board and view panels (#1017). Use `Select` from
+`@vault/chat-ui/select` for a list of choices, not `<select>`.
 
 The plugin imports shared packages but never Engine or Curator source. Changes to chat
 messages, board/card specs, conversation state, or MCP envelopes may affect several

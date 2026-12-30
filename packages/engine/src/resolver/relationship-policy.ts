@@ -29,12 +29,22 @@ export type Resolution =
   | (ResolutionBase & { status: 'resolved'; targetId: string })
   | (ResolutionBase & { status: 'unresolved'; reason: 'missing' | 'type_mismatch' | 'ambiguous' });
 
+type CandidateIndex = Pick<ReadonlyMap<string, readonly Candidate[]>, 'get'>;
 export interface ReferenceCatalog {
-  readonly byPath: ReadonlyMap<string, readonly Candidate[]>;
-  readonly byTitle: ReadonlyMap<string, readonly Candidate[]>;
-  readonly byBasename: ReadonlyMap<string, readonly Candidate[]>;
-  readonly byLower: ReadonlyMap<string, readonly Candidate[]>;
-  readonly byNfcLower: ReadonlyMap<string, readonly Candidate[]>;
+  readonly byPath: CandidateIndex;
+  readonly byTitle: CandidateIndex;
+  readonly byBasename: CandidateIndex;
+  readonly byLower: CandidateIndex;
+  readonly byNfcLower: CandidateIndex;
+}
+
+/** A catalog as it is built from the vault, whose owner can move a node in it. */
+interface BuiltCatalog extends ReferenceCatalog {
+  readonly byPath: Map<string, Candidate[]>;
+  readonly byTitle: Map<string, Candidate[]>;
+  readonly byBasename: Map<string, Candidate[]>;
+  readonly byLower: Map<string, Candidate[]>;
+  readonly byNfcLower: Map<string, Candidate[]>;
 }
 
 const MAX_CANDIDATES = 10;
@@ -46,7 +56,7 @@ function append(map: Map<string, Candidate[]>, key: string | null, candidate: Ca
   map.set(key, values);
 }
 
-export function buildReferenceCatalog(db: Database.Database): ReferenceCatalog {
+export function buildReferenceCatalog(db: Database.Database): BuiltCatalog {
   const rows = db.prepare('SELECT id, file_path, title FROM nodes').all() as Array<Omit<Candidate, 'types'>>;
   const typeRows = db.prepare('SELECT node_id, schema_type FROM node_types ORDER BY schema_type').all() as Array<{ node_id: string; schema_type: string }>;
   const types = new Map<string, string[]>();
@@ -70,6 +80,47 @@ export function buildReferenceCatalog(db: Database.Database): ReferenceCatalog {
     append(byNfcLower, keys.basenameNfcLower, candidate);
   }
   return { byPath, byTitle, byBasename, byLower, byNfcLower };
+}
+
+/**
+ * The catalog with one node as `next` has it, or added when it is not there. The catalog itself is
+ * left as it is and nothing is copied, so asking this for each node of a bulk update costs the
+ * nodes, not the nodes times the vault (#1062).
+ */
+export function withCandidate(catalog: ReferenceCatalog, next: Candidate): ReferenceCatalog {
+  const keys = candidateKeysForNode(next);
+  const index = (current: CandidateIndex, own: string | null): CandidateIndex => ({
+    get(key) {
+      const others = current.get(key)?.filter(candidate => candidate.id !== next.id) ?? [];
+      const all = key === own ? [...others, next] : others;
+      return all.length === 0 ? undefined : all;
+    },
+  });
+  return {
+    byPath: index(catalog.byPath, keys.file_path),
+    byTitle: index(catalog.byTitle, keys.title),
+    byBasename: index(catalog.byBasename, keys.basename),
+    byLower: index(catalog.byLower, keys.basenameLower),
+    byNfcLower: index(catalog.byNfcLower, keys.basenameNfcLower),
+  };
+}
+
+/**
+ * Brings a built catalog up to date with a node in another folder or of other types, whose name is
+ * as it was. It keeps its place among nodes of that name, which decides between equals.
+ */
+export function followCandidate(catalog: BuiltCatalog, next: Candidate): void {
+  const keys = candidateKeysForNode(next);
+  const swap = (list: Candidate[] | undefined): Candidate | undefined => {
+    const at = list?.findIndex(candidate => candidate.id === next.id) ?? -1;
+    return at === -1 ? undefined : list!.splice(at, 1, next)[0];
+  };
+  const held = swap(catalog.byBasename.get(keys.basename));
+  swap(catalog.byLower.get(keys.basenameLower));
+  swap(catalog.byNfcLower.get(keys.basenameNfcLower));
+  if (keys.title !== null) swap(catalog.byTitle.get(keys.title));
+  if (held !== undefined) catalog.byPath.delete(held.file_path);
+  catalog.byPath.set(next.file_path, [next]);
 }
 
 function details(candidates: readonly Candidate[], tier: MatchTier | null): ResolutionBase {

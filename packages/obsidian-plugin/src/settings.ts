@@ -23,6 +23,9 @@ export interface VaultPluginSettings {
   /** The task commands (#814): make a task from a line, and the tools built on it. Off until
    *  turned on. */
   taskTools: boolean;
+  /** The character that opens the menu of types in a note (#1030); empty for none. With `#`, the types
+   *  come where Obsidian offers its tags. */
+  typeCharacter: string;
   /** The plugin's last read of Engine's vault map, type key, types and task schema (engine/last-known.ts),
    *  so they are known after a restart before Engine answers. A copy: never shown or edited. */
   lastKnown?: unknown;
@@ -41,6 +44,7 @@ export const DEFAULT_SETTINGS: VaultPluginSettings = {
   chipsForEveryType: false,
   taskChipDetails: false,
   taskTools: false,
+  typeCharacter: '#',
 };
 
 /**

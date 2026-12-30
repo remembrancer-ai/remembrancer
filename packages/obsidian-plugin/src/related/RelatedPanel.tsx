@@ -146,7 +146,7 @@ function listsFor(path: string, chips: ObsidianTaskChips, relations: NoteRelatio
 
 /** The panel's name, as its first line: a sidebar tab shows only an icon, and without this the first
  *  list's heading, "Tasks", reads as the name of the panel. */
-const Title = () => <h3 className="vt-panel-name">Related notes</h3>;
+const Title = () => <header className="vt-panel-top"><h3 className="vt-panel-name">Related notes</h3></header>;
 
 export function RelatedPanel({ note, chips, relations, tools, onEdit, onNew, onOpen }: RelatedPanelProps) {
   const version = useSyncExternalStore(chips.subscribe, chips.version);

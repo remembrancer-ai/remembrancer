@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Select } from '@vault/chat-ui/select';
 import { useVizCall } from './viz-client-context.js';
 import { readCardEnvelope } from './card-envelope.js';
 import type { SpendCardSpec, SpendRange } from './board-card-spec.js';
+
+const RANGES: ReadonlyArray<{ value: SpendRange; label: string }> = [{ value: 'month', label: 'This month' }, { value: '30d', label: 'Last 30 days' }];
 
 interface UsageTotals {
   cost_usd?: number; events?: number;
@@ -260,11 +263,8 @@ export function SpendCard({ spec, actions, onSpecChange }: {
       <div className="vz-card-head">
         <span className="vz-card-title">{spec.title}</span>
         {onSpecChange && (
-          <select className="vz-spend-range" aria-label="date range" value={range}
-            onChange={(e) => onSpecChange({ ...spec, range: e.target.value as SpendRange })}>
-            <option value="month">This month</option>
-            <option value="30d">Last 30 days</option>
-          </select>
+          <Select className="vz-spend-range" label="date range" value={range} options={RANGES}
+            onChange={(next) => onSpecChange({ ...spec, range: next })} />
         )}
         {actions}
         <button type="button" aria-label="refresh" className="vz-card-refresh" onClick={() => setTick((n) => n + 1)}>↻</button>

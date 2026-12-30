@@ -601,6 +601,78 @@ A schema claim may then set `ai_guessable: true` or `false` only when the global
 cancels to the global value, matching `required`. A non-required field may be marked guessable,
 but optional omission is still respected.
 
+The same holds for the other settings a type can have of its own: `required`, `default_value`,
+`enum_values` and `enum_groups`, each behind its flag in `overrides_allowed` (#1010).
+
+- **Clearing one is always allowed**, whatever the flag says. In `update-schema`'s
+  `update_field_claims`, `null` for `required`, `ai_guessable`, `enum_values_override` or
+  `enum_groups_override`, and `default_value_overridden: false`, hand the setting back to the global
+  field. A setting left over without its flag doesn't hold up other changes to the type.
+- **Turning a flag off while types use it** is refused by `update-global-field` with
+  `CONFIRMATION_REQUIRED`; `details.type_overrides` names each type and its settings. With
+  `clear_type_overrides: true` the call clears exactly those, in the same undo. Settings left over
+  from a flag that was off already are named and cleared with them. The call is refused with
+  `VALIDATION_FAILED` when a node holds a choice only its type allows.
+- **`vault-doctor`** lists settings without their flag as `type_overrides_not_allowed`.
+
+A change to a type's fields is refused with `VALIDATION_FAILED` while one of its nodes holds a value
+that isn't a choice of its field, whether the field is new to the type or had the value before.
+`details.groups[].invalid_values` lists the values with their counts, and `stored_as` for one that
+isn't text. `value_fixes` in `update-schema` says what to do with each, in the same change and the
+same undo (#1011):
+
+```json
+{"name":"task","add_field_claims":[{"field":"status"}],"value_fixes":[
+  {"field":"status","value":"active","action":"add_choice"},
+  {"field":"status","value":"Started","action":"change","to":"open"},
+  {"field":"status","value":"maybe","action":"clear"}]}
+```
+
+`add_choice` adds to the global field, so every type with the field gets the choice; it is refused
+for a type that has its own choices. The other two change only nodes of this type, and only where
+the value doesn't fit without the choices the call adds. `value_fixes` covers single-choice fields. It also works
+without any other change, and with `dry_run: true`, where `propagation.values_fixed` counts the
+values it would change.
+
+`rename-global-field` with `merge: true` moves a field into another one that is already defined
+(#1013). The old field may be one that nodes have and that was never defined:
+
+```json
+{"old_name":"attendees","new_name":"people involved","merge":true}
+```
+
+| The node has | What happens | Counted as |
+|---|---|---|
+| Only the old field | Its value moves to the kept field | `moved` |
+| Both, and the kept field is a list | The kept field gets the values it lacks | `joined` |
+| Both, with the same value | The old field goes. If only the old one is a link, the kept one becomes the link and counts as `moved` or `joined` | `already_there` |
+| The old field, with no value | The old field goes; the kept one is there and empty, unless it has a value | `empty` |
+| Both, with one value each that differ, or a value in the kept field that it doesn't allow | The kept field's value stays and the old one is removed | `differing`, each node listed |
+| A value the kept field can't hold | It is removed, only with `discard_uncoercible: true`; without it the merge is refused | `uncoercible`, each node listed |
+
+- It **previews** unless called with `dry_run: false`. Each list names up to 200 nodes.
+- A plain name becomes a link when the kept field holds links.
+- A type that has the old field gets the kept one in its place. The type's own settings for the old
+  field don't go along; `types[].dropped_settings` names them. `also_written` counts the nodes of such
+  a type that have only the kept field: it is their type's field now, so a plain name becomes a link.
+- Saved figures that use the old field get the kept one's name. `stops_working` names those that can't
+  be worked out with it, such as the lowest value of a field that holds text.
+- Boards and the vault map are not changed. `old_name_used_by` lists the ones that use the old name.
+- Settings nodes and the nodes Engine writes itself keep the old field (`left_alone`).
+- One undo takes it all back. A node changed since is listed as a conflict and left as it is.
+
+Undoing a change to a global field never replaces a value edited since without asking (#1036):
+
+- **Its settings** (choices, default, description, what types may change) **or its deletion:** the
+  values stay as they are now. After a deletion, links in files changed since get their `[[ ]]` back.
+- **Its name:** each node's value moves back to the old name, as it is now.
+- **Its type**, or what a list holds: the old value goes back where the node still holds the
+  converted one.
+
+A node changed so that one of two values has to go is listed under `conflicts`, with both. That is a
+value edited after a change of type, or a value under both names after a rename. The undo leaves it
+as it is unless `resolve_conflicts` says `revert`.
+
 Engine's read-only `list-field-guess-candidates` tool offers a field only when its effective flag
 is enabled and it is effectively required and missing/empty, or its present value fails ordinary
 validation. An absent optional field is never offered. Valid optional null, blank-string, and
@@ -697,7 +769,8 @@ The registered surface spans:
 - **Structure discovery:** `survey-nodes` groups notes by similarity, so a model can
   see the types hiding in notes that declare none (see [Note survey](#note-survey)), and
   `cleanup-report` lists what is still unorganized (see [Clean-up report](#clean-up-report)),
-  `find-duplicate-nodes` lists copies and near copies (see [Duplicate notes](#duplicate-notes)),
+  `find-duplicate-nodes` lists copies and near copies, and `mark-not-duplicates` keeps the
+  user's word that a group is none (see [Duplicate notes](#duplicate-notes)),
   `find-missing-nodes` lists the names that have no note (see [Names with no note](#names-with-no-note)),
   and `list-inline-tags` lists the `#tags` in notes' text (see [Inline tags](#inline-tags)).
 - **Wikis:** project evidence, managed-region writes, and deterministic page
@@ -711,7 +784,9 @@ The registered surface spans:
   (and optionally the `context` before it and the `open_note`) returns what that question needs: the
   memories that always show, the rules that may apply, the memories closest to it, and the closest
   dated lines of the user's own notes to check them against. The suite's chats ask it at every message
-  ([what a question gets](../../docs/memories-explained.md#what-a-question-gets)). `update-memory` with
+  ([what a question gets](../../docs/memories-explained.md#what-a-question-gets)). Its date filters
+  read days in the owner's time zone: true on a day (`true_on`), and a range for when a fact became
+  true, was recorded or ended. `as_of` is another question: what the memory held at that time. `update-memory` with
   `always_show: true` has a memory shown whatever is asked (at most 20). `get-node` and
   `project-evidence` take `include_memories: true` to return the memories that bear on
   what is read, each with its source. Two memories about different things of one type
@@ -814,6 +889,12 @@ its file shows other than as stored, such as "TBD" typed into a date field, whic
 Engine refuses and stores nothing for: undoing a write or a delete puts that text back
 in the file.
 
+`list-undo-history` also says who made each change, in `made_by`: `web app` and `Obsidian`
+for what the user did there, `web app chat` and `Obsidian chat` for the chats in them,
+`Curator`, or another AI client by its sign-in (`client 1a2b3c4d "Claude"`). It is null for
+the Engine's own work and for changes made before the Engine kept it. A change typed into a
+file is not an undo operation, so it isn't listed at all.
+
 A write through `update-node` or a `batch-mutate` update never replaces a save the Engine
 has not read. The Engine reads a saved file a few seconds after its last change, and a
 tool write renders the whole note from what the Engine holds, so a write made in those
@@ -830,10 +911,20 @@ leaves it for its next sweep. The suite's own clients (the views, the
 Curator and the installer) wait and send the call again by themselves, for about six seconds. In `update-node` query mode and in
 `batch-mutate`, one such note among those the call would change refuses the whole call.
 A rename or a move also rewrites the notes that link to the note, so it is refused while
-one of those holds an unread save, and the refusal names that note.
+any of those holds an unread save or has no file, and the refusal names all of them.
 A note whose file the Engine cannot read (broken frontmatter, for one) stays refused
 until the file is fixed, because the Engine has nothing newer than the last version it
 could read.
+
+A rename or a move changes only the links in the nodes that link to the node, so a problem one
+of them already had (a required field left empty, a value its field no longer allows) doesn't stop
+it (#1009). The links are updated, nothing else in that node changes, no default is filled in, and
+a `LINKING_NODE_INVALID` warning names each such node with its problems. The rename is refused only
+when the new name itself doesn't fit, such as a node whose `client` field takes "Acme" but not
+"Acme Group": `VALIDATION_FAILED` (`BATCH_FAILED` in a batch) names every node it would break, with
+their issues in `details.linking_nodes`. A dry run gives the same refusal and the same warnings.
+`merge-nodes` follows the same rule for the nodes that link to a merged one, and so do
+`materialize-transcript` and `archive-source` for the nodes whose embeds they repoint (#1027).
 
 Previews apply the corresponding live operation's optimistic guards without retaining
 writes or undo history. A successful preview does not reserve state: execution checks
@@ -1258,8 +1349,8 @@ It takes about a third of a second on 15,000 notes.
 
 `find-duplicate-nodes` lists the notes that are copies or near copies of each other, in
 groups. A vault moved from app to app often holds a note twice: exported twice, or an old
-copy beside an edited one. It reads only, stores nothing, and decides nothing: what to do
-with a group stays with the caller.
+copy beside an edited one. It reads only and decides nothing: what to do with a group
+stays with the caller.
 
 - **Exact groups** hold notes with the same body, whatever their folders.
   Line endings, trailing spaces and blank lines at either end are set aside.
@@ -1303,6 +1394,12 @@ with a group stays with the caller.
   keep and repoints every link to them (see [Merging notes](#merging-notes)).
   `delete-node` only removes a copy: links to it are left pointing at a note that no
   longer exists.
+- **Not duplicates after all:** `mark-not-duplicates` remembers that the user said so
+  (`node_ids`: every note of the group). The group is left out from then on, here and in
+  the clean-up report, and `marked_groups` counts the ones left out. It is listed again
+  when another note joins it, and stays out when one of its notes goes. `marked: true`
+  lists the marked groups, and `undo: true` takes a mark back. The web app's "Not
+  duplicates" does the same.
 - **A note and a longer version that contains it** score by how much text they share of
   all the text either has, so a copy that has since doubled in length scores about 0.5
   and is not listed at the default.
@@ -1387,9 +1484,13 @@ the whole merge with `undo-operations`.
     its field's rules) counts as the kept note's value, whether the database holds
     nothing for the field or its value from before: the field is left alone, and a
     merged note's different value shows as a conflict. Only `set_fields` writes it.
-- **Text.** Each merged note's text is added to the kept note, as written, under a
-  `## Merged from <title>` heading. Text the note already holds is not added twice, and
-  an empty kept note takes the first text as its own. `body` supplies the merged text
+- **Text.** What a merged note's text has that the kept note's does not is added, as written,
+  under a `## Merged from <title>` heading. Texts are compared block by block (a paragraph, a bulleted
+  item with all under it, a numbered list, a table, a code block, a formula, comment or HTML element with all it
+  holds). A block that differs at all is new, and so is one that stands under other headings or
+  another leading line ("Absent:"); the note's title does not count. New blocks keep their order
+  and the headings they stood under. `body.added` gives how many lines are new for each note. A text with a
+  formula, comment or HTML tag that never ends is added whole. An empty kept note takes the first text as its own. `body` supplies the merged text
   in place of this.
 - **Types.** The merged note has every type its notes had (`types_added`).
 - **Names.** Each merged note's title is added to the kept note's `aliases`, so
@@ -1437,10 +1538,14 @@ the whole merge with `undo-operations`.
 - **Refused:**
   - a wiki page, a settings note, the memory note or the journal, as either side;
   - a merge while one of its notes, or a note that links to them, has an edit the Engine
-    has not read yet, or has lost its file (`CONTENT_HASH_MISMATCH`): the merge works
-    from the database, so that text would be lost. Try again in a few seconds;
-  - a merge that would leave a note invalid (`VALIDATION_FAILED`, naming the note and
+    has not read yet, or has lost its file (`CONTENT_HASH_MISMATCH`, with all of them in
+    `details.files`): the merge works from the database, so that text would be lost. Try
+    again in a few seconds;
+  - a merge that would leave the kept note invalid (`VALIDATION_FAILED`, naming the note and
     the field). Nothing is changed; `set_fields` can supply the value;
+  - a merge whose new link doesn't fit a note that links to a merged one (`VALIDATION_FAILED`,
+    with all of them in `details.linking_nodes`). A problem such a note already had doesn't
+    stop the merge: only its links change, and a `LINKING_NODE_INVALID` warning names it;
   - a merged note whose file holds text the Engine did not take: a value that fails its
     field's rules stays in the file as typed and is stored nowhere, so removing the note
     would lose it. Correct or clear the value first;
@@ -1836,6 +1941,14 @@ rejects `where`, including in targets, in preview and apply. General NOT, nested
 relationship hops and query relative-date operators are outside this feature (a day
 that follows today is a value, not an operator: see below).
 
+### Reading the nodes a text links to
+
+`query-nodes` takes `links`: up to 200 links, each as written between `[[ ]]` (a title or a path,
+with or without a `#heading`). It returns only the nodes they name, narrowed by any other filter,
+and `link_targets: [{ link, node_id }]`, which says which node each link opens (null for none).
+Links resolve as they do everywhere else in the Engine. A client that shows a text, such as a
+chat answer, reads everything it links to in one call (#977).
+
 ### Days that follow today in a filter
 
 Wherever a filter compares a field with a value (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`), the
@@ -1964,7 +2077,9 @@ with an empty namespace. Inherited groups intersect the type's vocabulary; expli
 overrides must fit it. `describe-schema` with `include:["classification"]` exposes
 effective groups, origin, excluded and unassigned values, and hashes. Override edits
 carry both `expected_enum_groups_hash` and `expected_global_enum_groups_hash` on the
-claim. Initial schema claims referencing configured groups guard the global hash.
+claim. Initial schema claims referencing configured groups guard the global hash. When
+one is missing or out of date, `CLASSIFICATION_STALE_DEFINITION` names each such hash in
+`details.stale`, with its field, its type and the current value.
 The audit is absent on older engines: clients must treat that as unsupported rather
 than substitute literal status meanings.
 

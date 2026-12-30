@@ -21,9 +21,21 @@ export interface ValidationGroup {
   reason: ClaimValidationReason;
   field: string;
   count: number;
-  invalid_values?: Array<{ value: string; count: number }>;
+  /** Values by name. `stored_as` is there when a value isn't text: the number 3 and the text "3" have one name. */
+  invalid_values?: Array<{ value: string; count: number; stored_as?: StoredAs }>;
   sample_nodes?: Array<{ id: string; title: string }>;
   message: string;
+}
+
+/** A stored value as `invalid_values` names it, and so as a `value_fixes` entry does. */
+export function valueName(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+export type StoredAs = 'number' | 'boolean' | 'list' | 'object' | 'mixed';
+function storedAs(value: unknown): StoredAs | undefined {
+  if (typeof value === 'string') return undefined;
+  return typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : Array.isArray(value) ? 'list' : 'object';
 }
 
 export interface PerNodeIssue {
@@ -60,7 +72,7 @@ export function groupValidationIssues(issues: PerNodeIssue[]): ValidationGroup[]
     reason: ClaimValidationReason;
     field: string;
     nodes: Array<{ id: string; title: string }>;
-    values: Map<string, number>;
+    values: Map<string, { count: number; stored_as: StoredAs | undefined }>;
   }>();
 
   for (const issue of issues) {
@@ -74,8 +86,9 @@ export function groupValidationIssues(issues: PerNodeIssue[]): ValidationGroup[]
     }
     bucket.nodes.push({ id: issue.node_id, title: issue.title });
     if (reason === 'ENUM_INVALID' && issue.value !== undefined) {
-      const v = typeof issue.value === 'string' ? issue.value : JSON.stringify(issue.value);
-      bucket.values.set(v, (bucket.values.get(v) ?? 0) + 1);
+      const v = valueName(issue.value);
+      const kind = storedAs(issue.value), known = bucket.values.get(v);
+      bucket.values.set(v, { count: (known?.count ?? 0) + 1, stored_as: known && known.stored_as !== kind ? 'mixed' : kind });
     }
   }
 
@@ -89,7 +102,7 @@ export function groupValidationIssues(issues: PerNodeIssue[]): ValidationGroup[]
     };
     if (b.reason === 'ENUM_INVALID' && b.values.size > 0) {
       group.invalid_values = Array.from(b.values.entries())
-        .map(([value, count]) => ({ value, count }))
+        .map(([value, { count, stored_as }]) => ({ value, count, ...(stored_as ? { stored_as } : {}) }))
         .sort((a, b) => b.count - a.count);
     }
     return group;
@@ -100,15 +113,15 @@ function buildMessage(
   reason: ClaimValidationReason,
   field: string,
   count: number,
-  values: Map<string, number>,
+  values: Map<string, { count: number }>,
 ): string {
   switch (reason) {
     case 'ENUM_INVALID': {
       const valueList = Array.from(values.entries())
-        .sort((a, b) => b[1] - a[1])
-        .map(([v, c]) => `${v} (${c})`)
+        .sort((a, b) => b[1].count - a[1].count)
+        .map(([v, { count: c }]) => `${v} (${c})`)
         .join(', ');
-      return `${count} node(s) have values not in enum for field '${field}': ${valueList}. Either clean up the values on those nodes, extend the global enum, or enable enum_values_override on the global field.`;
+      return `${count} node(s) have values that are not choices of field '${field}': ${valueList}. Say what to do with each in update-schema's value_fixes. Or change the values on those nodes, add them to the global field's enum_values, or set overrides_allowed.enum_values = true on the global field and give this type its own choices.`;
     }
     case 'TYPE_MISMATCH':
       return `${count} node(s) have values incompatible with the declared type of field '${field}'. Fix the values on those nodes, or change the global field's type.`;

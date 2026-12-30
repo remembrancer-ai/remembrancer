@@ -20,7 +20,8 @@ import { ContentHashMismatchError, executeMutation } from '../../pipeline/execut
 import { renderSchemaFile } from '../../schema/render.js';
 import { createOperation, discardOperation, finalizeOperation } from '../../undo/operation.js';
 import { preflightRepointEmbedRefs, repointEmbedRefs } from './repoint-embeds.js';
-import { ok, fail, adaptIssue, describePipelineError } from './errors.js';
+import { ok, fail, adaptIssue, describePipelineError, linkingNodeWarnings } from './errors.js';
+import type { LinkingNodeIssues } from '../../pipeline/link-rewrite.js';
 import type { TranscriptStore } from '../../extraction/transcript-store.js';
 import type { WriteLockManager } from '../../sync/write-lock.js';
 import type { SyncLogger } from '../../sync/sync-logger.js';
@@ -107,7 +108,13 @@ export interface MaterializeParams {
 }
 
 export type MaterializeOutcome =
-  | { ok: true; data: Record<string, unknown>; warnings?: ToolIssue[] }
+  | {
+      ok: true;
+      data: Record<string, unknown>;
+      warnings?: ToolIssue[];
+      /** Nodes whose embeds are repointed and that already had problems, which are left as they are (#1027). */
+      linkingNodeIssues: LinkingNodeIssues[];
+    }
   | { ok: false; code: string; message: string; details?: Record<string, unknown> };
 
 /** Composition context: run under the caller's undo operation + fs rollback
@@ -191,10 +198,10 @@ export function materializeTranscript(
   const repointRefs: Array<string | null> = [sourceRef, row.vault_path];
 
   if (dry_run) {
-    let repointTargets = 0;
+    let repointed: ReturnType<typeof preflightRepointEmbedRefs> = { targets: 0, linkingNodeIssues: [] };
     if (repoint) {
       try {
-        repointTargets = preflightRepointEmbedRefs(db, vaultPath, repointRefs, storedTitle);
+        repointed = preflightRepointEmbedRefs(db, vaultPath, repointRefs, storedTitle);
       } catch (err) {
         return materializeErrorOutcome(db, err);
       }
@@ -210,9 +217,10 @@ export function materializeTranscript(
           source_deleted: row.source_deleted === 1,
           would_ensure_schema: getSchemaDefinition(db, kind.type) === null,
           repoint,
-          repoint_targets: repointTargets,
+          repoint_targets: repointed.targets,
         },
       },
+      linkingNodeIssues: repointed.linkingNodeIssues,
       ...(warnings.length ? { warnings } : {}),
     };
   }
@@ -240,6 +248,7 @@ export function materializeTranscript(
     let nodeId = '';
     let refsUpdated = 0;
     let repointedNodeIds: string[] = [];
+    let linkingNodeIssues: LinkingNodeIssues[] = [];
     const txn = db.transaction(() => {
       schemaCreated = ensureTranscriptSchema(db, operation_id, kind).created;
       const created = executeMutation(db, writeLock, vaultPath, {
@@ -256,6 +265,7 @@ export function materializeTranscript(
         const repointed = repointEmbedRefs(db, writeLock, vaultPath, repointRefs, storedTitle, nodeId, syncLogger, { operation_id }, fsRollback);
         refsUpdated = repointed.updated;
         repointedNodeIds = repointed.changedNodeIds;
+        linkingNodeIssues = repointed.linkingNodeIssues;
       }
       transcriptStore.markMaterialized(row.embed_ref, nodeId);
     });
@@ -278,6 +288,7 @@ export function materializeTranscript(
         repointed_node_ids: repointedNodeIds,
         schema_created: schemaCreated,
       },
+      linkingNodeIssues,
       ...(warnings.length ? { warnings } : {}),
     };
   } catch (err) {
@@ -357,7 +368,7 @@ export function registerMaterializeTranscript(
         for (const id of repointedIds) {
           embeddingIndexer?.enqueue({ node_id: id, source_type: 'node' });
         }
-        return ok(outcome.data, (outcome.warnings ?? []).map(adaptIssue));
+        return ok(outcome.data, [...(outcome.warnings ?? []).map(adaptIssue), ...linkingNodeWarnings(outcome.linkingNodeIssues)]);
       }
       return fail(outcome.code as Parameters<typeof fail>[0], outcome.message, outcome.details ? { details: outcome.details } : undefined);
     },

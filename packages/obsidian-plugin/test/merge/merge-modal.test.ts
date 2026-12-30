@@ -76,7 +76,7 @@ async function command(active: TFile | null, engineUrl = 'http://fixture/mcp') {
       getActiveFile: () => active, getLeavesOfType: () => [] } },
     settings: { engineUrl, token: '', curatorUrl: '', curatorToken: '' },
     inspectionConnection: { url: '', token: '' }, inspectionTarget: new LastMarkdownTarget(),
-    loadSettings: async () => {}, registerTaskChips: vi.fn(), registerTasks: vi.fn(), registerEvent: vi.fn(), register: vi.fn(), registerView: vi.fn(),
+    loadSettings: async () => {}, registerTaskChips: vi.fn(), registerTasks: vi.fn(), registerTypeMenu: vi.fn(), registerEvent: vi.fn(), register: vi.fn(), registerView: vi.fn(),
     registerMarkdownPostProcessor: vi.fn(), addCommand, addRibbonIcon: vi.fn(), addSettingTab: vi.fn(),
     projectWikis: { offers: () => false }, vaultMap: new VaultMapIndex(async () => { throw new Error('offline'); }), typeKey: { current: () => 'types' },
   });

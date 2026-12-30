@@ -177,7 +177,7 @@ export function listGlobalFields(db: Database.Database): GlobalFieldDefinition[]
  * The frontmatter key that holds a note's types (`types` unless VAULT_TYPE_KEY names
  * another) is not a field: a field of that name would be written over each note's types.
  */
-function assertNotTypeKey(name: string): void {
+export function assertNotTypeKey(name: string): void {
   if (name === typeKey()) {
     throw new Error(`'${name}' is the frontmatter key that holds a note's types, so it cannot be a global field`);
   }
@@ -558,6 +558,14 @@ function findNodeFieldRenameCollisions(
   return rows.map(row => row.node_id);
 }
 
+/** Nodes that hold a value under both names: a rename would lose one of the two. */
+export class FieldRenameCollisionError extends Error {
+  constructor(oldName: string, readonly field: string, readonly nodeIds: string[]) {
+    super(`Cannot rename global field '${oldName}' to '${field}': field '${field}' already exists on node(s): ${nodeIds.join(', ')}`);
+    this.name = 'FieldRenameCollisionError';
+  }
+}
+
 export function renameGlobalField(
   db: Database.Database,
   oldName: string,
@@ -585,10 +593,7 @@ export function renameGlobalField(
   const renameTx = db.transaction(() => {
     const collidingNodeIds = findNodeFieldRenameCollisions(db, oldName, newName);
     if (collidingNodeIds.length > 0) {
-      throw new Error(
-        `Cannot rename global field '${oldName}' to '${newName}': ` +
-        `field '${newName}' already exists on node(s): ${collidingNodeIds.join(', ')}`,
-      );
+      throw new FieldRenameCollisionError(oldName, newName, collidingNodeIds);
     }
     const affectedNodes = (db.prepare(`
       SELECT COUNT(*) AS count

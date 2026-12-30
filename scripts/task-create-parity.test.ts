@@ -20,8 +20,8 @@ import { createSchemaDefinition } from '../packages/engine/src/schema/crud.js';
 import { registerCreateNode } from '../packages/engine/src/mcp/tools/create-node.js';
 import { registerDescribeSchema } from '../packages/engine/src/mcp/tools/describe-schema.js';
 import { readTaskSchema } from '../packages/obsidian-plugin/src/engine/task-schema-shape.js';
-import { creationFields, newTaskFileName, taskNoteText } from '../packages/obsidian-plugin/src/tasks/new-task.js';
-import { dayOf, partsIn } from '../packages/obsidian-plugin/src/tasks/day-time.js';
+import { creationFields, newTaskFileName, taskNoteText } from '../packages/client-core/src/form/new-task.js';
+import { dayOf, partsIn } from '../packages/client-core/src/form/day-time.js';
 
 /** A note's frontmatter, read as YAML: what the note holds, whatever its quoting and key order. */
 function frontmatter(text: string): Record<string, unknown> {

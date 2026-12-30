@@ -5,6 +5,7 @@
  *  field           — SchemaField (for suggestArgs scoping)
  *  initial?        — initial input value (pre-seeds the text box)
  *  requireCandidate? — when true, the "keep as unresolved" row is suppressed
+ *  offer?          — the node to list first while nothing is typed
  *  onPick          — called with a PickResult discriminated union
  *  onCancel        — called on Escape
  *
@@ -20,7 +21,7 @@
  *    equals the input exactly AND !requireCandidate.
  *  - Escape fires onCancel.
  */
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import type { RefCandidate, SchemaField } from "@vault/query-core";
 import { useRefSuggest } from "./use-ref-suggest.js";
 
@@ -36,6 +37,7 @@ export interface ReferenceAutocompleteProps {
   field: SchemaField;
   initial?: string;
   requireCandidate?: boolean;
+  offer?: RefCandidate;
   onPick: (result: PickResult) => void;
   onCancel: () => void;
 }
@@ -46,12 +48,18 @@ export function ReferenceAutocomplete({
   field,
   initial = "",
   requireCandidate = false,
+  offer,
   onPick,
   onCancel,
 }: ReferenceAutocompleteProps): React.ReactElement {
   const [inputValue, setInputValue] = useState(initial);
   const [activeIndex, setActiveIndex] = useState<number>(-1);
-  const { candidates, loading, search } = useRefSuggest(field);
+  const { candidates: found, loading, search } = useRefSuggest(field);
+  const offered = inputValue.trim() === "" ? offer : undefined;
+  const candidates = useMemo(
+    () => (offered === undefined ? found : [offered, ...found.filter(({ id }) => id !== offered.id)]),
+    [found, offered],
+  );
 
   const inputRef = useRef<HTMLInputElement>(null);
 

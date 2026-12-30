@@ -2,6 +2,7 @@
 
 import { nanoid } from 'nanoid';
 import type Database from 'better-sqlite3';
+import { madeBy } from './made-by.js';
 import type { UndoOperationRow, UndoSnapshotRow } from './types.js';
 
 export interface CreateOperationParams {
@@ -20,9 +21,9 @@ export function createOperation(
   const lastTs = (db.prepare('SELECT MAX(timestamp) AS t FROM undo_operations').get() as { t: number | null }).t ?? 0;
   const timestamp = Math.max(Date.now(), lastTs + 1);
   db.prepare(`
-    INSERT INTO undo_operations (operation_id, timestamp, source_tool, description, node_count, status)
-    VALUES (?, ?, ?, ?, 0, 'active')
-  `).run(operation_id, timestamp, params.source_tool, params.description);
+    INSERT INTO undo_operations (operation_id, timestamp, source_tool, description, node_count, status, made_by)
+    VALUES (?, ?, ?, ?, 0, 'active', ?)
+  `).run(operation_id, timestamp, params.source_tool, params.description, madeBy());
   return operation_id;
 }
 
@@ -112,7 +113,7 @@ export function listOperations(db: Database.Database, params: ListParams = {}): 
 
   const rows = db.prepare(
     `SELECT operation_id, timestamp, source_tool, description,
-            node_count, ${schemaCountProjection}, ${globalFieldCountProjection}, status
+            node_count, ${schemaCountProjection}, ${globalFieldCountProjection}, status, made_by
      FROM undo_operations ${where}
      ORDER BY timestamp DESC LIMIT ?`
   ).all(...values, limit + 1) as UndoOperationRow[];

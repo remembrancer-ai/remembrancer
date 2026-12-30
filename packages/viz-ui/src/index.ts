@@ -44,6 +44,7 @@ export { useVizSchema, useVizSchemas, useVizTypes, _resetCachesForTest } from '.
 export { useRefSuggest } from './use-ref-suggest.js';
 export type { RefSuggestResult } from './use-ref-suggest.js';
 export { useDismissOnOutside } from './use-dismiss-on-outside.js';
+export { enterList, moveByKey, tickByKey, useArrowKeys, VIEW_LISTS, type Lists } from './arrow-keys.js';
 
 // -- cell editors --
 export type { CellEditorProps, ReferenceListCellEditorProps } from './cell-editors/index.js';
@@ -78,6 +79,9 @@ export { VizSettings, VizSettingsPanel } from './VizSettings.js';
 export { VizToolbar, KIND_LABEL, KIND_TOOLBAR_ICON, activeFilterCount } from './VizToolbar.js';
 export type { VizToolbarQuery } from './VizToolbar.js';
 export { VizTable } from './VizTable.js';
+export { FieldMenuProvider, useFieldMenu, type FieldAction, type FieldMenu } from './field-menu.js';
+export { schemasChanged } from './schemas-changed.js';
+export { renameInView } from './rename-in-view.js';
 export { StatusPill } from './StatusPill.js';
 export { VizKanban } from './VizKanban.js';
 export { VizTaskList } from './VizTaskList.js';
@@ -95,8 +99,9 @@ export { PagesBuiltFrom, type PagesBuiltFromProps } from './PagesBuiltFrom.js';
 export type { ImpactCandidate } from './use-source-impact-review.js';
 export type { InspectorTarget } from './provenance-inspector.js';
 export { HomeRefresh } from './HomeRefresh.js';
+export { PageRebuildNotice, PAGE_REBUILD_POLL_MS, type PageRebuildNoticeProps } from './PageRebuildNotice.js';
 export { WikiRebuild } from './WikiRebuild.js';
-export { WikiSection, useWikiStatus, useWikiChanges, wikiState, wikiChangesText, type WikiSectionProps, type WikiLive, type WikiChanges } from './WikiSection.js';
+export { WikiSection, useWikiStatus, WIKI_POLL_MS, useWikiChanges, wikiState, wikiChangesText, type WikiSectionProps, type WikiLive, type WikiChanges } from './WikiSection.js';
 export type { PageWiki, WikiHomeStatus, PageDossier, DossierKind, NoteKind, DossierRebuild } from './use-provenance-inspector.js';
 export { DossierSection, useDossierStatus, useDossierNews, dossierState, dossierPageState, dossierPageTitle, DOSSIER_POLL_MS, type DossierSectionProps, type DossierLive, type DossierNews, type DossierChanges } from './DossierSection.js';
 export type { WikiRebuildProps } from './use-wiki-rebuild.js';

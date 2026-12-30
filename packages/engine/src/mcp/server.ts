@@ -23,6 +23,7 @@ import { registerQueryNodesUi } from './ui/query-nodes/register.js';
 import { registerEditNoteUi } from './ui/edit-note/register.js';
 import { registerToolsForSurface, type ToolSurface } from './tool-surface.js';
 import { registerPrompts } from './prompts.js';
+import { recordCallers } from '../undo/made-by.js';
 import { treatBlankOptionalParamsAsAbsent } from './blank-params.js';
 
 export interface ServerContext {
@@ -80,7 +81,7 @@ export function createServer(db: Database.Database, ctx?: {
 }): McpServer {
   const server = new McpServer({ name: 'remembrancer-engine', version: '0.1.0' });
   treatBlankOptionalParamsAsAbsent(server);
-  registerToolsForSurface(server, ctx?.surface ?? 'full', () => registerAllTools(server, db, ctx));
+  registerToolsForSurface(server, ctx?.surface ?? 'full', () => recordCallers(server, db, () => registerAllTools(server, db, ctx)));
   registerPrompts(server);
   registerQueryNodesUi(server);
   registerEditNoteUi(server);

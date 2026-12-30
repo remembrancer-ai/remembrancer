@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { wikilinkParts, wikilinksToMarkdownLinks, parseVaultHref } from '../src/index.js';
+import { headingIn, wikilinkParts, wikilinksToMarkdownLinks, parseVaultHref } from '../src/index.js';
 
 describe('wikilinksToMarkdownLinks', () => {
   it('converts a wikilink to a vault:// markdown link', () => {
@@ -37,16 +37,25 @@ describe('wikilinks as Obsidian reads them (#637)', () => {
     expect(wikilinksToMarkdownLinks('Call [[Acme Contact|the buyer]]')).toBe('Call [the buyer](vault://node/Acme%20Contact)');
   });
   it('opens the note of a heading or block link, and shows the note without the heading', () => {
-    expect(wikilinksToMarkdownLinks('see [[Other Note#Section]]')).toBe('see [Other Note](vault://node/Other%20Note)');
+    expect(wikilinksToMarkdownLinks('see [[Other Note#Section]]')).toBe('see [Other Note](vault://node/Other%20Note#Section)');
     expect(wikilinksToMarkdownLinks('[[Other Note#^abc123]]')).toBe('[Other Note](vault://node/Other%20Note)');
-    expect(wikilinksToMarkdownLinks('[[Other Note#Section|there]]')).toBe('[there](vault://node/Other%20Note)');
+    expect(wikilinksToMarkdownLinks('[[Other Note#Section|there]]')).toBe('[there](vault://node/Other%20Note#Section)');
+    expect(parseVaultHref('vault://node/Other%20Note#Section')).toBe('Other Note');
   });
-  it('writes a link to a heading of the same note as its text, opening nothing', () => {
-    expect(wikilinksToMarkdownLinks('see [[#Next steps]]')).toBe('see Next steps');
+  it('names no note in a link to a heading of the same one', () => {
+    expect(wikilinksToMarkdownLinks('see [[#Next (steps]]')).toBe('see [Next (steps](vault://node/#Next%20%28steps)');
+    expect(parseVaultHref('vault://node/#Next')).toBe('');
+    expect(wikilinksToMarkdownLinks('see [[#^abc123]]')).toBe('see abc123');
+  });
+  it('tells a heading from a note and from a block', () => {
+    expect(['Plan', 'Plan#', 'Plan#^abc', 'Plan#Risks', '#Part#Risks '].map(headingIn)).toEqual([null, null, null, 'Risks', 'Part#Risks']);
   });
   it('makes an embed a link to its file, never an image', () => {
     expect(wikilinksToMarkdownLinks('![[Attachments/diagram.png]]')).toBe('[diagram.png](vault://node/Attachments%2Fdiagram.png)');
-    expect(wikilinksToMarkdownLinks('![[diagram.png|300]]')).toBe('[diagram.png](vault://node/diagram.png)');
+    // Its size goes along as the link's title.
+    expect(wikilinksToMarkdownLinks('![[diagram.png|300]]')).toBe('[diagram.png](vault://node/diagram.png "300")');
+    expect(wikilinksToMarkdownLinks('![[diagram.png|the plan|300x200]]')).toBe('[diagram.png](vault://node/diagram.png "300x200")');
+    expect(wikilinksToMarkdownLinks('![[diagram.png|the plan]]')).toBe('[diagram.png](vault://node/diagram.png)');
   });
   it('escapes a bracket in the shown text so the link holds', () => {
     expect(wikilinksToMarkdownLinks('[[Plan|a [b c]]')).toBe('[a \\[b c](vault://node/Plan)');
@@ -67,6 +76,8 @@ describe('wikilinkParts', () => {
   it('splits target, heading and alias', () => {
     expect(wikilinkParts('Note')).toEqual({ target: 'Note', text: 'Note' });
     expect(wikilinkParts('Note|alias')).toEqual({ target: 'Note', text: 'alias' });
+    // In a table, where a bar alone would end the cell.
+    expect(wikilinkParts('Note\\|alias')).toEqual({ target: 'Note', text: 'alias' });
     expect(wikilinkParts(' Note#Head | shown ')).toEqual({ target: 'Note', text: 'shown' });
     expect(wikilinkParts('#Head')).toEqual({ target: '', text: 'Head' });
   });

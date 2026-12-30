@@ -1,3 +1,4 @@
+import { choose } from '../../../chat-ui/test/choose.js';
 import { it, expect, vi, beforeEach } from 'vitest';
 import { render, waitFor, act, fireEvent } from '@testing-library/react';
 
@@ -93,8 +94,8 @@ it('follow OFF: the board is frozen when the active note changes', async () => {
   // A node with no boards: the chat still reads the first node's, so the line still names it, and it can be taken off.
   await act(async () => { docScope.fire('node-c'); });
   await waitFor(() => expect(boardClient.listForDoc).toHaveBeenCalledWith('node-c'));
-  const kept = getByRole('combobox', { name: 'Board the chat reads' }) as HTMLSelectElement;
-  expect(kept.selectedOptions[0]!.textContent).toBe(board('ba', 1).name);
-  fireEvent.change(kept, { target: { value: '' } });
+  const kept = getByRole('combobox', { name: 'Board the chat reads' }) as HTMLButtonElement;
+  expect(kept.textContent).toBe(board('ba', 1).name);
+  choose(kept, '');
   await waitFor(() => expect(contextHolder.activeBoardId).toBeUndefined());
 });

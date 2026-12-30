@@ -47,6 +47,17 @@ describe('MergeNotes', () => {
     expect(on.open).toHaveBeenCalled();
   });
 
+  it('says how much of the text is new when the kept node has the rest (#985)', async () => {
+    await show({ newLines: 1 });
+    expect(text()).toContain('1 line of its text is new, and is added to “Alpha”. The rest is there already.');
+    cleanup();
+    await show({ newLines: 2 });
+    expect(text()).toContain('2 lines of its text are new, and are added to “Alpha”.');
+    cleanup();
+    await show({ text: 'same' });
+    expect(text()).toContain('“Alpha” has all of its text already, so nothing is added.');
+  });
+
   it('keeps the kept note\'s value unless the other is chosen', async () => {
     await show({ conflicts: [{ field: 'date', kept: '2026-02-02', gone: '2026-01-01', take: '[[2026-01-01]]' }, { field: 'stage', kept: 'one', gone: ['two', 'three'], take: ['two', 'three'] }] });
     const radios = screen.getAllByRole<HTMLInputElement>('radio');

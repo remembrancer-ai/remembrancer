@@ -10,7 +10,7 @@ import { schemaTrouble } from '../schema/schema.js';
 /** Most notes update-node takes in one call by id. */
 const AT_ONCE = 500;
 
-interface Planned { node_id: string; title: string | null; file_path: string; changes: { path_changed?: { from: string; to: string }; would_fail?: boolean; error?: string } }
+interface Planned { node_id: string; title: string | null; file_path: string; changes: { path_changed?: { from: string; to: string }; fields_set?: Record<string, { from: unknown; to: unknown }>; would_fail?: boolean; error?: string } }
 interface Look { matched: number; would_update: number; would_skip: number; would_fail: number; preview: Planned[] }
 interface Done { updated: number; skipped: number; errors: Array<{ file_path: string; error: string }>; operation_id?: string }
 

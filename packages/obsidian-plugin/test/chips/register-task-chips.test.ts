@@ -28,7 +28,7 @@ function wired(taskChipsInNotes: boolean, chipsForEveryType = false) {
   const reading = Object.assign(Object.create(MarkdownView.prototype) as MarkdownView, { previewMode: { rerender } });
   const plugin = Object.assign(Object.create(VaultEnginePlugin.prototype), {
     vaultMap, noteTypes, typeKey: { current: () => 'kind' }, rememberEngineNames: vi.fn(),
-    settings: { taskChipsInNotes, chipsForEveryType },
+    settings: { taskChipsInNotes, chipsForEveryType, typeCharacter: '' },
     taskChips: { changed: vi.fn(), fileChanged: vi.fn(), addToLinkMenu: vi.fn() },
     app: {
       metadataCache: { on: (name: string, handler: (...args: unknown[]) => void) => { cache.set(name, handler); return {}; } },

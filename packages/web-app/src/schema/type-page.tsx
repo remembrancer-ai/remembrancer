@@ -2,24 +2,29 @@ import { useState } from 'react';
 import { useTool } from '../lib/data.js';
 import { count, counted } from '../lib/format.js';
 import { href } from '../lib/router.js';
+import { usePhone } from '../lib/phone.js';
 import { engine } from '../lib/server.js';
 import { sayTrouble, wrote } from '../lib/toasts.js';
 import { Link } from '../ui/link.js';
+import { Icon } from '../ui/icon.js';
 import { Button, ButtonLink, Loading, Menu, Pill, Quiet, Row, Section, Trouble } from '../ui/parts.js';
 import { FieldForm } from './field-form.js';
-import { withField } from './field-page.js';
+import { MergeInto } from './merge-field.js';
+import { RemoveField } from './remove-field.js';
 import { Rollups } from './rollups.js';
-import { changedHere, kindWords, schemaTrouble, useTypeDetail, valueText, type Changed, type FieldType, type TypeDetail, type TypeField } from './schema.js';
+import { changedHere, kindWords, OVERRIDE_WORDS, schemaTrouble, useTypeDetail, valueText, withField, type Changed, type FieldType, type GlobalField, type TypeDetail, type TypeField } from './schema.js';
 import { AddField, ClaimField, ConfirmChange, DeleteType, OverrideField, TypeForm } from './type-dialogs.js';
-
-const OVERRIDE_WORDS = { required: 'required', default_value: 'default', enum_values: 'choices', enum_groups: 'groups', ai_guessable: 'AI' };
+import { usedFor } from './used-for.js';
 
 /** Notes of a type, as a table. */
 export const ofType = (type: string): string => href('explore', { type });
 
-/** A field notes of this type hold though the type doesn't have it. */
-function Unclaimed({ type, field, notes }: { type: TypeDetail; field: string; notes: number }) {
+/** A field notes of this type hold though the type doesn't have it. `used` says what Remembrancer itself uses it for, if it does. */
+function Unclaimed({ type, field, notes, used }: { type: TypeDetail; field: string; notes: number; used: string | null }) {
+  const [removing, setRemoving] = useState<{ claimedBy: string[] } | null>(null);
   const [adding, setAdding] = useState<{ type: FieldType; values: string[] } | 'claim' | null>(null);
+  const [merging, setMerging] = useState(false);
+  const phone = usePhone();
   const shared = useTool<Array<{ name: string }>>(engine, 'list-global-fields');
   const exists = shared.data?.some((row) => row.name === field) ?? false;
   const start = (): void => {
@@ -28,12 +33,37 @@ function Unclaimed({ type, field, notes }: { type: TypeDetail; field: string; no
     engine.run<{ proposed_type: FieldType; evidence: { sample_values: unknown[] } }>('infer-field-type', { field_name: field })
       .then(({ data }) => setAdding({ type: data.proposed_type, values: data.proposed_type === 'enum' ? data.evidence.sample_values.map(String) : [] }), sayTrouble);
   };
+  const remove = (): void => {
+    if (!exists) { setRemoving({ claimedBy: [] }); return; }
+    engine.run<GlobalField>('describe-global-field', { name: field }).then(({ data }) => setRemoving({ claimedBy: data.claimed_by_types }), sayTrouble);
+  };
+  // A field that others have can't go into another from here: the merge would take it from them too.
+  const more = used ? [] : [
+    ...(shared.data && !exists ? [{ label: 'Merge into…', disabled: false, run: () => setMerging(true) }] : []),
+    { label: 'Remove…', danger: true, disabled: shared.data === undefined, run: remove },
+  ];
   return (
-    <Row title={<Link className="wa-link" to={withField(field)}>{field}</Link>} note={`on ${counted(notes, 'node')}`}>
+    <Row title={<Link className="wa-link" to={withField(field, { of: type.name })}>{field}</Link>} note={`on ${counted(notes, 'node')}${used ? `. ${used}` : ''}`}>
+      {phone && more.length > 0 ? <Menu icon="more" label={`${field}: more`} align="right" items={more} /> : more.map((item) => <Button key={item.label} disabled={item.disabled} onClick={item.run}>{item.label}</Button>)}
+      {removing && <RemoveField type={type.name} field={field} claimedBy={removing.claimedBy} onClose={() => setRemoving(null)} />}
+      {merging && <MergeInto field={field} own={type.fields.map((entry) => entry.name)} onClose={() => setMerging(false)} />}
       <Button look="outline" onClick={start}>{exists ? 'Add to this type…' : 'Make it a field…'}</Button>
       {adding === 'claim' && <ClaimField type={type} field={field} nothing="The values already there become part of the type." onClose={() => setAdding(null)} />}
       {adding !== null && adding !== 'claim' && <FieldForm name={field} type={adding.type} values={adding.values} onClose={() => setAdding(null)} onSaved={() => setAdding('claim')} />}
     </Row>
+  );
+}
+
+/** What the type changed about a field for itself. The table has no column for choices: a click shows them. */
+function OwnSettings({ field }: { field: TypeField }) {
+  const [open, setOpen] = useState(false);
+  const own = changedHere(field);
+  if (own.length === 0) return null;
+  const words = `own ${own.map((key) => OVERRIDE_WORDS[key]).join(', ')}`;
+  if (!own.includes('enum_values')) return <> <Pill>{words}</Pill></>;
+  return (
+    <> <button type="button" className="wa-pill is-button" aria-expanded={open} title={open ? 'Hide the choices' : 'Show the choices'} onClick={() => setOpen(!open)}>{words}<Icon name={open ? 'down' : 'right'} size={12} /></button>
+      {open && <div className="wa-dim">{valueText(field.enum_values)}</div>}</>
   );
 }
 
@@ -61,11 +91,10 @@ export function TypePage({ name, onGone }: { name: string; onGone: () => void })
         {type.fields.length === 0 ? <Quiet>None yet. A field is a named value, such as a due date, that every {type.name} can have.</Quiet> : (
           <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th>Field</th><th>Field type</th><th>Required</th><th>Default</th><th className="is-num">Filled in</th><th>AI may fill it</th><th /></tr></thead><tbody>
             {type.fields.map((entry, i) => {
-              const own = changedHere(entry);
               const filled = type.field_coverage[entry.name];
               return (
                 <tr key={entry.name}>
-                  <td><Link className="wa-link" to={href('schema', 'field', entry.name)}>{entry.name}</Link>{own.length > 0 && <> <Pill>own {own.map((key) => OVERRIDE_WORDS[key]).join(', ')}</Pill></>}</td>
+                  <td><Link className="wa-link" to={href('schema', 'field', entry.name)}>{entry.name}</Link><OwnSettings field={entry} /></td>
                   <td className="wa-dim">{kindWords(entry)}</td><td className="wa-dim">{entry.required ? 'Yes' : 'No'}</td><td className="wa-dim">{valueText(entry.default_value)}</td>
                   <td className="is-num" title={filled && `${count(filled.have_value)} of ${count(filled.total)}`}>{filled && filled.total > 0 ? `${Math.round((filled.have_value / filled.total) * 100)}%` : '—'}</td><td className="wa-dim">{entry.ai_guessable ? 'Yes' : 'No'}</td>
                   <td className="is-end"><Menu icon="more" label={`${entry.name}: more`} align="right" items={[
@@ -80,7 +109,7 @@ export function TypePage({ name, onGone }: { name: string; onGone: () => void })
           </tbody></table></div>
         )}
       </Section>
-      {orphans.length > 0 && <Section title="Other fields on its nodes">{orphans.map((entry) => <Unclaimed key={entry.field} type={type} field={entry.field} notes={entry.count} />)}</Section>}
+      {orphans.length > 0 && <Section title="Other fields on its nodes">{orphans.map((entry) => <Unclaimed key={entry.field} type={type} field={entry.field} notes={entry.count} used={usedFor(entry.field, orphans.map((other) => other.field))} />)}</Section>}
       <Rollups type={type} />
       <Section title="Empty fields"><Row title="Fill them from the text of each node" note="The Curator reads the nodes and fills in only what they say. You see a sample and the cost first."><ButtonLink look="outline" to={href('organize', { fill: type.name })}>Fill fields…</ButtonLink></Row></Section>
       {dialog === 'edit' && <TypeForm type={type} onClose={() => setDialog(null)} />}

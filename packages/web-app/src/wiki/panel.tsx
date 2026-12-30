@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { dossierKindOf } from '@vault/client-core/curator';
-import { HomeRefresh, ProvenanceInspector, WikiRebuild, type ImpactCandidate, type InspectorTarget, type PreviewRef } from '@vault/viz-ui';
+import { HomeRefresh, PageRebuildNotice, ProvenanceInspector, WikiRebuild, type HomeRefreshResume, type ImpactCandidate, type InspectorTarget, type PreviewRef } from '@vault/viz-ui';
 import { dataChanged } from '../lib/data.js';
 import { useVault } from '../lib/vault.js';
 import { Dialog } from '../ui/parts.js';
@@ -8,7 +8,8 @@ import { keepPageRebuild, pageRebuild, pageRefresh, wikiClient } from './curator
 import { BuildDossier, CreateProjectWiki, CreateTopicWikiFrom, type Subject } from './dialogs.js';
 
 type Flow =
-  | { is: 'page'; outputId?: string; namespace: string }
+  /** `resume` is the saved rebuild it was opened on: shown to the end, though it is forgotten once it has ended. */
+  | { is: 'page'; outputId?: string; namespace: string; resume?: HomeRefreshResume }
   | { is: 'wiki'; project: string }
   | { is: 'dossier' | 'project-wiki' | 'topic-wiki'; note: Subject };
 
@@ -45,7 +46,9 @@ export function WikiPanel({ note, onOpen }: { note: { id: string; title: string 
   const isProject = vault.projectType !== null && note.types.includes(vault.projectType);
   return (
     <div className="wa-wiki-panel">
-      {resume && !flow && <div className="vp-banner" role="status"><span>A page is being rebuilt.</span><button type="button" onClick={() => setFlow({ is: 'page', namespace: resume.vault_namespace })}>Show status</button></div>}
+      {has && resume && !flow && <PageRebuildNotice key={resume.request_id} resume={resume} readStatus={(id) => pageRefresh(resume.vault_namespace).status(id)}
+        onShow={() => setFlow({ is: 'page', namespace: resume.vault_namespace, resume })} onOpenPage={(id) => onOpenNode(id)}
+        onForget={(id) => { keepPageRebuild(null, id); setResume(pageRebuild()); }} onEnded={() => { setStatusKey((key) => key + 1); dataChanged(); }} />}
       <ProvenanceInspector
         key={`${shown.target.nodeId}:${epoch}`} target={shown.target} targetError={null} connectionKey={0} hasInspectionTool hasImpactTool focusImpact={focusImpact} onOpenNode={onOpenNode} statusKey={statusKey} dossierKind={dossierKind}
         {...(shown.outputId ? { preferredOutputId: shown.outputId } : {})} {...(shown.inputs ? { highlightInputIds: shown.inputs } : {})} {...(shown.namespace ? { expectedNamespace: shown.namespace } : {})}
@@ -62,7 +65,7 @@ export function WikiPanel({ note, onOpen }: { note: { id: string; title: string 
       />
       {flow?.is === 'page' && refreshApi && (
         <Dialog title="Rebuild one page" onClose={close}><div className="wa-form">
-          <HomeRefresh api={refreshApi} expectedNamespace={flow.namespace} {...(flow.outputId ? { outputRevisionId: flow.outputId } : resume ? { resume } : {})} onPersist={async (next, expected) => { keepPageRebuild(next, expected); }}
+          <HomeRefresh api={refreshApi} expectedNamespace={flow.namespace} {...(flow.outputId ? { outputRevisionId: flow.outputId } : {})} {...(flow.resume ? { resume: flow.resume } : {})} onPersist={async (next, expected) => { keepPageRebuild(next, expected); }}
             onClose={close} onInspect={(outputId, nodeId) => { close(); setReview({ target: { nodeId, title: null, path: null }, outputId }); setEpoch((n) => n + 1); }} />
         </div></Dialog>
       )}

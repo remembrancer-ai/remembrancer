@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '../Icon.js';
+import { Select } from '../select/index.js';
 
 /** Minimal conversation row the switcher needs; both surfaces' summary types are structurally assignable. */
 export interface ConversationRow {
@@ -53,14 +54,9 @@ export function ConversationSwitcher({
   return (
     <div className="vc-conv">
       <span className="vc-conv-title">
-        <select className="vc-conv-switcher" aria-label="Chats" title="Other chats" value={currentId} onChange={(e) => onSelect(e.target.value)}>
-          {/* A brand-new (unsaved) conversation has no row yet — keep the value selectable. */}
-          {!current && <option value={currentId}>New chat</option>}
-          {list.map((c) => (
-            <option key={c.id} value={c.id}>{(c.title || 'New chat') + (c.archived ? ' (archived)' : '')}</option>
-          ))}
-        </select>
-        <Icon name="down" />
+        {/* A brand-new (unsaved) conversation has no row yet: it stands first, as the one chosen. */}
+        <Select className="vc-conv-switcher" label="Chats" title="Other chats" value={currentId} onChange={onSelect}
+          options={[...(current ? [] : [{ value: currentId, label: 'New chat' }]), ...list.map((c) => ({ value: c.id, label: (c.title || 'New chat') + (c.archived ? ' (archived)' : '') }))]} />
       </span>
       <button type="button" className="vc-conv-btn" aria-label="New chat" title="New chat" onClick={onNew}><Icon name="plus" /></button>
       <button type="button" className="vc-conv-btn vc-conv-menu-btn" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}><Icon name="more" /></button>

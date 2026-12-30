@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "What a full client of the Engine needs besides its own pages, shared by the Obsidian plugin and the web app: the MCP connection, the response envelope, the vault map, the Boards pane, the chat pane, the merge dialog and the Curator's clients.",
+  "description": "What a full client of the Engine needs besides its own pages, shared by the Obsidian plugin and the web app: the MCP connection, the response envelope, the vault map, the Boards pane, the chat pane, the merge dialog, the form for a node's fields, the lines of a text and the Curator's clients.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -30,6 +30,23 @@
       "types": "./dist/models/index.d.ts",
       "import": "./dist/models/index.js"
     },
+    "./fields": {
+      "types": "./dist/fields/index.d.ts",
+      "import": "./dist/fields/index.js"
+    },
+    "./form": {
+      "types": "./dist/form/index.d.ts",
+      "import": "./dist/form/index.js"
+    },
+    "./form.css": "./form.css",
+    "./lines": {
+      "types": "./dist/lines/index.d.ts",
+      "import": "./dist/lines/index.js"
+    },
+    "./related": {
+      "types": "./dist/related/index.d.ts",
+      "import": "./dist/related/index.js"
+    },
     "./curator": {
       "types": "./dist/curator/index.d.ts",
       "import": "./dist/curator/index.js"
@@ -42,10 +59,13 @@
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.40",
+    "@codemirror/state": "^6.5.0",
+    "@lezer/common": "^1.5.7",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@vault/board-core": "^0.1.0",
     "@vault/chat-core": "^0.1.0",
     "@vault/chat-ui": "^0.1.0",
+    "@vault/contract": "^0.1.0",
     "@vault/conversation-core": "^0.1.0",
     "@vault/pricing": "^0.1.0",
     "@vault/query-core": "^0.1.0",

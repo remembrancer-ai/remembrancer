@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { Select } from "@vault/chat-ui/select";
 import { useDismissOnOutside } from "./use-dismiss-on-outside.js";
 import type { Schema, SchemaField, FilterChip, FilterOp, CallerFragment } from "@vault/query-core";
 import {
@@ -49,15 +50,14 @@ const OP_HINT: Partial<Record<FilterOp, string>> = { is_not: "Nodes where this f
 function OpSelect({ field, chip, onSet }: { field: SchemaField; chip: FilterChip; onSet: (state: Record<string, unknown>) => void }) {
   const op = filterOpOf(field, chip.state);
   return (
-    <select
+    <Select
       className="fchip-op"
-      aria-label={`${chip.field} comparison`}
+      label={`${chip.field} comparison`}
       title={OP_HINT[op]}
       value={op}
-      onChange={(e) => onSet(withFilterOp(field, chip.state, e.target.value as FilterOp))}
-    >
-      {filterOpsFor(field).map((o) => <option key={o} value={o}>{OP_LABEL[o]}</option>)}
-    </select>
+      options={filterOpsFor(field).map((o) => ({ value: o, label: OP_LABEL[o] }))}
+      onChange={(next) => onSet(withFilterOp(field, chip.state, next))}
+    />
   );
 }
 
@@ -98,10 +98,8 @@ function EdgeSelect({ label, inside, outside, excluded, onChange }: {
   label: string; inside: string; outside: string; excluded: boolean; onChange: (excluded: boolean) => void;
 }) {
   return (
-    <select className="fchip-edge" aria-label={label} value={excluded ? "outside" : "inside"} onChange={(e) => onChange(e.target.value === "outside")}>
-      <option value="inside">{inside}</option>
-      <option value="outside">{outside}</option>
-    </select>
+    <Select className="fchip-edge" label={label} value={excluded ? "outside" : "inside"} onChange={(edge) => onChange(edge === "outside")}
+      options={[{ value: "inside", label: inside }, { value: "outside", label: outside }]} />
   );
 }
 
@@ -127,6 +125,10 @@ function NumberEditor({ chip, onSet }: { chip: FilterChip; onSet: (state: Record
 
 /** What a date bound is: none, a date, today, or a count of days after or before today. */
 type BoundKind = "date" | "today" | "ahead" | "ago";
+const BOUND_KINDS: ReadonlyArray<{ value: BoundKind; label: string }> = [
+  { value: "date", label: "date" }, { value: "today", label: "today" },
+  { value: "ahead", label: "days from today" }, { value: "ago", label: "days before today" },
+];
 
 function boundKind(value: string): BoundKind {
   const offset = relativeDayOffset(value);
@@ -163,12 +165,7 @@ function DayBound({ label, value, onChange }: { label: "from" | "to" | "day"; va
 
   return (
     <span className="fchip-bound">
-      <select aria-label={`${label}: which day`} value={kind} onChange={(e) => pick(e.target.value as BoundKind)}>
-        <option value="date">date</option>
-        <option value="today">today</option>
-        <option value="ahead">days from today</option>
-        <option value="ago">days before today</option>
-      </select>
+      <Select className="fchip-day" label={`${label}: which day`} value={kind} options={BOUND_KINDS} onChange={pick} />
       {kind === "date" && (
         <input type="date" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
       )}
@@ -463,7 +460,7 @@ export function FieldChips({
         const field = schema?.fields.find((f) => f.name === chip.field);
         if (!field) return null;
         return (
-          <span key={chip.field} className="fchip">
+          <span key={chip.field} className="fchip" data-field={chip.field}>
             <span className="fname">{chip.field}</span>
             <ChipEditor
               field={field}

@@ -10,12 +10,13 @@ import { join, dirname } from 'node:path';
 import { existsSync, renameSync, mkdirSync } from 'node:fs';
 import { safeVaultPath } from '../../pipeline/safe-path.js';
 import {
-  assertToolMutationFilePresent,
   executeMutation,
   repairInboundLinks,
   StaleNodeError,
 } from '../../pipeline/execute.js';
-import { assertFileAsIndexed, indexedContentHash } from '../../pipeline/file-as-indexed.js';
+import { indexedContentHash } from '../../pipeline/file-as-indexed.js';
+import { assertLinkingFilesWritable } from '../../pipeline/linking-files.js';
+import { checkLinkingNodes, renameOf, type LinkingNodeIssues } from '../../pipeline/link-rewrite.js';
 import { PipelineError } from '../../pipeline/types.js';
 import type { PipelineResult } from '../../pipeline/types.js';
 import { readFileOrNull } from '../../pipeline/file-writer.js';
@@ -34,7 +35,8 @@ import { anchoredLinkName, linkAnchor, resolveWholeTarget } from '../../resolver
 import { titleFromFilename } from '../../parser/parse.js';
 import { cleanFieldValue } from '../../parser/frontmatter.js';
 import { holdsMap, linksInWritten, relinkedRawText, renderedRawText } from '../../parser/raw-field-texts.js';
-import { catalogIdentity, sameCatalogIdentity, shareCatalogs, type SharedCatalogs } from '../../pipeline/shared-catalogs.js';
+import type { ReferenceCatalog } from '../../resolver/relationship-policy.js';
+import { RunCatalogs } from '../../pipeline/shared-catalogs.js';
 
 /**
  * A pending filesystem mutation that should be reversed if the surrounding
@@ -124,6 +126,10 @@ function recordPreview(
  * Core rename logic: renames file on disk, updates DB, re-renders, and rewrites references.
  * Must be called inside a db.transaction().
  *
+ * Refused before anything moves when a node that links to this one can't be written (#1009):
+ * LinkingFilesError or LinkingNodesInvalidError, each naming all of them. A problem such a node
+ * already had doesn't refuse it; those come back as `linkingNodeIssues`.
+ *
  * Returns the rewritten referencing node IDs alongside the count so callers
  * can enqueue embedding refreshes AFTER the enclosing transaction commits
  * (a rename rewrites those nodes' fields/bodies, which are embedding inputs).
@@ -141,7 +147,9 @@ export function executeRename(
   expectedVersion?: number,
   preview?: RenamePreview,
   deferLinkRepair = false,
-): { refsUpdated: number; changedNodeIds: string[]; inboundDiagnostics: ReferenceDiagnostic[] } {
+  /** The catalogs of the run this rename is part of, such as a bulk move (#1065). */
+  catalogs = new RunCatalogs(db),
+): { refsUpdated: number; changedNodeIds: string[]; inboundDiagnostics: ReferenceDiagnostic[]; linkingNodeIssues: LinkingNodeIssues[] } {
   const oldTitle = node.title;
   const oldFilePath = node.file_path;
   // The stored title is the filename's, not the requested one (it may have
@@ -167,7 +175,11 @@ export function executeRename(
   }
 
   const beforeIdentity = readNodeResolutionIdentity(db, node.node_id);
-  const referenceChanges = planRenameReferenceChanges(db, node.node_id, oldTitle, newTitle, newFilePath);
+  catalogs.follow(node.node_id);
+  const referenceChanges = planRenameReferenceChanges(db, node.node_id, oldTitle, newTitle, newFilePath, catalogs.referenceCatalog);
+  // A preview's files are checked by its caller, which knows what earlier steps simulated.
+  if (!preview) assertReferenceFiles(db, vaultPath, node.node_id, oldTitle, referenceChanges);
+  const linkingNodeIssues = checkReferenceChanges(db, node.node_id, oldTitle, referenceChanges);
 
   // 1. Rename file on disk (tracked for filesystem rollback).
   if (!preview && newFilePath !== oldFilePath) {
@@ -192,6 +204,7 @@ export function executeRename(
   db.prepare('UPDATE nodes SET file_path = ?, title = ?, version = version + 1 WHERE id = ?').run(
     newFilePath, newTitle, node.node_id,
   );
+  catalogs.follow(node.node_id);
 
   // 3. Re-render the renamed node at new path
   const types = (db.prepare('SELECT schema_type FROM node_types WHERE node_id = ?')
@@ -204,7 +217,7 @@ export function executeRename(
   }
   const body = (db.prepare('SELECT body FROM nodes WHERE id = ?').get(node.node_id) as { body: string }).body;
 
-  const renamedResult = executeMutation(db, writeLock, vaultPath, {
+  const renamedResult = catalogs.write(node.node_id, shared => executeMutation(db, writeLock, vaultPath, {
     source: 'tool',
     node_id: node.node_id,
     file_path: newFilePath,
@@ -222,7 +235,8 @@ export function executeRename(
       previewContent: preview.contents?.get(node.node_id)
         ?? readFileOrNull(safeVaultPath(vaultPath, oldFilePath)) ?? undefined,
     } : {}),
-  }, syncLogger, undoContext, fsRollback);
+    ...shared,
+  }, syncLogger, undoContext, fsRollback));
   if (preview) recordPreview(preview, node.node_id, renamedResult);
   // A pure rename or move renders the moved file unchanged, a no-op write that records no
   // post-operation hash. Record the file's, so an undo sees a later edit of the file as a
@@ -244,22 +258,14 @@ export function executeRename(
     WHERE source_id = ? AND resolved_target_id IS NOT NULL AND ${TYPED_REFERENCE_EDGE_SQL}`);
   // Each write would otherwise build the catalogs it resolves and canonicalizes links
   // against from every node in the vault, so a rename cost its references times the
-  // vault's size (#575). A rewrite changes link targets only, so the rewrites share one
-  // set, built when first needed. A note whose stored title its filename does not give,
-  // which its write resets, builds its own, as before. After a rewrite that changed its
-  // note's path, title, types or aliases, the next rewrites start a new set.
-  let shared: SharedCatalogs | null = null;
+  // vault's size (#575).
   for (const change of referenceChanges) {
     const boundBefore = new Set((boundTypedKeys.all(change.nodeId) as Array<{ rel_type: string; target: string }>)
       .map(edge => JSON.stringify([edge.rel_type, edge.target])));
-    const identityBefore = catalogIdentity(db, change.nodeId);
-    const keepsName = identityBefore !== null
-      && identityBefore.file_path === change.filePath
-      && identityBefore.title === titleFromFilename(change.filePath);
-    if (keepsName) shared ??= shareCatalogs(db);
     try {
-      const result = executeMutation(db, writeLock, vaultPath, {
+      const result = catalogs.write(change.nodeId, shared => executeMutation(db, writeLock, vaultPath, {
         source: 'tool',
+        linkRewrite: true,
         node_id: change.nodeId,
         file_path: change.filePath,
         title: change.title,
@@ -267,9 +273,7 @@ export function executeRename(
         fields: change.fields,
         raw_field_texts: change.rawFieldTexts,
         body: change.body,
-        ...(keepsName && shared
-          ? { linkCanonicalizer: shared.linkCanonicalizer, referenceCatalog: shared.referenceCatalog, targetLookup: shared.targetLookup }
-          : {}),
+        ...shared,
         ...(preview ? {
           db_only: true,
           previewDiskContentHash: preview.diskHashes.get(change.nodeId),
@@ -282,7 +286,7 @@ export function executeRename(
           // assertRenameReferenceFilesPresent.
           expectedDiskContentHash: indexedContentHash(db, change.nodeId),
         }),
-      }, syncLogger, undoContext, fsRollback);
+      }, syncLogger, undoContext, fsRollback));
       if (preview) recordPreview(preview, change.nodeId, result);
       for (const diagnostic of result.referenceDiagnostics) {
         if (diagnostic.sourceId === change.nodeId
@@ -296,7 +300,6 @@ export function executeRename(
       }
       throw e;
     }
-    if (!keepsName || !sameCatalogIdentity(identityBefore, catalogIdentity(db, change.nodeId))) shared = null;
     refsUpdated++;
     changedNodeIds.push(change.nodeId);
   }
@@ -306,7 +309,7 @@ export function executeRename(
   const inboundDiagnostics = [
     ...renamedResult.referenceDiagnostics,
     ...rewrittenUnbound,
-    ...refreshTypedReferences(db, { kind: 'node', before: beforeIdentity, after: readNodeResolutionIdentity(db, node.node_id) }).unbound ?? [],
+    ...refreshTypedReferences(db, { kind: 'node', before: beforeIdentity, after: readNodeResolutionIdentity(db, node.node_id) }, catalogs.referenceCatalog).unbound ?? [],
   ].filter(diagnostic => diagnostic.sourceId !== node.node_id);
 
   // Links written to the new name before it existed (e.g. with the `:` the
@@ -318,17 +321,18 @@ export function executeRename(
       if (!changedNodeIds.includes(repairedId)) changedNodeIds.push(repairedId);
     }
   }
-  return { refsUpdated, changedNodeIds, inboundDiagnostics };
+  return { refsUpdated, changedNodeIds, inboundDiagnostics, linkingNodeIssues };
 }
 
 /**
  * Assert that every existing projection a live rename would actually rewrite
  * is still present, and is the file the Engine last read or wrote (#852): a
  * linking note saved since the watcher last read it refuses the rename, as it
- * refuses a merge. Dry-run batch creates have no projection yet, so callers
- * can exclude those composed nodes without weakening checks for existing ones;
- * `simulatedNodeIds` are the notes an earlier operation of the same preview
- * wrote in the database only, whose indexed hash is no longer the file's.
+ * refuses a merge. The refusal names every such note (#1009). Dry-run batch
+ * creates have no projection yet, so callers can exclude those composed nodes
+ * without weakening checks for existing ones; `simulatedNodeIds` are the notes
+ * an earlier operation of the same preview wrote in the database only, whose
+ * indexed hash is no longer the file's.
  */
 export function assertRenameReferenceFilesPresent(
   db: Database.Database,
@@ -340,17 +344,57 @@ export function assertRenameReferenceFilesPresent(
   newFilePath?: string,
   projectionPaths?: ReadonlyMap<string, string>,
   simulatedNodeIds?: { has(nodeId: string): boolean },
+  catalog?: () => ReferenceCatalog,
 ): void {
   const effectiveTitle = newFilePath === undefined ? newTitle : titleFromFilename(newFilePath);
-  const changes = planRenameReferenceChanges(db, nodeId, oldTitle, effectiveTitle, newFilePath);
-  for (const change of changes) {
-    if (excludedNodeIds.has(change.nodeId)) continue;
-    const filePath = projectionPaths?.get(change.nodeId) ?? (change.nodeId === nodeId
+  const changes = planRenameReferenceChanges(db, nodeId, oldTitle, effectiveTitle, newFilePath, catalog);
+  assertReferenceFiles(db, vaultPath, nodeId, oldTitle, changes, excludedNodeIds, projectionPaths, simulatedNodeIds);
+}
+
+function assertReferenceFiles(
+  db: Database.Database,
+  vaultPath: string,
+  nodeId: string,
+  oldTitle: string,
+  changes: readonly RenameReferenceChange[],
+  excludedNodeIds: ReadonlySet<string> = new Set(),
+  projectionPaths?: ReadonlyMap<string, string>,
+  simulatedNodeIds?: { has(nodeId: string): boolean },
+): void {
+  assertLinkingFilesWritable(db, vaultPath, renameOf(oldTitle), changes.filter(change => !excludedNodeIds.has(change.nodeId)).map(change => ({
+    nodeId: change.nodeId,
+    title: change.title,
+    filePath: projectionPaths?.get(change.nodeId) ?? (change.nodeId === nodeId
       ? (db.prepare('SELECT file_path FROM nodes WHERE id = ?').get(nodeId) as { file_path: string }).file_path
-      : change.filePath);
-    assertToolMutationFilePresent(db, vaultPath, { source: 'tool', node_id: change.nodeId, file_path: filePath });
-    if (!simulatedNodeIds?.has(change.nodeId)) assertFileAsIndexed(db, vaultPath, change.nodeId, filePath);
-  }
+      : change.filePath),
+    simulated: simulatedNodeIds?.has(change.nodeId) ?? false,
+  })));
+}
+
+/**
+ * Whether the nodes that link to a node can take its new name or path, asked without writing
+ * (#1009): a preview calls this, and `executeRename` asks the same before it moves anything.
+ * Throws LinkingNodesInvalidError naming every node that can't. Returns the nodes that can and
+ * already had problems of their own.
+ */
+export function checkRenameReferences(
+  db: Database.Database,
+  node: { node_id: string; title: string },
+  newFilePath: string,
+  catalog?: () => ReferenceCatalog,
+): LinkingNodeIssues[] {
+  return checkReferenceChanges(db, node.node_id, node.title,
+    planRenameReferenceChanges(db, node.node_id, node.title, titleFromFilename(newFilePath), newFilePath, catalog));
+}
+
+function checkReferenceChanges(
+  db: Database.Database,
+  nodeId: string,
+  oldTitle: string,
+  changes: readonly RenameReferenceChange[],
+): LinkingNodeIssues[] {
+  // The renamed node's own problems are reported by its own write.
+  return checkLinkingNodes(db, renameOf(oldTitle), changes).filter(found => found.node_id !== nodeId);
 }
 
 /**
@@ -366,13 +410,15 @@ function planRenameReferenceChanges(
   oldTitle: string,
   newTitle: string,
   newFilePath?: string,
+  /** The vault as it is now, which a run of renames or of previews shares (#1065). */
+  catalog?: () => ReferenceCatalog,
 ): RenameReferenceChange[] {
   if (readReferencePolicyVersion(db) !== 2) return planLegacyRenameReferenceChanges(db, nodeId, oldTitle, newTitle, newFilePath);
   const before = readNodeResolutionIdentity(db, nodeId);
   if (!before) return [];
   const next = { ...before, title: newTitle, file_path: newFilePath ?? before.file_path };
   const anchored: AnchoredRename = { oldKeys: candidateKeysForNode(before), newFilePath: next.file_path, collides: collidesInDb(db, nodeId) };
-  const typed = planTypedReferenceRename(db, nodeId, next);
+  const typed = planTypedReferenceRename(db, nodeId, next, catalog);
   // Keep ordinary body/unconstrained rewrites separate from typed occurrences.
   const ordinary = db.prepare(`SELECT source_id, target, rel_type, context FROM relationships
     WHERE resolved_target_id = ? AND source_id != ? AND NOT (${TYPED_REFERENCE_EDGE_SQL})`)
@@ -611,11 +657,19 @@ export interface AnchoredRename {
   collides(text: string): boolean;
 }
 
-/** `collides` from the database, read before the rename: another note named by the whole text. */
+/**
+ * `collides` from the database, read before the rename: another note named by the whole text.
+ * A text that names none is looked for among all notes, so each is asked about once.
+ */
 function collidesInDb(db: Database.Database, nodeId: string): (text: string) => boolean {
+  const asked = new Map<string, boolean>();
   return text => {
-    const hit = resolveWholeTarget(db, text);
-    return hit !== null && hit.id !== nodeId;
+    let collides = asked.get(text);
+    if (collides === undefined) {
+      const hit = resolveWholeTarget(db, text);
+      asked.set(text, collides = hit !== null && hit.id !== nodeId);
+    }
+    return collides;
   };
 }
 
@@ -664,16 +718,22 @@ export function rewriteBodyWikiLinks(
   /** Links to a heading or block in the renamed note keep their anchor (#613). */
   anchored?: AnchoredRename,
 ): string {
-  if (targets.length === 0) return body;
-  const targetSet = new Set(targets);
-  return rewriteBodyWikiLinksWith(body, ({ target, written, inTableCell }) => {
-    if (!targetSet.has(target)) return null;
+  const replacements = new Map<string, string>();
+  for (const target of targets) {
     const anchor = anchored ? anchorNamingKeys(target, anchored.oldKeys) : '';
     const name = anchor === '' ? target : anchoredLinkName(target)!;
     // A link written as the note's path names the note even where another note shares its
     // name, so it keeps the folder: a bare title there could bind to the other note.
     const renamedName = (paths ? movedPathTarget(name, paths.oldFilePath, paths.newFilePath) : null) ?? newTitle;
     const replacement = anchored ? withAnchor(renamedName, anchor, anchored) : renamedName;
+    if (replacement !== target) replacements.set(target, replacement);
+  }
+  // Most links to a moved node name it by its title, which a move keeps, so most bodies are
+  // spared the parse, by far the dearest part of a bulk move (#1065).
+  if (replacements.size === 0) return body;
+  return rewriteBodyWikiLinksWith(body, ({ target, written, inTableCell }) => {
+    const replacement = replacements.get(target);
+    if (replacement === undefined) return null;
     // A table cell's alias separator stays escaped.
     return written.alias !== null ? `[[${replacement}${inTableCell ? '\\|' : '|'}${written.alias}]]` : `[[${replacement}]]`;
   });

@@ -173,6 +173,8 @@ export interface CheckVerdict {
   source_says: 'fully' | 'says_less' | 'no';
   rests_on?: CheckPassage;
   details?: { quote: string; said_by?: string; standing?: 'settled' | 'planned' | 'view'; reach?: string };
+  /** The user wants the memory left as it is: that is their word on it. An Engine from before this drops it. */
+  turned_down?: true;
 }
 
 /** What a verdict did, or would do (the Engine's `check-pass.ts`). */
@@ -210,7 +212,7 @@ export interface QuestionForOwner {
 }
 
 /** `run`: the one that had made the change. */
-export interface UndoneCheck { memory_id: number; run: string | null; undone: boolean; content: string; why?: string }
+export interface UndoneCheck { memory_id: number; run: string | null; undone: boolean; content: string; why?: string; /** What the check had written in its place, where that still holds too. */ replacement_stays?: { memory_id: number; content: string } }
 
 /** A memory the subject model pass asks about (Engine `memory-subject-pass` list, #554). */
 export interface SubjectPassMemory {
@@ -1607,7 +1609,7 @@ export class Engine {
   }
 
   /** Takes back a run's changes, or what the check last did to the given memories. */
-  async undoMemoryChecks(what: { run: string; ids?: readonly number[] } | { ids: readonly number[] }, dryRun: boolean): Promise<UndoneCheck[]> {
+  async undoMemoryChecks(what: { run: string } | { run?: string; ids: readonly number[]; turned_down?: boolean }, dryRun: boolean): Promise<UndoneCheck[]> {
     return (await this.call<{ results?: UndoneCheck[] }>('memory-check-pass', { action: 'undo', ...what, dry_run: dryRun })).results ?? [];
   }
 
@@ -1673,7 +1675,7 @@ export class Engine {
     subject_of?: string;
     /** Only memories expired for one of these reasons, none live (#717). */
     expire_reasons?: readonly string[];
-    /** With `ids`: expired memories too. */
+    /** Expired memories too. */
     include_superseded?: boolean;
     limit?: number;
   }): Promise<{ memories: Memory[]; total: number | null }> {

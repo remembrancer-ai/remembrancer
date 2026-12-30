@@ -191,10 +191,14 @@ export function buildFilterClauses(
           whereParams.push(pattern, pattern);
         } else if (op === 'includes') {
           // Array membership: check if value_json (a JSON array) contains the given element
+          // A yes or no in the array is told by its JSON type: SQLite gives its value as 1 or 0,
+          // and cannot bind a JS boolean. json_each reads a single value as a list of one, so the
+          // array is asked for.
+          const yesOrNo = typeof value === 'boolean';
           whereClauses.push(
-            `EXISTS (SELECT 1 FROM json_each(${a}.value_json) WHERE json_each.value = ?)`
+            `(json_type(${a}.value_json) = 'array' AND EXISTS (SELECT 1 FROM json_each(${a}.value_json) WHERE ${yesOrNo ? 'json_each.type = ?' : "json_each.value = ? AND json_each.type NOT IN ('true', 'false')"}))`
           );
-          whereParams.push(value);
+          whereParams.push(yesOrNo ? String(value) : value);
         } else if (op === 'one_of') {
           if (!Array.isArray(value) || value.length === 0) {
             throw new Error('INVALID_PARAMS: one_of requires a non-empty array');

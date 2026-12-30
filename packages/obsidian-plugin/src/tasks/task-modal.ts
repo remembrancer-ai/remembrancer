@@ -2,11 +2,12 @@ import { parseYaml, type App, type TFile } from 'obsidian';
 import type { VaultSettings } from '@vault/settings-registry';
 import type { ViewVocabulary } from '@vault/viz-ui';
 import type { TaskSchema } from '../engine/task-schema.js';
-import { linkCandidates, type NoteCandidate } from './candidates.js';
-import { partsIn } from './day-time.js';
+import {
+  changedFields, formValuesFrom, givenFields, newTaskValues, partsIn, taskFormModel, type FormValues, type NoteCandidate, type TaskFormState,
+} from '@vault/client-core/form';
+import { linkCandidates } from './candidates.js';
 import { FormModal } from './form-modal.js';
-import { changedFields, formValuesFrom, givenFields, newTaskValues, taskFormModel, type FormValues } from './form-model.js';
-import type { TaskFormState } from './TaskForm.js';
+import { guessedValues, guessesFrom } from './open-node.js';
 import { splitNote, type TaskEdit, type TaskWriter } from './task-writer.js';
 
 /**
@@ -66,9 +67,14 @@ export class TaskModal extends FormModal {
   }
 
   protected override async read(): Promise<TaskFormState> {
-    if (this.input.mode === 'edit') return this.readNote(this.input.file);
+    const open = this.app.workspace.getActiveFile();
+    const guesses = guessesFrom(this.app, open, this.deps.typeKey(), this.schema.fields, [this.schema.type], this.note());
+    if (this.input.mode === 'edit') {
+      this.guesses = guesses;
+      return this.readNote(this.input.file);
+    }
     const parts = partsIn(this.deps.now?.() ?? new Date(), this.deps.vault().timeZone);
-    return { title: this.input.title ?? '', values: newTaskValues(this.schema, this.model, parts, this.input.preset), body: '' };
+    return { title: this.input.title ?? '', values: newTaskValues(this.schema, this.model, parts, { ...guessedValues(guesses), ...this.input.preset }), body: '' };
   }
 
   protected override search(target: string | null, text: string): NoteCandidate[] {

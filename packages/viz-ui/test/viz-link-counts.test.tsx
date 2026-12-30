@@ -14,6 +14,7 @@ import { VizTable } from '../src/VizTable.js';
 import { VizSettings } from '../src/VizSettings.js';
 import { VizToolbar, activeFilterCount, type VizToolbarQuery } from '../src/VizToolbar.js';
 import type { VizQueryVM } from '../src/use-viz-query.js';
+import { choose } from '../../chat-ui/test/choose.js';
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
@@ -151,7 +152,7 @@ describe('Filter: link-count rows', () => {
     openFilter(query);
     fireEvent.click(screen.getByRole('button', { name: /\+ filter/i }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'links in' }));
-    fireEvent.change(screen.getByLabelText('links in comparison'), { target: { value: 'lte' } });
+    choose(screen.getByLabelText('links in comparison'), 'lte');
     expect(query.vm.setStrip).toHaveBeenCalledWith(expect.objectContaining({ link_counts: { incoming: { op: 'lte', value: 1 } } }));
   });
 
@@ -160,7 +161,7 @@ describe('Filter: link-count rows', () => {
     openFilter(query);
     fireEvent.change(screen.getByLabelText('links out count'), { target: { value: '3' } });
     expect(query.vm.setStrip).toHaveBeenLastCalledWith(expect.objectContaining({ link_counts: { outgoing: { op: 'gte', value: 3 } } }));
-    fireEvent.change(screen.getByLabelText('links out comparison'), { target: { value: '' } });
+    choose(screen.getByLabelText('links out comparison'), '');
     expect(query.vm.setStrip).toHaveBeenLastCalledWith(expect.objectContaining({ link_counts: undefined }));
   });
 

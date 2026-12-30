@@ -9,6 +9,7 @@ import { sayTrouble, wrote } from '../lib/toasts.js';
 import { openNote, useVault } from '../lib/vault.js';
 import { Icon } from '../ui/icon.js';
 import { Button, Dialog, Loading, Menu, Pair, Pill, Quiet, Row, Section, Shown, Switch, Trouble } from '../ui/parts.js';
+import { Pick } from '../ui/pick.js';
 import { Setting } from './setting.js';
 import { inheritedModel, plain, type Overview } from './settings.js';
 
@@ -122,7 +123,8 @@ function Discover({ keys, onClose }: { keys: Record<string, boolean>; onClose: (
   return (
     <Dialog title="Find models" wide onClose={onClose}>
       <div className="wa-form">
-        <div className="wa-bar is-plain"><select className="wa-select" aria-label="Provider" value={provider} onChange={(event) => setProvider(event.target.value as ModelProvider)}>{MODEL_PROVIDERS.map((name) => <option key={name} value={name} disabled={!usable.includes(name)}>{PROVIDERS[name].label}{!usable.includes(name) && ' (no key)'}</option>)}</select>
+        <div className="wa-bar is-plain"><Pick<ModelProvider> label="Provider" value={provider} onChange={setProvider}
+          options={MODEL_PROVIDERS.map((name) => ({ value: name, label: `${PROVIDERS[name].label}${usable.includes(name) ? '' : ' (no key)'}`, disabled: !usable.includes(name) }))} />
           <input className="wa-input wa-spring" type="search" aria-label="Name" placeholder="Name or id" value={typed} onChange={(event) => setTyped(event.target.value)} />
           <label className="wa-check"><input type="checkbox" checked={vision} onChange={(event) => setVision(event.target.checked)} /><span>Reads images</span></label>
           {provider === 'fireworks' && <label className="wa-check" title="Some of these work right away"><input type="checkbox" checked={every} onChange={(event) => setEvery(event.target.checked)} /><span>Include models not marked ready</span></label>}</div>

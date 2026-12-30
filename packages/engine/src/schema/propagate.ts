@@ -20,11 +20,16 @@ import type { WriteLockManager } from '../sync/write-lock.js';
 import type { SyncLogger } from '../sync/sync-logger.js';
 import { loadNodeState, type LoadedNodeState } from '../pipeline/node-state.js';
 import type { ClaimDiffShape } from './claims.js';
+import { withValuesFixed, type NewChoices, type ValueFix } from './value-fixes.js';
 
 export interface PropagationOptions {
   fsRollback?: { push(undo: () => void): void };
   preview?: boolean;
   operation_id?: string;
+  /** What to do with stored values that aren't choices of their field (#1011). */
+  valueFixes?: readonly ValueFix[];
+  /** The choices the fixes added, as `addFixedChoices` gives them. */
+  newChoices?: NewChoices;
 }
 
 export interface PropagationResult {
@@ -32,6 +37,8 @@ export interface PropagationResult {
   nodes_rerendered: number;
   defaults_populated: number;
   fields_orphaned: number;
+  /** Stored values the fixes changed or removed; only when fixes were given. */
+  values_fixed?: number;
   /** IDs of nodes re-rendered through the pipeline (embedding refresh
    *  targets — the caller enqueues them after the transaction commits). */
   changed_node_ids: string[];
@@ -113,7 +120,7 @@ export function diffClaims(
  * Build a FileContext for date-token resolution of adoption defaults.
  * Falls back to { mtimeMs: now, createdAtMs: null } if the file is missing.
  */
-function buildFileContext(db: Database.Database, vaultPath: string, nodeId: string, filePath: string): FileContext {
+export function buildFileContext(db: Database.Database, vaultPath: string, nodeId: string, filePath: string): FileContext {
   const absPath = safeVaultPath(vaultPath, filePath);
   let mtimeMs = Date.now();
   try {
@@ -211,6 +218,8 @@ export function propagateSchemaChange(
   opts: PropagationOptions = {},
 ): PropagationResult {
   const preview = opts.preview === true;
+  const valueFixes = opts.valueFixes ?? [];
+  const newChoices: NewChoices = opts.newChoices ?? new Map();
   const orphanCounts = new Map<string, number>();
 
   const result: PropagationResult = {
@@ -218,12 +227,13 @@ export function propagateSchemaChange(
     nodes_rerendered: 0,
     defaults_populated: 0,
     fields_orphaned: 0,
+    ...(valueFixes.length > 0 ? { values_fixed: 0 } : {}),
     changed_node_ids: [],
     skipped_unread: [],
   };
   const renderChanged = diff.renderChanged ?? diff.changed;
 
-  if (diff.added.length === 0 && diff.removed.length === 0 && renderChanged.length === 0) {
+  if (diff.added.length === 0 && diff.removed.length === 0 && renderChanged.length === 0 && valueFixes.length === 0) {
     if (preview) {
       result.validation_groups = [];
       result.orphaned_field_names = [];
@@ -323,12 +333,16 @@ export function propagateSchemaChange(
         adoptionSources[field] = effectiveFields.get(field)?.default_source ?? 'global';
       }
 
+      const { state: proposed, fixed } = withValuesFixed(state, effectiveFields, valueFixes, newChoices);
+
       // Pipeline call — collect validation failures instead of re-throwing
       let pipelineResult: { node_id: string; file_path: string; file_written: boolean } | null = null;
       try {
         pipelineResult = rerenderNodeThroughPipeline(
-          db, writeLock, vaultPath, nodeId, adoptionDefaults, syncLogger, state,
+          db, writeLock, vaultPath, nodeId, adoptionDefaults, syncLogger, proposed,
           {
+            // The file's own text for a fixed value is replaced, never kept as typed (#501).
+            ...(fixed.length > 0 ? { touchedFields: fixed } : {}),
             dbOnly: preview, operation_id: opts.operation_id, fsRollback: fsUndos,
             // Checked again under the write lock: a save can land after the check above.
             ...(preview ? {} : { expectedDiskContentHash: indexedContentHash(db, nodeId) }),
@@ -343,12 +357,14 @@ export function propagateSchemaChange(
         }
         if (err instanceof PipelineError && err.validation) {
           for (const issue of err.validation.issues) {
+            // Never what stops this write (it re-renders a node as it is), so not a reason for the refusal.
+            if (issue.code === 'REQUIRED_MISSING') continue;
             perNodeIssues.push({
               node_id: nodeId,
               title: state.title,
               field: issue.field,
               code: issue.code,
-              value: state.currentFields[issue.field],
+              value: proposed.currentFields[issue.field],
             });
           }
           continue;
@@ -356,6 +372,7 @@ export function propagateSchemaChange(
         throw err;
       }
       if (!pipelineResult) continue;
+      if (fixed.length > 0) result.values_fixed = (result.values_fixed ?? 0) + fixed.length;
 
       // Post-mutation emission: field-defaulted (adoption)
       const now = Date.now();

@@ -2,18 +2,23 @@ import { Component, Suspense, useCallback, useEffect, useMemo, useState, type Fo
 import { forgetAnswers, useAction, useTool } from './lib/data.js';
 import { money } from './lib/format.js';
 import { onSignedOut, readSession, signIn, signOut, type Session } from './lib/http.js';
+import { usePhone } from './lib/phone.js';
 import { href, usePlace } from './lib/router.js';
 import { curator, engine, errorText } from './lib/server.js';
+import { keepSlim, readSlim, useSlimSidebar } from './lib/sidebar.js';
 import { applyTheme, readTheme, type Theme } from './lib/theme.js';
 import { dismiss, sayTrouble, useToasts } from './lib/toasts.js';
 import type { CuratorStatus, VaultStats } from './lib/types.js';
 import { VaultProvider } from './lib/vault.js';
-import { PAGES } from './pages/index.js';
+import { PAGES, type Page } from './pages/index.js';
 import { Icon, Mark } from './ui/icon.js';
 import { tabHref, useTabs } from './note/tabs.js';
 import { Frame } from './ui/head.js';
 import { Link } from './ui/link.js';
 import { Button, ButtonLink, Loading, Menu, Quiet, Trouble } from './ui/parts.js';
+import { ChipMenu } from './ui/chip-menu.js';
+import { ColumnFields } from './ui/column-fields.js';
+import { Commands } from './ui/commands.js';
 import { QuickOpen, QuickOpenButton } from './ui/quick-open.js';
 import { UndoDialog } from './ui/undo-dialog.js';
 
@@ -85,20 +90,31 @@ function Services({ session }: { session: Session }) {
 
 const THEME_ICONS = { system: 'sliders', light: 'sun', dark: 'moon' } as const;
 
-function Sidebar({ session, current, open, onClose, onFind, onSignOut }: { session: Session; current: string; open: boolean; onClose: () => void; onFind: () => void; onSignOut: () => void }) {
-  const [theme, setTheme] = useState<Theme>(readTheme);
+const THEMES = (['system', 'light', 'dark'] as const).map((id) => ({ id, label: `${id[0]!.toUpperCase()}${id.slice(1)} theme`, icon: THEME_ICONS[id] }));
+
+/** What the button in the sidebar and the command do, by whether it is collapsed now. */
+const slimLabel = (slim: boolean): string => (slim ? 'Keep the sidebar open' : 'Collapse the sidebar to icons');
+
+function Sidebar({ session, shown, current, theme, open, slim, onSlim, onTheme, onOpen, onFind, onAsk, onSignOut }: {
+  session: Session; shown: readonly Page[]; current: string; theme: Theme; open: boolean;
+  /** Collapsed to its icons while not in use. Null on a phone, where it is out of sight instead. */
+  slim: boolean | null; onSlim: (slim: boolean) => void;
+  onTheme: (theme: Theme) => void; onOpen: (open: boolean) => void; onFind: () => void; onAsk: (list: 'commands' | 'shortcuts') => void; onSignOut: () => void;
+}) {
   const { tabs, active } = useTabs();
-  const choose = (next: Theme): void => { applyTheme(next); setTheme(next); };
-  const shown = PAGES.filter((page) => !page.needsCurator || session.curator);
+  const { ref, show, events } = useSlimSidebar(slim === true, open, onOpen);
   const groups = [...new Set(shown.map((page) => page.group))];
   return (
-    <nav className={`wa-side${open ? ' is-open' : ''}`} aria-label="Main" onClick={(event) => { if ((event.target as Element).closest('a')) onClose(); }}>
-      <div className="wa-side-top"><Mark /><strong>Remembrancer</strong>
-        <Menu label="Appearance and sign-out" icon="more" align="right" items={[
-          ...(['system', 'light', 'dark'] as const).map((choice) => ({ label: `${choice[0]!.toUpperCase()}${choice.slice(1)} theme`, icon: THEME_ICONS[choice], checked: theme === choice, run: () => choose(choice) })),
+    <nav ref={ref} className={`wa-side${open ? ' is-open' : ''}`} aria-label="Main" {...events} onClick={(event) => { if ((event.target as Element).closest('a')) show(false); }}>
+      <div className="wa-side-top">{slim ? <button type="button" className="wa-side-mark" aria-label="Open the sidebar" aria-expanded={open} onClick={() => show(true)}><Mark /></button> : <Mark />}<strong>Remembrancer</strong>
+        {slim !== null && <Button icon="sidebar" label={slimLabel(slim)} onClick={() => onSlim(!slim)} />}
+        <Menu label="Commands, appearance and sign-out" icon="more" align="right" items={[
+          { label: 'All commands', icon: 'list', run: () => onAsk('commands') },
+          { label: 'Keyboard shortcuts', icon: 'properties', run: () => onAsk('shortcuts') },
+          ...THEMES.map(({ id, label, icon }) => ({ label, icon, checked: theme === id, run: () => onTheme(id) })),
           { label: 'Sign out', icon: 'out' as const, run: onSignOut },
         ]} /></div>
-      <QuickOpenButton onClick={onFind} />
+      <QuickOpenButton onClick={() => { if (slim) show(false); onFind(); }} />
       <div className="wa-side-pages">
         {groups.map((group) => (
           <div key={group} className="wa-side-group" role="group" aria-label={group}><span>{group}</span>
@@ -116,6 +132,13 @@ function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void
   const place = usePlace();
   const [menuOpen, setMenuOpen] = useState(false);
   const [finding, setFinding] = useState(false);
+  const [asked, setAsked] = useState<'commands' | 'shortcuts' | null>(null);
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  const [collapsed, setCollapsed] = useState(readSlim);
+  const slim = usePhone() ? null : collapsed;
+  const collapse = (next: boolean): void => { keepSlim(next); setCollapsed(next); setMenuOpen(false); };
+  const choose = (next: Theme): void => { applyTheme(next); setTheme(next); };
+  const pages = useMemo(() => PAGES.filter((page) => !page.needsCurator || session.curator), [session.curator]);
   const find = useCallback(() => setFinding(true), []);
   const toggleMenu = useCallback(() => setMenuOpen((shown) => !shown), []);
   const frame = useMemo(() => ({ menuOpen, toggleMenu, find }), [menuOpen, toggleMenu, find]);
@@ -124,20 +147,23 @@ function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void
   const View = page?.view;
   return (
     <VaultProvider session={session}>
-      <div className="wa-shell">
+      <div className={`wa-shell${slim ? ' is-slim' : ''}`}>
         <a className="wa-skip" href="#main">Skip to the page</a>
         {/* A phone's way to the menu while the page has no bar of its own: it is being read, or can't be shown. */}
         <div className="wa-topbar"><Button icon="menu" label="Menu" aria-expanded={menuOpen} onClick={toggleMenu} /><strong>{page?.label ?? 'Remembrancer'}</strong></div>
-        <Sidebar session={session} current={page?.path ?? '-'} open={menuOpen} onClose={() => setMenuOpen(false)} onFind={find} onSignOut={onSignOut} />
+        <Sidebar session={session} shown={pages} current={page?.path ?? '-'} theme={theme} open={menuOpen} slim={slim} onSlim={collapse} onTheme={choose} onOpen={setMenuOpen} onFind={find} onAsk={(list) => { setMenuOpen(false); setAsked(list); }} onSignOut={onSignOut} />
         {menuOpen && <div className="wa-scrim" onClick={() => setMenuOpen(false)} />}
         <main className="wa-main" id="main" tabIndex={-1}><Frame.Provider value={frame}>
           <PageBoundary key={page?.path ?? '-'}>
             <Suspense fallback={<div className="wa-page"><Loading>Opening…</Loading></div>}>
-              {View ? <View /> : <div className="wa-page"><Quiet>There is no page at this address.</Quiet><ButtonLink to={href('')} icon="home">Home</ButtonLink></div>}
+              {View ? <ColumnFields><View /></ColumnFields> : <div className="wa-page"><Quiet>There is no page at this address.</Quiet><ButtonLink to={href('')} icon="home">Home</ButtonLink></div>}
             </Suspense>
           </PageBoundary>
         </Frame.Provider></main>
-        <QuickOpen open={finding} onOpen={find} onClose={() => setFinding(false)} onGo={() => { setFinding(false); setMenuOpen(false); }} />
+        <Commands pages={pages} onFind={find} asked={asked} onAsked={setAsked}
+          more={[...(slim === null ? [] : [{ label: slimLabel(slim), icon: 'sidebar' as const, run: () => collapse(!slim) }]), ...THEMES.map(({ id, label, icon }) => ({ label, icon, run: () => choose(id) })), { label: 'Sign out', icon: 'out', run: onSignOut }]} />
+        <QuickOpen open={finding} onClose={() => setFinding(false)} onGo={() => { setFinding(false); setMenuOpen(false); }} />
+        <ChipMenu />
         <Toasts />
         <UndoDialog />
       </div>

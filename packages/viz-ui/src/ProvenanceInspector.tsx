@@ -41,7 +41,7 @@ export type ProvenanceInspectorProps = {
   findWiki?: FindWiki;
   /** The wiki's status, and pausing or resuming it (#545). Without it, the panel shows no wiki controls. */
   wikiApi?: WikiControlApi;
-  /** Changed by the host to read the wiki's Curator status again, as after a rebuild dialog closes. */
+  /** Changed by the host to read the page, its wiki and its dossier again, as after a rebuild dialog closes. */
   statusKey?: number;
   /** Offered on a note that isn't part of a wiki, when the host can start one from it. */
   onCreateProjectWiki?: () => void;
@@ -600,17 +600,21 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
     wiki,
     wikiKey + (props.statusKey ?? 0),
     state.reloadWiki,
+    // A build the panel saw running has ended: read the page again, for its new build and the home's status.
+    () => state.refresh(),
   );
   // Read only when the home says behind: what moved since the last build (#781).
   const wikiChanges = useWikiChanges(props.wikiApi ? wiki : null, wikiKey + (props.statusKey ?? 0));
   const dossier = state.dossier;
   // A build the panel saw running has ended: read the note again, so a first build's new page shows.
   const dossierLive = useDossierStatus(props.dossierApi, dossier, wikiKey + (props.statusKey ?? 0), () => state.refresh());
-  // A dossier dialog closing (the host changes statusKey) may have written a new build: read it all again.
-  const showsDossier = useRef(false);
-  showsDossier.current = !!dossier;
+  // A dialog closing, or a page rebuild ending (the host changes statusKey), may have left a new build: read
+  // it all again. The key a panel opens with asks for nothing, since it reads everything then anyway.
+  const readKey = useRef(props.statusKey);
   useEffect(() => {
-    if (props.statusKey && showsDossier.current) state.refresh();
+    if (readKey.current === props.statusKey) return;
+    readKey.current = props.statusKey;
+    state.refresh();
     // Only a change of key matters; the hook object is new on every render.
   }, [props.statusKey]);
 
@@ -1030,6 +1034,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
   return (
     <section className="vp-inspector" aria-label="Wiki panel" ref={rootRef}>
       <div className="vp-nav" role="toolbar" aria-label="Wiki panel actions">
+        <h3 className="vp-name">Wiki</h3>
         {props.onTogglePin && (
           <button
             className="vp-icon-button"

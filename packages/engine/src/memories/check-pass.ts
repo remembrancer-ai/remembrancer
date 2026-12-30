@@ -3,15 +3,16 @@ import { calendarDate, wikiTimeZone } from '../wiki/today.js';
 import { carryAttention, dueOf, markChecked, markDue } from './attention.js';
 import { chatStillSays, latestOf, noteStillSays, type CheckRead, type PassageRef } from './check-packets.js';
 import { keepsNames, standsFor } from './for-question.js';
-import { isRuledOut, openQuestionOf, ownerWordOf, statementOf, type OpenQuestion } from './owner-word.js';
+import { isRuledOut, openQuestionOf, ownerWord, ownerWordOf, statementOf, type OpenQuestion, type OwnerAct } from './owner-word.js';
 import { askOwner } from './questions.js';
 import {
   datedByNote, endMemoryRow, endNoEarlierThanStart, expireMemoryRow, floatsToBytes, getMemoryRow, insertMemoryRow, insertMemoryVector, isRealDay, MEMORY_MAY_REPEAT,
-  memoryRecency, newerThanWord, recordMemoryHistory, sameScopeBucket, toMemory, versionMemory, withStatedTime, withUntil,
+  memoryRecency, newerThanWord, recordMemoryHistory, restateMemory, sameScopeBucket, toMemory, versionMemory, withStatedTime, withUntil,
 } from './service.js';
 import { addSource, carrySources, drawnFromSql, evidenceOf, keepReadVersions, sourcesOf, sourcesRead } from './sources.js';
 import { SubjectGuard } from './subject-guard.js';
 import { carrySubjects } from './subjects.js';
+import { keepTidying, sameButTidied, TIDYING } from './tidy.js';
 import type { MemoryRow } from './types.js';
 
 /**
@@ -29,9 +30,12 @@ import type { MemoryRow } from './types.js';
  *   note's from then on: its day, and its main source.
  * - What the check could not settle stays as it is. When it matters, the owner is asked. A question
  *   the notes answer since is closed, which is a change like any other (`answered`).
+ * - A change the user turned down, before it was made or after, makes the memory their word as it stands
+ *   (owner, 2026-12-27): without that the next night proposed it again. Not so a whole run taken back,
+ *   which says nothing about each of its memories.
  *
  * Every change is one row in `memory_history` (`checked`), which `undoChecks` reads: no table of its
- * own. A memory changed again since is left alone by both.
+ * own. A memory changed again since is left alone by both, but tidying (`tidy.ts`) is no such change to an undo.
  */
 
 export const VERDICTS = ['stands', 'ended', 'never_right', 'part_changed', 'same_as', 'cannot_tell'] as const;
@@ -55,6 +59,8 @@ export interface CheckVerdict {
   rests_on?: PassageRef | undefined;
   /** What its source says, checked against the source by the caller: kept with a memory that has none. */
   details?: { quote: string; said_by?: string | undefined; standing?: 'settled' | 'planned' | 'view' | undefined; reach?: string | undefined } | undefined;
+  /** The user was shown a change to this memory and wants it left as it is, whatever the verdict. */
+  turned_down?: true | undefined;
 }
 
 export const CHECK_OUTCOMES = ['stands', 'answered', 'reworded', 'corrected', 'changed', 'ended', 'repeat', 'removed', 'asked', 'unclear', 'skipped'] as const;
@@ -100,6 +106,10 @@ type Plan =
   | { do: 'repeat'; of: MemoryRow }
   | { do: 'remove'; reason: string; by?: MemoryRow }
   | { do: 'ask'; says: string; ask?: string };
+
+/** Where the user turned a change down, as their word on the memory keeps it. */
+const TURNED_DOWN_VIA = 'memory check';
+const turnedDown = (db: Database.Database, id: number, act: OwnerAct, now: string): void => restateMemory(db, id, ownerWord(act, { via: TURNED_DOWN_VIA }, now), now);
 
 const nothing = (outcome: 'stands' | 'unclear' | 'skipped', why?: string): Plan => ({ do: 'nothing', outcome, ...(why !== undefined ? { why } : {}) });
 const oneLine = (text: string | undefined): string => text?.trim().replace(/\s+/g, ' ') ?? '';
@@ -267,6 +277,11 @@ export async function applyChecks(
     const made = opts.dryRun ? undefined : madeBefore(db, run, verdict);
     if (made) { results.push({ ...base, ...made }); continue; }
     try {
+      if (verdict.turned_down) {
+        const leave = (): Omit<CheckResult, keyof typeof base> => leaveAsItIs(db, verdict, opts.now ?? new Date().toISOString());
+        results.push({ ...base, ...(opts.dryRun ? rehearse(db, leave) : db.transaction(leave)()) });
+        continue;
+      }
       const plan = planFor(db, seen, verdict, deps, guard, today);
       // What the sentence says now, for a new version or for what replaced it.
       const text = plan.do === 'reword' ? plan.text : plan.do === 'end' && verdict.rests_on?.from === 'newer' && newWording(seen!, verdict).length <= MOST_CHARS ? newWording(seen!, verdict) : '';
@@ -461,6 +476,19 @@ function carryOut(db: Database.Database, memory: MemoryRow | undefined, plan: Pl
   }
 }
 
+/** The user turned the change down. Sent again, or settled by them since, there is nothing more to do. */
+function leaveAsItIs(db: Database.Database, { memory_id: id, read }: CheckVerdict, now: string): { outcome: 'stands' | 'skipped'; why?: string } {
+  const memory = getMemoryRow(db, id);
+  if (!memory || memory.expired_at !== null) return { outcome: 'skipped', why: 'no longer live' };
+  if (memory.invalid_at !== null) return { outcome: 'skipped', why: 'already over' };
+  if (!ownerWordOf(memory)) {
+    if (memory.updated_at !== read.updated_at) return { outcome: 'skipped', why: 'changed since it was read' };
+    turnedDown(db, id, 'confirmed', now);
+  }
+  markChecked(db, id, 'stands', now, read.marks);
+  return { outcome: 'stands' };
+}
+
 /** Keep what the source says in its own words, for a memory from before notes were read with quotes. */
 function keepWords(db: Database.Database, memory: MemoryRow, { details }: CheckVerdict, now: string): void {
   const [source, more] = details ? sourcesOf(db, memory) : [];
@@ -527,7 +555,7 @@ function giving(db: Database.Database, to: number, act: () => void): Gift {
  * so the gift passes to it whole and goes with that one's undo. A memory changed in any other way since
  * keeps what it was given: a further source or subject does little harm, and one too few would.
  */
-function takeBack(db: Database.Database, gift: Gift, change: CheckedRow, giver: number): void {
+function takeBack(db: Database.Database, gift: Gift, change: CheckedRow, giver: number, now: string): void {
   const memory = getMemoryRow(db, gift.to);
   if (!memory) return;
   const ids = { to: gift.to, giver, change: change.id };
@@ -547,7 +575,16 @@ function takeBack(db: Database.Database, gift: Gift, change: CheckedRow, giver: 
   }
   const merged = db.prepare('SELECT 1 FROM memories WHERE superseded_by = @to AND id <> @giver AND expired_at > @at AND expire_reason <> @undone')
     .get({ to: gift.to, giver, at: change.changed_at, undone: UNDONE });
-  if (memory.updated_at !== gift.left || merged) return;
+  if (!sameButTidied(db, memory, gift.left)) {
+    // A later check changed it. Undone too, that one puts the memory back as it was before the gift, not
+    // as the gift left it, or the change that made the memory could never be told unchanged again (#938).
+    // So does tidying between the two.
+    db.prepare(`UPDATE memory_history SET previous_json = json_set(previous_json, '$.was', @was)
+      WHERE id > @change AND (change = 'checked' OR reason IN (${TIDYING})) AND json_extract(previous_json, '$.was') = @left
+        AND COALESCE(json_extract(previous_json, '$.replaces'), memory_id) = @to`).run({ was: gift.was, left: gift.left, change: change.id, to: gift.to });
+    return;
+  }
+  if (merged) return;
   // A check of it since moves the version of a source, a new reading its words.
   for (const { source_key, quote } of gift.sources) db.prepare('DELETE FROM memory_sources WHERE memory_id = ? AND source_key = ? AND quote IS ?').run(gift.to, source_key, quote);
   for (const { name_key, node_id, before } of gift.subjects) {
@@ -561,6 +598,7 @@ function takeBack(db: Database.Database, gift: Gift, change: CheckedRow, giver: 
   }
   // As it was before, it can be told unchanged by an earlier change's undo.
   db.prepare('UPDATE memories SET updated_at = ? WHERE id = ?').run(gift.was, gift.to);
+  keepTidying(db, gift.to, { from: gift.to, since: change.id, now });
 }
 
 /** The open questions about other memories that name this one: when it goes, they close or follow it. */
@@ -594,22 +632,31 @@ export function endPast(db: Database.Database, run: string, opts: { dryRun?: boo
 }
 
 /** `run`: the one that had made the change. */
-export interface UndoneCheck { memory_id: number; run: string | null; undone: boolean; content: string; why?: string }
+export interface UndoneCheck {
+  memory_id: number;
+  run: string | null;
+  undone: boolean;
+  content: string;
+  why?: string;
+  /** What the check had written in this one's place when it ended it, where that still stands: something else changed or uses it since, so both read as true now. */
+  replacement_stays?: { memory_id: number; content: string };
+}
 
 interface CheckedRow { id: number; memory_id: number; changed_at: string; previous_json: string }
 
 /**
  * Take back what the check did: a whole run, or the last change of single memories by the id they had
  * or have. The memory returns as it was, and so does what others were given or asked because of it.
- * One that was changed again since is left, and says so. It is not checked again for a while, unless
- * something newer raises it. Sent again it tells what it undid the first time, since the answer may have
- * been lost, and undoes nothing more: a change before a memory's last one goes back with its run. That it
- * holds becomes the owner's word only when they say so (`expire-memory` `reactivate`, or `update-memory`,
- * with their words).
+ * One that was changed again since, by anything but tidying, is left, and says so. It is not checked again
+ * for a while, unless something newer raises it. Sent again it tells what it undid the first time, since the answer may have
+ * been lost, and undoes nothing more: a change before a memory's last one goes back with its run.
+ *
+ * `turnedDown`: the user named these because the change was wrong, so each memory that is back is their
+ * word from then on. A question taken back is not: that they don't want it asked settles nothing.
  */
 export function undoChecks(
   db: Database.Database, { run, memoryIds }: { run?: string | undefined; memoryIds?: readonly number[] | undefined },
-  opts: { dryRun?: boolean | undefined; now?: string; ruledOut?: (memory: MemoryRow) => boolean } = {},
+  opts: { dryRun?: boolean | undefined; now?: string; turnedDown?: boolean | undefined; ruledOut?: (memory: MemoryRow) => boolean } = {},
 ): UndoneCheck[] {
   const now = opts.now ?? new Date().toISOString();
   const named = "SELECT value FROM json_each(@ids)";
@@ -624,7 +671,20 @@ export function undoChecks(
     if (!before) return undoOne(db, row, now, opts.ruledOut);
     return { ...before, run: (JSON.parse(row.previous_json) as Kept).run ?? null, undone: !opts.dryRun, ...(opts.dryRun ? { why: 'taken back already: what the check did before that goes back with its run' } : {}) };
   };
-  return opts.dryRun ? rehearse(db, () => rows.map(act)) : rows.map((row) => db.transaction(() => act(row))());
+  // Told once all are back: the undo of a later row may be what lets a replacement go.
+  const told = (all: UndoneCheck[]): UndoneCheck[] => all.map((one, i) => ({ ...one, ...(one.undone ? replacementStays(db, rows[i]!, one.memory_id) : {}) }));
+  if (opts.dryRun) return rehearse(db, () => told(rows.map(act)));
+  if (!opts.turnedDown) return told(rows.map((row) => db.transaction(() => act(row))()));
+  return db.transaction(() => {
+    const all = told(rows.map(act));
+    // Once all are back: of two changes to one memory, the word on the first would hold up the second.
+    const wordings = all.filter(({ undone }, i) => undone && !['asked', 'answered'].includes((JSON.parse(rows[i]!.previous_json) as Kept).outcome));
+    for (const id of new Set(wordings.map(({ memory_id }) => memory_id))) {
+      const memory = getMemoryRow(db, id);
+      if (memory && memory.expired_at === null && memory.invalid_at === null && !ownerWordOf(memory)) turnedDown(db, id, 'brought_back', now);
+    }
+    return all;
+  })();
 }
 
 function undoOne(db: Database.Database, row: CheckedRow, now: string, ruledOut?: (memory: MemoryRow) => boolean): UndoneCheck {
@@ -652,13 +712,13 @@ function undoOne(db: Database.Database, row: CheckedRow, now: string, ruledOut?:
     return { memory_id: memory.id, run, undone: true, content: memory.content };
   }
 
-  if (memory.updated_at !== row.changed_at) return left(changed);
+  if (!sameButTidied(db, memory, row.changed_at)) return left(changed);
   // The version it replaced is as the check left it: the owner may have ruled on that one since.
   if (kept.replaces !== undefined && (restored.updated_at !== row.changed_at || restored.expired_at === null || restored.superseded_by !== memory.id || isRuledOut(restored))) return left(changed);
   if (noteGone(db, restored)) return left('its note was deleted since');
   if (ruledOut?.(restored)) return left("the user has ruled out what it says: only their word brings it back (expire-memory reactivate, with owner_words)");
 
-  if (kept.gave) takeBack(db, kept.gave, row, restored.id);
+  if (kept.gave) takeBack(db, kept.gave, row, restored.id, now);
   if (kept.replaces !== undefined) {
     expireMemoryRow(db, memory.id, { reason: UNDONE, supersededBy: restored.id, now, sameFact: kept.outcome === 'reworded' });
     carryAttention(db, memory.id, restored.id);
@@ -676,6 +736,7 @@ function undoOne(db: Database.Database, row: CheckedRow, now: string, ruledOut?:
   }
   if (kept.outcome === 'ended') retireReplacement(db, memory.superseded_by, restored.id, now);
   recordMemoryHistory(db, restored.id, 'reactivated', 'the check was undone', { ...undid, ...(kept.run !== undefined ? { run: kept.run } : {}) }, now);
+  keepTidying(db, restored.id, { from: memory.id, since: row.id, now });
   markChecked(db, restored.id, 'undone', now, kept.marks ?? 0);
   return { memory_id: restored.id, run, undone: true, content: restored.content };
 }
@@ -692,12 +753,19 @@ function noteGone(db: Database.Database, memory: MemoryRow): boolean {
 /** What the check wrote as the replacement goes when nothing it replaced is over any more, unless someone has touched it since. */
 function retireReplacement(db: Database.Database, id: number | null, by: number, now: string): void {
   const wrote = id === null ? undefined : getMemoryRow(db, id);
-  if (!wrote || wrote.expired_at !== null || wrote.invalid_at !== null || wrote.updated_at !== wrote.created_at || ownerWordOf(wrote)) return;
+  if (!wrote || wrote.expired_at !== null || wrote.invalid_at !== null || !sameButTidied(db, wrote, wrote.created_at) || ownerWordOf(wrote)) return;
   // What the check passed on is taken back by now: that it still always shows was someone's choice since (Codex, #924).
   if (wrote.always_show) return;
   if (!db.prepare("SELECT 1 FROM memory_history WHERE change = 'checked' AND json_extract(previous_json, '$.wrote') = ?").get(wrote.id)) return;
   if (db.prepare('SELECT 1 FROM memories WHERE superseded_by = ? AND expired_at IS NULL').get(wrote.id)) return;
   expireMemoryRow(db, wrote.id, { reason: UNDONE, supersededBy: by, now });
+}
+
+/** The replacement an ended memory got from the check, or what became of it, when it still holds beside the one that is back. */
+function replacementStays(db: Database.Database, row: CheckedRow, back: number): Pick<UndoneCheck, 'replacement_stays'> {
+  const { outcome, wrote } = JSON.parse(row.previous_json) as Kept;
+  const now = outcome === 'ended' && wrote !== undefined ? latestOf(db, wrote) : undefined;
+  return now && now.invalid_at === null && now.id !== back ? { replacement_stays: { memory_id: now.id, content: now.content } } : {};
 }
 
 /** A memory is erased for good: what the checks and questions of others hold of its text goes too. */

@@ -158,6 +158,8 @@ export function findFilenameUnresolvableLinks(db: Database.Database): FilenameUn
   return [...groups.values()].sort((a, b) => b.edge_count - a.edge_count);
 }
 
+const countRef = (refs: Map<string, number>, ref: string): void => { refs.set(ref, (refs.get(ref) ?? 0) + 1); };
+
 export interface LinkTargetNode {
   id: string;
   file_path: string;
@@ -187,7 +189,7 @@ export interface LinkTargetNode {
  */
 export class LinkCanonicalizer {
   private nodeRows: LinkTargetNode[] | null = null;
-  private filenameRefs: Set<string> | null = null;
+  private filenameRefs: Map<string, number> | null = null;
   private candidates: Map<string, LinkTargetNode[]> | null = null;
   private holders: Map<string, Set<string>> | null = null;
 
@@ -241,13 +243,26 @@ export class LinkCanonicalizer {
     return holders?.size === 1 && holders.has(node.id) ? name : node.file_path;
   }
 
-  /** Every string a filename-based reader resolves: paths and basenames. */
-  private loadFilenameRefs(): Set<string> {
+  /** Brings the catalog up to date with a node in another folder, whose name is as it was. */
+  follow(node: { id: string; file_path: string }): void {
+    const row = this.nodeRows?.find(held => held.id === node.id);
+    if (row === undefined || row.file_path === node.file_path) return;
+    if (this.filenameRefs) {
+      const path = fold(stripMd(row.file_path)), left = this.filenameRefs.get(path)! - 1;
+      if (left === 0) this.filenameRefs.delete(path);
+      else this.filenameRefs.set(path, left);
+      countRef(this.filenameRefs, fold(stripMd(node.file_path)));
+    }
+    row.file_path = node.file_path;
+  }
+
+  /** Every string a filename-based reader resolves, paths and basenames, with how many nodes give it. */
+  private loadFilenameRefs(): ReadonlyMap<string, number> {
     if (this.filenameRefs) return this.filenameRefs;
-    const refs = new Set<string>();
+    const refs = new Map<string, number>();
     for (const node of this.nodes()) {
-      refs.add(fold(stripMd(node.file_path)));
-      refs.add(fold(basename(node.file_path, '.md')));
+      countRef(refs, fold(stripMd(node.file_path)));
+      countRef(refs, fold(basename(node.file_path, '.md')));
     }
     this.filenameRefs = refs;
     return refs;

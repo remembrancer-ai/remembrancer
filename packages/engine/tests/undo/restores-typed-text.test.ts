@@ -117,6 +117,27 @@ describe('undo of a write that replaced typed text', () => {
     expect(storedDate(other)).toBeNull();
   });
 
+  it('puts it back when the write emptied the field, which held no value before or after', async () => {
+    const id = typed(KICKOFF, WITH_TBD);
+    const result = await call('update-node', { node_id: id, set_fields: { date: null } });
+    expect(result.ok).toBe(true);
+    expect(file(KICKOFF)).not.toContain('date:');
+    await undo(result.data.operation_id);
+    expect(file(KICKOFF)).toBe(WITH_TBD);
+    expect(storedDate(id)).toBeNull();
+    expect(indexedHash(id)).toBe(sha256(file(KICKOFF)));
+  });
+
+  it('leaves out a line someone removed since, when the undo is of a write to another field', async () => {
+    const id = typed(KICKOFF, WITH_TBD);
+    const result = await call('update-node', { node_id: id, set_fields: { size: 4 } });
+    typed(KICKOFF, file(KICKOFF).replace(/^date:.*\n/m, ''));
+    const undone = await call('undo-operations', { operation_ids: [result.data.operation_id], dry_run: false });
+    // The note changed since, so the undo asks first and changes nothing.
+    expect(undone.data.total_conflicts).toBe(1);
+    expect(file(KICKOFF)).not.toContain('date:');
+  });
+
   it('leaves a field the write did not change as it was, as before', async () => {
     const id = typed(KICKOFF, WITH_TBD);
     const written = await call('update-node', { node_id: id, set_fields: { size: 4 } });

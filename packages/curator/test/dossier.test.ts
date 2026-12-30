@@ -1746,13 +1746,37 @@ describe('dossier web search: who is searched for, and with what (#745)', () => 
         who: 'Dana Whitfield at Northwind Traders' });
   });
 
-  it('never searches for a person their note links to no company, and says why', () => {
+  it('never searches for a person by the name alone, and says why', () => {
     const plan = dossierWebPlan({ vault }, person({}), true);
     expect(plan).toMatchObject({ wanted: true, on: false, query: null });
-    expect(plan.reason).toMatch(/only with the company their note links them to/);
+    expect(plan.reason).toMatch(/needs one more detail.*a company in company, or a job or a city/);
     expect(dossierWebPlan({ vault: { ...vault, companyField: null } }, person({ company: { value: '[[Northwind]]' } }), true).reason)
-      .toMatch(/vault map names no company field/);
+      .toMatch(/this name: a job or a city in dossier_web_detail/);
+    // A detail that says no more than the name, or nothing at all, is none (#991).
+    for (const detail of ['Whitfield', 'the Dana', 'D.', 'of in at', ' ']) {
+      expect(dossierWebPlan({ vault }, person({ aliases: { value: ['D Whit'] } }), true, detail)).toMatchObject({ on: false, query: null, needsDetail: true });
+    }
     expect(dossierWebPlan({ vault }, person({ company: { value: '[[Northwind]]' } }), false)).toMatchObject({ wanted: false, on: false, reason: null });
+  });
+
+  it('searches for a person with no company by the detail the note keeps, or the call gives (#991)', () => {
+    const kept = person({ dossier_web_detail: { value: 'a  cellist in [[Places/Lisbon|Lisbon]]' } });
+    expect(dossierWebPlan({ vault }, kept, true)).toMatchObject({ on: true, needsDetail: true, detail: 'a cellist in Lisbon',
+      detailWords: ['cellist', 'lisbon'], query: 'Dana Whitfield a cellist in Lisbon', who: 'Dana Whitfield (a cellist in Lisbon)', companies: [] });
+    expect(dossierWebPlan({ vault }, kept, true, 'Fabrikam, Inc.')).toMatchObject({ on: true, detail: 'Fabrikam, Inc.', detailWords: ['fabrikam'] });
+    expect(dossierWebPlan({ vault }, kept, true, '')).toMatchObject({ on: false, detail: null });
+    // A company comes first, and nobody else needs a detail.
+    expect(dossierWebPlan({ vault }, person({ company: { value: '[[Northwind]]' }, dossier_web_detail: { value: 'cellist' } }), true))
+      .toMatchObject({ on: true, needsDetail: false, detail: null, detailWords: [], query: 'Dana Whitfield Northwind' });
+    expect(dossierWebPlan({ vault }, { title: 'Northwind', kind: 'company', node: { id: 'nw', fields: { dossier_web_detail: { value: 'tea' } } } as never }, true))
+      .toMatchObject({ on: true, needsDetail: false, detail: null, query: 'Northwind' });
+  });
+
+  it('keeps a page about a person with a detail only when it holds the name and each word of it (#991)', () => {
+    const about = (text: string) => aboutSubject(text, ['Dana Whitfield'], [], false, ['cellist', 'lisbon']);
+    expect(about('Dana Whitfield is a cellist from Lisbon.')).toBe(true);
+    expect(about('Dana Whitfield, a painter in Lisbon')).toBe(false);
+    expect(about('A cellist in Lisbon')).toBe(false);
   });
 
   it('adds the web section once, also when the dossierSections setting already names it', () => {
@@ -2012,9 +2036,12 @@ describe('build-dossier with web search (#745)', () => {
     const f = setup({ fields: {} });
     const result = await f.call({ node_id: 'dana', web: true });
     expect(result.web).toMatchObject({ searches: false, would_set: 'on', can_search: false });
-    expect(result.web.why_not).toMatch(/names none in company/);
+    expect(result.web.why_not).toBe('A web search for "Dana Whitfield" needs one more detail, so it doesn\'t find someone else with this name: a company in company, or a job or a city in dossier_web_detail.');
+    expect(result.web).toMatchObject({ needs_detail: true });
+    // The dialog asks for the detail, so it has the cost with the search already (#991).
+    expect(result.web.with_web.worst_case_usd).toBeGreaterThan(result.cost.worst_case_usd);
     expect((await f.call({ node_id: 'dana' })).web).toMatchObject({ can_search: false, searches: false });
-    expect(result.web.note).toMatch(/names none in company\. The dossier is built from the vault alone/);
+    expect(result.web.note).toMatch(/dossier_web_detail\. The dossier is built from the vault alone/);
   });
 
   it('sets dossier_web on the note, searches once in the build, keeps only pages about them, and writes their section', async () => {
@@ -2139,7 +2166,52 @@ describe('build-dossier with web search (#745)', () => {
     const f = setup({ fields: {}, webResults: results });
     const result = await f.call({ node_id: 'dana', dry_run: false, web: true });
     expect(f.engine.webSearch).not.toHaveBeenCalled();
-    expect(result.detail).toMatch(/no web search: A person is searched for only with the company their note links them to/);
+    expect(result.detail).toMatch(/no web search: A web search for "Dana Whitfield" needs one more detail/);
+  });
+
+  it('a person with no company is searched for with a detail, kept on the note for later builds (#991)', async () => {
+    const found = [
+      { title: 'Dana Whitfield, cellist', url: 'https://example.com/dana', snippet: 'A cellist from Lisbon.' },
+      { title: 'Dana Whitfield, painter', url: 'https://example.org/art', snippet: 'Watercolours from Lisbon.' },
+    ];
+    const f = setup({ fields: {}, webResults: found, output: { lines: [{ section: WEB_SECTION, text: 'Plays the cello.', web_ids: ['w1'] }] } });
+    const dry = await f.call({ node_id: 'dana', web: true, web_detail: ' cellist,  Lisbon ' });
+    expect(dry.web).toMatchObject({ searches: true, can_search: true, needs_detail: true, detail: 'cellist, Lisbon', query: 'Dana Whitfield cellist, Lisbon',
+      keeps: 'results whose title or text names "Dana Whitfield" and holds each of "cellist", "lisbon"' });
+    expect(dry.web.note).toContain('It would save "cellist, Lisbon" there as dossier_web_detail.');
+    expect(dry.next.arguments).toEqual({ node_id: 'dana', dry_run: false, web: true, web_detail: ' cellist,  Lisbon ' });
+    expect(f.engine.updateNodeFields).not.toHaveBeenCalled();
+
+    const result = await f.call({ node_id: 'dana', dry_run: false, web: true, web_detail: 'cellist, Lisbon' });
+    expect(f.engine.updateNodeFields).toHaveBeenCalledWith('dana', { dossier_web: true, dossier_web_detail: 'cellist, Lisbon' }, 'Dana Whitfield');
+    expect(f.engine.webSearch).toHaveBeenCalledWith('Dana Whitfield cellist, Lisbon', 5);
+    expect(result).toMatchObject({ status: 'written', web_lines: 1 });
+    expect(f.stages[0]!.contribution[1]!.content).toContain('1 line from 1 of 2 web results (1 did not name them with "cellist, Lisbon")');
+    const sent = f.requests[0] as { messages: Array<{ content: string }> };
+    expect(sent.messages[0]!.content).toContain('clearly about Dana Whitfield (cellist, Lisbon)');
+    expect(sent.messages[1]!.content).not.toContain('Watercolours');
+
+    // As a nightly rebuild starts it, with nothing asked.
+    await f.call({ node_id: 'dana', dry_run: false });
+    expect(f.engine.webSearch).toHaveBeenCalledTimes(2);
+    expect(f.engine.webSearch).toHaveBeenLastCalledWith('Dana Whitfield cellist, Lisbon', 5);
+    // Turning the search off keeps the detail for another time; an empty one takes it off.
+    await f.call({ node_id: 'dana', dry_run: false, web: false });
+    expect(f.engine.updateNodeFields).toHaveBeenLastCalledWith('dana', { dossier_web: null }, 'Dana Whitfield');
+    await f.call({ node_id: 'dana', dry_run: false, web_detail: '' });
+    expect(f.engine.updateNodeFields).toHaveBeenLastCalledWith('dana', { dossier_web_detail: null }, 'Dana Whitfield');
+  });
+
+  it('refuses a detail that says no more than the name, and saves none where a company is named (#991)', async () => {
+    const f = setup({ fields: {} });
+    for (const dry_run of [true, false]) {
+      expect(await f.call({ node_id: 'dana', dry_run, web: true, web_detail: 'Whitfield' })).toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+    }
+    expect(f.engine.updateNodeFields).not.toHaveBeenCalled();
+    const company = setup({ webResults: results, pages, output: webOutput });
+    expect((await company.call({ node_id: 'dana', web: true, web_detail: 'cellist' })).web.note).toContain('web_detail is not used or saved: the note names a company.');
+    await company.call({ node_id: 'dana', dry_run: false, web: true, web_detail: 'cellist' });
+    expect(company.engine.updateNodeFields).toHaveBeenCalledWith('dana', { dossier_web: true }, 'Dana Whitfield');
   });
 
   it('leaves web pages out from the last until the capture fits the Engine\'s limits', async () => {
@@ -2155,11 +2227,13 @@ describe('build-dossier with web search (#745)', () => {
   });
 
   it('words what the search came to', () => {
-    const plan = { wanted: true, on: true, reason: null, query: 'Northwind', names: ['Northwind'], companies: [], who: 'Northwind' };
+    const plan = { wanted: true, on: true, reason: null, query: 'Northwind', names: ['Northwind'], companies: [], needsDetail: false, detail: null, detailWords: [], who: 'Northwind' };
     expect(webPhrase({ ...plan, wanted: false }, null, 0)).toBe('');
     expect(webPhrase(plan, { query: 'Northwind', results: [], found: 0, leftOut: 0, failed: null, trimmed: 0 }, 0)).toBe('; the web search found nothing');
     expect(webPhrase(plan, { query: 'Northwind', results: [{} as DossierWebResult, {} as DossierWebResult], found: 4, leftOut: 2, failed: null, trimmed: 0 }, 3))
       .toBe('; 3 lines from 2 of 4 web results (2 did not name them)');
+    expect(webPhrase({ ...plan, needsDetail: true, detail: 'cellist' }, { query: 'x', results: [], found: 1, leftOut: 1, failed: null, trimmed: 0 }, 0))
+      .toBe('; none of the 1 web result named them with "cellist"');
   });
 });
 

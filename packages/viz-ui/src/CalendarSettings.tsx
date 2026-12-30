@@ -1,4 +1,7 @@
+import { Select } from '@vault/chat-ui/select';
 import type { VizSpec } from './viz-spec.js';
+
+const fieldOptions = (fields: readonly string[]) => fields.map((field) => ({ value: field, label: field }));
 
 /** The spec without an end field. */
 function withoutEnd(spec: VizSpec): VizSpec {
@@ -25,34 +28,26 @@ export function CalendarFieldsPanel({ spec, onSpecChange, dateField, options }: 
     <>
       <label className="viz-settings-row">
         <span className="viz-settings-label">Date field</span>
-        <select
-          aria-label="Date field"
+        <Select
+          label="Date field"
           value={dateField ?? ''}
-          onChange={(e) => {
-            const field = e.target.value;
-            if (field === '') return;
+          placeholder="Choose a field"
+          options={fieldOptions(options)}
+          onChange={(field) => {
             // The start can't also be the end: picking the end field as the date drops the end.
             const next = { ...spec, date_field: field };
             onSpecChange(next.end_date_field === field ? withoutEnd(next) : next);
           }}
-        >
-          {dateField === null && <option value="" disabled>Choose a field</option>}
-          {options.map((f) => <option key={f} value={f}>{f}</option>)}
-        </select>
+        />
       </label>
       <label className="viz-settings-row">
         <span className="viz-settings-label">End field</span>
-        <select
-          aria-label="End field"
+        <Select
+          label="End field"
           value={end}
-          onChange={(e) => {
-            const field = e.target.value;
-            onSpecChange(field === '' ? withoutEnd(spec) : { ...spec, end_date_field: field });
-          }}
-        >
-          <option value="">None</option>
-          {endOptions.map((f) => <option key={f} value={f}>{f}</option>)}
-        </select>
+          options={[{ value: '', label: 'None' }, ...fieldOptions(endOptions)]}
+          onChange={(field) => onSpecChange(field === '' ? withoutEnd(spec) : { ...spec, end_date_field: field })}
+        />
       </label>
       {options.length === 0 && <div className="viz-pop-note">This view’s types have no date fields.</div>}
     </>

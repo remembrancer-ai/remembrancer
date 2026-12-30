@@ -85,3 +85,34 @@ export function difference(before: string, after: string): { from: number; to: n
   while (end < shortest - from && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
   return { from, to: before.length - end, insert: after.slice(from, after.length - end) };
 }
+
+/** Texts with more to compare than this are replaced from the first difference to the last. */
+const MOST = 4_000_000;
+
+/** All that differs, line by line, so that what lies between two changes stays put too: the cursor, and what is folded. */
+export function differences(before: string, after: string): Array<{ from: number; to: number; insert: string }> {
+  const all = difference(before, after);
+  if (!all) return [];
+  const linesOf = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const was = linesOf(before.slice(all.from, all.to)), now = linesOf(all.insert);
+  if (was.length < 2 || now.length < 2 || was.length * now.length > MOST) return [all];
+  // The longest run of lines both have, counted from the end.
+  const wide = now.length + 1, same = new Uint16Array((was.length + 1) * wide);
+  for (let i = was.length - 1; i >= 0; i--) {
+    for (let j = now.length - 1; j >= 0; j--) same[i * wide + j] = was[i] === now[j] ? same[(i + 1) * wide + j + 1]! + 1 : Math.max(same[(i + 1) * wide + j]!, same[i * wide + j + 1]!);
+  }
+  const found: Array<{ from: number; to: number; insert: string }> = [];
+  let at = all.from, gone = '', put = '';
+  const close = (): void => {
+    const one = difference(gone, put);
+    if (one) found.push({ from: at + one.from, to: at + one.to, insert: one.insert });
+    at += gone.length; gone = ''; put = '';
+  };
+  for (let i = 0, j = 0; i < was.length || j < now.length;) {
+    if (i < was.length && j < now.length && was[i] === now[j]) { close(); at += was[i]!.length; i++; j++; }
+    else if (j === now.length || (i < was.length && same[(i + 1) * wide + j]! >= same[i * wide + j + 1]!)) gone += was[i++]!;
+    else put += now[j++]!;
+  }
+  close();
+  return found;
+}

@@ -83,8 +83,13 @@ export const lost = (id: string): void => set(lose(now, id));
 export const chose = (key: number): void => set({ ...now, active: key });
 export const togglePin = (key: number): void => set({ ...now, tabs: now.tabs.map((tab) => (tab.key === key ? { ...tab, pinned: !tab.pinned } : tab)) });
 
+/** The notes of the tabs closed since the page was opened, the last one at the end. */
+const closed: string[] = [];
+
 /** Closes a tab; when its note was on screen, the tab beside it comes up. */
 export function closeTab(key: number, onScreen: boolean): void {
+  const id = now.tabs.find((tab) => tab.key === key)?.id;
+  if (id) closed.push(id);
   set(close(now, key));
   if (onScreen) go(tabHref(now.tabs.find((tab) => tab.key === now.active)), { replace: true });
 }
@@ -93,6 +98,22 @@ export function newTab(address = href('note')): void {
   // A note that is open already is gone to instead.
   if (!now.tabs.some((tab) => tab.id !== null && tabHref(tab) === address)) set(add(now));
   go(address);
+}
+
+/** Opens the note of the tab closed last, unless it is open again already: then the one before it. */
+export function reopenTab(): void {
+  let id = closed.pop();
+  while (id !== undefined && now.tabs.some((tab) => tab.id === id)) id = closed.pop();
+  if (id !== undefined) newTab(href('note', id));
+}
+
+/** The tab after the active one, or before it with -1, round the ends. From another page, back to the active one. */
+export function stepTab(step: 1 | -1, onNotes: boolean): void {
+  const at = now.tabs.findIndex((tab) => tab.key === now.active);
+  const tab = now.tabs[(at + (onNotes ? step : 0) + now.tabs.length) % now.tabs.length];
+  if (!tab) return;
+  chose(tab.key);
+  go(tabHref(tab));
 }
 
 /** A click that asks for a new tab: with Ctrl or Command, or with the middle button. */

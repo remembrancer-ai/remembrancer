@@ -208,6 +208,7 @@ export function registerCreateNode(
             types,
             coerced_state: result.validation.coerced_state,
             orphan_fields: result.validation.orphan_fields,
+            operation_id,
           },
           [...[...result.validation.issues, ...extraIssues].map(adaptIssue), ...buildReferenceWarnings(result.referenceDiagnostics)],
         );

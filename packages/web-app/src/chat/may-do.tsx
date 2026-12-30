@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ChatPermissions, Permission } from '@vault/client-core/chat';
 import { setPermission, usePermissions } from '../lib/chat.js';
 import { Button, Row } from '../ui/parts.js';
+import { Pick } from '../ui/pick.js';
 
 type Group = keyof ChatPermissions;
 
@@ -27,7 +28,7 @@ export function MayDo({ curator }: { curator: boolean }) {
         note={<span className="wa-may-rest">{others.join('. ')}. Can always read your vault.</span>} />
       {open && groups.map(({ group, label, note }) => (
         <Row key={group} title={<label htmlFor={`may-${group}`}>{label}</label>} note={note}>
-          <select id={`may-${group}`} className="wa-select" value={chosen[group]} onChange={(event) => setPermission(group, event.target.value as Permission)}>{CHOICES.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select></Row>
+          <Pick id={`may-${group}`} label={label} value={chosen[group]} onChange={(choice) => setPermission(group, choice)} options={CHOICES.map((choice) => ({ value: choice.id, label: choice.label }))} /></Row>
       ))}
     </section>
   );

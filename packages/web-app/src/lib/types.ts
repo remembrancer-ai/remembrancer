@@ -46,6 +46,8 @@ export interface NodeRow {
 export interface UndoOperation {
   operation_id: string; timestamp: string; source_tool: string; description: string;
   node_count: number; schema_count: number; global_field_count: number; status: string;
+  /** The caller in the Engine's words; null where it was not kept. `whoMade` reads it. */
+  made_by?: string | null;
 }
 
 export interface CleanupRow {

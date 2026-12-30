@@ -18,7 +18,7 @@ export default function ActivityPage() {
   const tabs = TABS.filter((entry) => session.curator || (entry.id !== 'runs' && entry.id !== 'journal'));
   const tab: Tab = tabs.find((entry) => entry.id === parts[1])?.id ?? 'changes';
   return (
-    <div className="wa-page">
+    <div className="wa-page" data-list={tab === 'journal' || tab === 'health' ? undefined : ''}>
       <Head title="Activity" note="History and health of your vault" row={<Tabs label="Activity" value={tab} tabs={tabs} onChange={(next) => go(next === 'changes' ? href('activity') : href('activity', next))} />} />
       {tab === 'changes' ? <Changes /> : tab === 'files' ? <Files /> : tab === 'runs' ? <CuratorRuns /> : tab === 'journal' ? <Journal /> : <Health />}
     </div>

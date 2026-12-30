@@ -13,6 +13,7 @@ import { resolveTarget } from '../../src/resolver/resolve.js';
 import { reconstructValue } from '../../src/pipeline/classify-value.js';
 import { resolveNodeIdentity } from '../../src/mcp/tools/resolve-identity.js';
 import { rewriteBodyWikiLinks, executeRename } from '../../src/mcp/tools/rename-node.js';
+import { candidateKeysForNode } from '../../src/resolver/candidate-keys.js';
 import { createTempVault } from '../helpers/vault.js';
 
 let vaultPath: string;
@@ -112,6 +113,15 @@ describe('executeRename', () => {
 
     expect(result).toContain('See [[New Title]]');
     expect(result).toContain('`[[Old Title]]`'); // inline code unchanged
+  });
+
+  it('leaves a text as written when the new name is the one its links have (#1065)', () => {
+    const body = 'See [[Q&amp;A]], [[Q&amp;A|it]] and [[Q&A#Costs]].';
+    const move = { oldFilePath: 'Notes/Q&A.md', newFilePath: 'Work/Q&A.md' };
+    const anchored = { oldKeys: candidateKeysForNode({ file_path: move.oldFilePath, title: 'Q&A' }), newFilePath: move.newFilePath, collides: () => false };
+    expect(rewriteBodyWikiLinks(body, ['Q&A', 'Q&A#Costs'], 'Q&A', move, anchored)).toBe(body);
+    // Beside a link that does change, the others stay too.
+    expect(rewriteBodyWikiLinks(`${body} [[Notes/Q&A]]`, ['Q&A', 'Q&A#Costs', 'Notes/Q&A'], 'Q&A', move, anchored)).toBe(`${body} [[Work/Q&A]]`);
   });
 
   it('rewrites wiki-links sharing text with a bracketed URL or email', () => {

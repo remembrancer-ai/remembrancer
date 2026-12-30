@@ -123,15 +123,21 @@ export function Dialog({ title, onClose, children, wide, keep }: { title: string
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
   useEffect(() => {
-    const dialog = ref.current;
+    const dialog = ref.current, before = document.activeElement;
     if (dialog && !dialog.open) dialog.showModal?.();
     // The browser would focus the first control, which is Close: Enter would then dismiss what was typed.
     (dialog?.querySelector<HTMLElement>('.wa-form :is(input, textarea, select):not([type=hidden])') ?? dialog?.querySelector<HTMLElement>('h2'))?.focus();
-    return () => dialog?.close?.();
+    return () => {
+      dialog?.close?.();
+      // Back to the text or the button it was opened from: taken off the page while open, a dialog leaves the focus nowhere.
+      if (before instanceof HTMLElement && before.isConnected && (document.activeElement === null || document.activeElement === document.body)) before.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog ref={ref} className={`wa-dialog${wide ? ' is-wide' : ''}`} aria-labelledby={heading}
       onCancel={(event) => { event.preventDefault(); if (!keep) onClose(); }}
+      // A browser takes only so many refusals: pressed again, Escape closes it whatever the page says. What is still open here is shown again.
+      onClose={() => { if (ref.current && !ref.current.open) ref.current.showModal(); }}
       onMouseDown={(event) => { if (event.target === ref.current && !keep) onClose(); }}>
       <div className="wa-dialog-body">
         <header><h2 id={heading} tabIndex={-1}>{title}</h2><Button icon="close" label="Close" onClick={onClose} /></header>

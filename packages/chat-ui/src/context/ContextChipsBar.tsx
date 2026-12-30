@@ -1,4 +1,5 @@
 import { Icon } from '../Icon.js';
+import { Select } from '../select/index.js';
 import { AddContextPicker } from './AddContextPicker.js';
 import type { NodeCandidate } from '../node-candidate.js';
 
@@ -42,10 +43,8 @@ export function ContextChipsBar({ docPath, chips, boards, activeBoardId, adding,
           <button type="button" className="ctx-item ctx-doc is-off" title="The chat doesn’t read this node" onClick={onToggleDoc}><Icon name="doc" /><span className="ctx-name">Share {docName}</span></button>
         ))}
         {boards.length > 0 && (
-          <select className="ctx-board" aria-label="Board the chat reads" title="Board the chat reads" value={activeBoardId ?? ''} onChange={(e) => onSelectBoard(e.target.value || null)}>
-            <option value="">No board</option>
-            {boards.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
+          <Select className="ctx-board" label="Board the chat reads" title="Board the chat reads" value={activeBoardId ?? ''} onChange={(id) => onSelectBoard(id || null)}
+            options={[{ value: '', label: 'No board' }, ...boards.map((b) => ({ value: b.id, label: b.name }))]} />
         )}
         {chips.nodes.map((n) => (
           <span key={n.id} className="ctx-item" title={n.type || 'node'}><span className="ctx-name">{n.title}</span>

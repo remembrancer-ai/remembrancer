@@ -1,14 +1,6 @@
 import { Modal, type App } from 'obsidian';
-import { shiftDay } from '@vault/viz-ui';
 
-/** The days a task menu offers for a due or scheduled day (#814), from today. */
-export function dayChoices(today: string): Array<{ title: string; day: string }> {
-  return [
-    { title: 'Today', day: today },
-    { title: 'Tomorrow', day: shiftDay(today, 1) },
-    { title: 'In a week', day: shiftDay(today, 7) },
-  ];
-}
+export { dayChoices } from '@vault/client-core/fields';
 
 /** "Pick a day…": one date box. Resolves to the day picked (YYYY-MM-DD), or null when dismissed. */
 export function pickDay(app: App, title: string, current: string | null): Promise<string | null> {

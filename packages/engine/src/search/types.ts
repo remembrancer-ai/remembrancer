@@ -32,6 +32,8 @@ export interface DrainSummary {
   skipped: number;
   /** Groups dropped after retries or blocked by a permanent rolling-upgrade gap. */
   failed: number;
+  /** The queue was given up before it was empty, because the Engine stops (#982). */
+  stopped?: true;
 }
 
 export interface SearchIndexStatus {

@@ -5,7 +5,8 @@ import {
 } from './provenance/provenance-view.js';
 import { LastMarkdownTarget } from './provenance/note-target.js';
 import { FORMER_PLUGIN_NOTICE, formerPluginOn } from './former-id.js';
-import { Keymap, MarkdownView, Plugin, Notice, TFile, type TAbstractFile, type WorkspaceLeaf } from 'obsidian';
+import { Keymap, MarkdownView, Plugin, Notice, TFile, type Editor, type TAbstractFile, type WorkspaceLeaf } from 'obsidian';
+import { giveOpenListsTheirKeys } from './list-keys.js';
 import { connectEngine } from './engine/transport.js';
 import { makeEngineClient } from './engine/client.js';
 import { runChatStream, SYSTEM_PROMPT, providerAvailability } from '@vault/chat-core';
@@ -27,7 +28,7 @@ import { BoardSync } from '@vault/client-core/boards';
 import { ProjectWikiIndex, hasType, pluginProjectWikiSources } from './wiki/project-wikis.js';
 import { MergeModal, MergeTargetModal } from './merge/merge-modal.js';
 import { VaultMapIndex, readVaultMap, readVaultMapOver } from './engine/vault-map.js';
-import { EngineTypeKey, readEngineTypeKey } from './engine/type-key.js';
+import { EngineTypeKey, noteTypes, readEngineTypeKey } from './engine/type-key.js';
 import { CreateWikiModal } from './wiki/create-wiki-modal.js';
 import { DossierModal, dossierKindOf, offersDossier } from './wiki/dossier-modal.js';
 import { isTask, type NoteKind } from '@vault/viz-ui';
@@ -35,11 +36,15 @@ import { CreateTopicWikiModal, engineNoteByPath } from './wiki/create-topic-wiki
 import { ObsidianTaskChips } from './chips/task-chips.js';
 import { chipReadingView, noteChipsExtension, type NoteChipDeps } from './chips/note-chips.js';
 import { TaskSchemaIndex, readTaskSchemaOver } from './engine/task-schema.js';
-import { NoteTypesIndex, readNoteTypesOver, type FieldRule } from './engine/note-types.js';
+import { createTypeOver, engineWrites, NoteTypesIndex, readNoteTypesOver, type FieldRule } from './engine/note-types.js';
 import { lastKnownFrom, type LastKnown } from './engine/last-known.js';
-import { TaskWriter, taskKind, writeNoteFields, writeTaskFields, type TaskKind } from './tasks/task-writer.js';
+import { NEEDS_TYPES, TaskWriter, taskKind, writeNoteFields, writeTaskFields, type TaskKind } from './tasks/task-writer.js';
 import { RightClick } from './chips/right-click.js';
 import { convertLineToTask } from './tasks/convert-line.js';
+import { ENGINES_PAGE, NOT_A_LINE, readLineIn } from './tasks/line-link.js';
+import { NewTypeModal } from './tasks/new-type-modal.js';
+import { NodeModal, type LinePlace } from './tasks/node-modal.js';
+import { askFirst, TypeMenu, TypePicker, type PickedType, type TypeOption } from './tasks/type-menu.js';
 import { openTaskModal, type TaskModalDeps, type TaskModalInput } from './tasks/task-modal.js';
 import { taskTarget } from './tasks/target.js';
 import { pickDay } from './tasks/day-menu.js';
@@ -70,7 +75,7 @@ export default class VaultEnginePlugin extends Plugin {
   readonly taskSchema = new TaskSchemaIndex(
     type => readTaskSchemaOver(this.settings, type), () => this.vaultMap.current().vault.taskType);
   /** The types the vault defines, known without waiting (#869): the icon a chip has for each. Read
-   *  only while "Chips for every type" is on or the related-notes panel is open. */
+   *  only while something needs them (needsNoteTypes). */
   readonly noteTypes = new NoteTypesIndex(() => readNoteTypesOver(this.settings));
   /** The one writer of the task tools (#814): it makes task notes inside Obsidian, so it works offline. */
   readonly taskWriter = new TaskWriter(this.app, {
@@ -83,6 +88,7 @@ export default class VaultEnginePlugin extends Plugin {
     vault: () => { const map = this.vaultMap.current(); return { vault: map.vault, timeZone: map.timeZone }; },
     typeKey: () => this.typeKey.current(),
     schema: () => { this.taskSchema.refresh(); return this.taskSchema.current(); },
+    rule: () => this.fieldRule(),
   });
   private rememberTimer: number | null = null;
   private creatingTasksBoard = false;
@@ -112,6 +118,12 @@ export default class VaultEnginePlugin extends Plugin {
     if (!this.noteTypes.isFromEngine()) return null;
     return { types: this.noteTypes.byName(), wikiType: this.vaultMap.current().vault.wikiType, typeKey: this.typeKey.current() };
   }
+  /** Whether Engine writes this note itself, as far as its types are known here. */
+  private isEngines(file: TFile): boolean {
+    const { wikiType } = this.vaultMap.current().vault;
+    const types = noteTypes(this.app.metadataCache.getFileCache(file)?.frontmatter?.[this.typeKey.current()]);
+    return engineWrites(types, this.fieldRule() ?? { types: new Map(), wikiType });
+  }
   /** How notes relate to each other, for the related-notes panel: worked out when a panel asks. */
   readonly noteRelations = new NoteRelations(this.app, this.taskChips, () => this.noteTypes.byName());
 
@@ -121,8 +133,10 @@ export default class VaultEnginePlugin extends Plugin {
       return;
     }
     await this.loadSettings();
+    giveOpenListsTheirKeys(this.app);
     // First: it puts the names last read from Engine in place, before anything reads them.
     this.registerTasks();
+    this.registerTypeMenu();
     this.registerMarkdownPostProcessor((el, ctx) => {
       this.vaultMap.refresh();
       presentWikiReadingView(el, ctx, this.vaultMap.current().vault.wikiType, this.typeKey.current());
@@ -409,7 +423,8 @@ export default class VaultEnginePlugin extends Plugin {
       name: 'Convert line to task',
       editorCheckCallback: (checking, editor, ctx) => {
         if (!this.settings.taskTools) return false;
-        if (!checking) {
+        if (!checking && ctx.file !== null && this.isEngines(ctx.file)) new Notice(ENGINES_PAGE);
+        else if (!checking) {
           void convertLineToTask(this.app, editor, ctx.file?.path ?? '', {
             writer: this.taskWriter,
             schema: () => this.taskSchema.current(),
@@ -420,6 +435,80 @@ export default class VaultEnginePlugin extends Plugin {
         return true;
       },
     });
+  }
+
+  /**
+   * A line that is given a type becomes a node of it (#1030): the menu of types under the cursor, opened by the
+   * character the settings name, and a command that opens the same types as a list, for any hotkey.
+   */
+  private registerTypeMenu(): void {
+    const menu = new TypeMenu(this.app, {
+      character: () => this.settings.typeCharacter,
+      types: () => this.typeOptions(),
+      mayUse: file => !this.isEngines(file),
+      pick: (editor, file, picked) => this.turnIntoNode(editor, file, picked),
+    });
+    this.registerEditorSuggest(menu);
+    askFirst(this.app, menu);
+    this.addCommand({
+      id: 'turn-line-into-node',
+      name: 'Turn line into a node…',
+      editorCheckCallback: (checking, editor, ctx) => {
+        const { file } = ctx;
+        if (file === null) return false;
+        if (!checking) void this.pickType(editor, file);
+        return true;
+      },
+    });
+  }
+
+  /** The types a node can be made of here: not those Engine writes. None until they were read with where their
+   *  nodes go, which a copy kept by an earlier version of the plugin doesn't say. */
+  private typeOptions(): TypeOption[] {
+    const rule = this.fieldRule();
+    if (rule === null) return [];
+    return [...rule.types.values()].filter(type => !type.managed && type.name !== rule.wikiType && type.newNotes !== undefined)
+      .map(({ name, label, icon }) => ({ name, label, icon }));
+  }
+
+  /** "Turn line into a node…": the types to pick from, for the line the cursor is in as the command starts. */
+  private async pickType(editor: Editor, file: TFile): Promise<void> {
+    if (this.isEngines(file)) { new Notice(ENGINES_PAGE); return; }
+    const { line } = editor.getCursor();
+    const from = editor.posToOffset({ line, ch: 0 });
+    if (readLineIn(editor.getValue(), { from, to: from }) === null) { new Notice(NOT_A_LINE); return; }
+    if (this.typeOptions().length === 0) await this.noteTypes.load();
+    else this.noteTypes.refresh();
+    const types = this.typeOptions();
+    if (types.length === 0) { new Notice(NEEDS_TYPES); return; }
+    new TypePicker(this.app, types, (type, typed) => this.turnIntoNode(editor, file, { type, typed, from, to: from })).open();
+  }
+
+  /** The form for the line, by the type picked for it; for a new type, that one's own form first. */
+  private turnIntoNode(editor: Editor, file: TFile, { type, typed, from, to }: PickedType): void {
+    const line = readLineIn(editor.getValue(), { from, to }, type);
+    if (line === null) { new Notice(NOT_A_LINE); return; }
+    const place: LinePlace = { editor, file, line };
+    const open = (name: string): void => {
+      new NodeModal(this.app, {
+        writer: this.taskWriter,
+        rule: () => this.fieldRule(),
+        vault: () => { const map = this.vaultMap.current(); return { vault: map.vault, timeZone: map.timeZone }; },
+        shows: ({ editor: shown, file: note }) => this.showsNote(shown, note) && !this.isEngines(note),
+        notify: (message) => { new Notice(message); },
+      }, place, name).open();
+    };
+    if (type !== null) { open(type); return; }
+    new NewTypeModal(this.app, typed, async (made) => { this.noteTypes.add(await createTypeOver(this.settings, made)); }, open).open();
+  }
+
+  /** Whether an editor shows this note still, and not another opened in it since. */
+  private showsNote(editor: Editor, file: TFile): boolean {
+    let shown: TFile | null = file;
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (leaf.view instanceof MarkdownView && leaf.view.editor === editor) shown = leaf.view.file;
+    });
+    return shown === file;
   }
 
   /**
@@ -466,10 +555,10 @@ export default class VaultEnginePlugin extends Plugin {
       if (leaf.view instanceof RelatedPanelView) leaf.view.draw();
   }
 
-  /** Whether the vault's types are needed: by chips for every type, or by an open panel, which lists
-   *  notes by type. */
+  /** Whether the vault's types are needed: by chips for every type, by the menu that gives a line one, or
+   *  by an open panel, which lists notes by type. */
   private needsNoteTypes(): boolean {
-    return this.settings.chipsForEveryType || this.app.workspace.getLeavesOfType(VIEW_TYPE_RELATED_PANEL).length > 0;
+    return this.settings.chipsForEveryType || this.settings.typeCharacter !== '' || this.app.workspace.getLeavesOfType(VIEW_TYPE_RELATED_PANEL).length > 0;
   }
 
   /** Read the vault's types when they are stale, while something needs them. */

@@ -12,7 +12,7 @@ import { createTempVault } from '../helpers/vault.js';
 import { splitFrontmatter } from '../../src/parser/frontmatter.js';
 import { parse as parseYaml } from 'yaml';
 import { createOperation } from '../../src/undo/operation.js';
-import { captureGlobalFieldSnapshot, restoreGlobalFieldSnapshot } from '../../src/undo/global-field-snapshot.js';
+import { captureGlobalFieldSnapshot, recordValuesAfter, restoreGlobalFieldSnapshot } from '../../src/undo/global-field-snapshot.js';
 
 let db: Database.Database;
 let vaultPath: string;
@@ -125,6 +125,7 @@ it.each(['project', 'projects'])('preserves %s links through definition deletion
   const operation = createOperation(db, { source_tool: 'test', description: 'delete reference definition' });
   captureGlobalFieldSnapshot(db, operation, field, { was_deleted: true });
   deleteGlobalField(db, field);
+  recordValuesAfter(db, operation, field);
   expect(relationships(result.node_id).find(r => r.target === 'P1')?.resolved_target_id).toBe(wikiId);
   expect(readFileSync(join(vaultPath, 'Task.md'), 'utf8')).toBe(before);
   const rerender = executeMutation(db, lock, vaultPath, { ...input, node_id: result.node_id });

@@ -64,6 +64,18 @@ describe('TaskChip (#564)', () => {
     expect(source.openMenu).toHaveBeenCalledWith({ x: 40, y: 60 }, 'Call the buyer', undefined, TASK);
   });
 
+  it('has a button for the menu when the host asks for one (#977)', () => {
+    const source = fakeSource({ 'Call the buyer': TASK });
+    const onOpen = vi.fn();
+    const chip = (from: TaskChipSource) => <TaskChipProvider source={from}><TaskChip link="Call the buyer" label="Call the buyer" onOpen={onOpen} fallback={null} /></TaskChipProvider>;
+    const { rerender } = render(chip(source));
+    expect(screen.queryByRole('button', { name: 'Change Call the buyer' })).toBeNull();
+    rerender(chip({ ...source, menuButton: () => true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Change Call the buyer' }));
+    expect(source.openMenu).toHaveBeenCalledWith({ x: 0, y: 0 }, 'Call the buyer', undefined, TASK);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it('follows the source: a tick elsewhere shows at once', () => {
     const source = fakeSource({ 'Call the buyer': TASK });
     render(<TaskChipProvider source={source}><TaskChip link="Call the buyer" label="Call the buyer" onOpen={() => {}} fallback={null} /></TaskChipProvider>);

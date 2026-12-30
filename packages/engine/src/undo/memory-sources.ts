@@ -21,7 +21,8 @@ type Row = SourceRow & { memory_id: number; source_key: string };
 
 /** The key of what notes had raised about a memory, beside the keys of its sources. */
 const RAISED = 'raised';
-interface Raised { reasons: DueReason[]; question: OpenQuestion | null }
+/** `merged`: the notes folded into the kept one. Missing on a merge from before #926. */
+interface Raised { reasons: DueReason[]; question: OpenQuestion | null; merged?: string[] }
 const raisedOn = `SELECT m.id, a.due_json, m.open_question_json FROM memories m LEFT JOIN memory_attention a ON a.memory_id = m.id`;
 type RaisedRow = { id: number; due_json: string | null; open_question_json: string | null };
 const readRaised = (row: RaisedRow): Raised => ({
@@ -44,7 +45,7 @@ export function captureMemorySources(db: Database.Database, operationId: string,
   for (const row of db.prepare(`${raisedOn} WHERE a.due_json IS NOT NULL OR m.open_question_json IS NOT NULL`).all() as RaisedRow[]) {
     const raised = readRaised(row);
     if (![...raised.reasons.map((reason) => reason.note_id), raised.question?.node_id].some((id) => id !== undefined && merged.has(id))) continue;
-    add.run(operationId, row.id, RAISED, keptId, JSON.stringify(raised));
+    add.run(operationId, row.id, RAISED, keptId, JSON.stringify({ ...raised, merged: [...mergedIds] }));
   }
 }
 
@@ -53,14 +54,16 @@ function restoreRaised(db: Database.Database, memoryId: number, keptId: string, 
   const row = db.prepare(`${raisedOn} WHERE m.id = ?`).get(memoryId) as RaisedRow | undefined;
   if (!row) return;
   const { reasons, question } = readRaised(row);
+  // What a third note had raised was never moved.
+  const moved = (id: string | undefined): id is string => id !== undefined && id !== keptId && (was.merged === undefined || was.merged.includes(id));
   for (const then of was.reasons) {
-    if (then.note_id === undefined || then.note_id === keptId) continue;
+    if (!moved(then.note_id)) continue;
     const same = reasons.filter((one) => one.why === then.why && one.note_id === keptId);
     // The kept note may have said so itself.
     if (same.length > was.reasons.filter((one) => one.why === then.why && one.note_id === keptId).length) same[0]!.note_id = then.note_id;
   }
   db.prepare('UPDATE memory_attention SET due_json = ? WHERE memory_id = ? AND due_json IS NOT NULL').run(JSON.stringify(reasons), memoryId);
-  if (question && was.question?.node_id !== undefined && question.node_id === keptId && question.since === was.question.since) {
+  if (question && was.question && moved(was.question.node_id) && question.node_id === keptId && question.since === was.question.since) {
     db.prepare('UPDATE memories SET open_question_json = ? WHERE id = ?').run(JSON.stringify({ ...question, node_id: was.question.node_id }), memoryId);
   }
 }

@@ -1242,10 +1242,14 @@ New memories are then compared as they are saved, as with the check off.
   looks at about three memories for each change still wanted, then at more, until it has them.
   `status` lists each proposed change with its old and new wording and the passage it rests on.
 - `apply` makes them, less the ones in `except`, once all of the run's answers are in. A memory or a
-  note that changed since is left alone.
+  note that changed since is left alone. What you leave out counts as your word: no later check
+  changes that memory, and at most it asks you about it. Leaving out a question settles nothing.
 - `run` makes the changes as it goes. What it finds past its number of changes waits for `apply`.
-- `undo` takes back a whole run, a nightly one included, or single memories. A run that is still going
-  stops: it asks nothing more, and the provider is told to stop on what is still out.
+- `undo` takes back a whole run, a nightly one included, or single memories. A single memory you take
+  back counts as your word from then on, like one you left out; a whole run says nothing about each of
+  its memories. A run that is still going stops: it asks nothing more, and the provider is told to stop
+  on what is still out. A memory brought back can have `replacement_stays`: what the check had written
+  in its place, and someone changed or used since, still stands beside it.
 
 These runs count toward `runDailyBudgetCents`, not the nightly limit. The journal has one line for
 each change.
@@ -1506,16 +1510,20 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
 - **Web search** (#745; owner, 2026-11-29). Off by default. `web: true` on `build-dossier`
   writes `dossier_web: true` on the person's or company's note when a live build is queued
   (`web: false` removes it; it can be set by hand), so that build, later ones and nightly
-  rebuilds also search the web. A company is searched for by its name; a person only with the
-  company their note links them to (the vault map's company field), name and company together,
-  so someone with no company (family, a friend) is never searched for: their dossier is built
-  from the vault alone and the reply and the Log say why. The build makes one `web-search`
+  rebuilds also search the web. A company is searched for by its name; a person with the
+  company their note links them to (the vault map's company field), name and company together.
+  A person whose note names no company is searched for with another detail that identifies them
+  (#991; owner, 2026-12-25): a company, a job or a city, given as `web_detail`, kept on the note as
+  `dossier_web_detail` and used by later builds; `web: false` leaves it there, and
+  `web_detail: ""` takes it off. A detail that only repeats the name is refused. The dry run says
+  `web.needs_detail` when one is needed. A name alone is never searched for: with neither, the
+  dossier is built from the vault alone and the reply and the Log say why. The build makes one `web-search`
   through the Engine (`webSearchResults` results, the first `webFetchTop` read in full with
   `fetch-url`, each cut at `webFetchCharCap` characters: the settings topic wikis use; every
   result keeps its snippet beside the page), then keeps only the results whose title, snippet
   or page text names the subject (title or alias,
   accents and case folded, a company's legal ending optional) and, for a person, one of their
-  companies or its aliases. What the kept pages add goes in a section of its own, "From the
+  companies or its aliases, or every word of the detail (joining words and a company's legal ending aside). What the kept pages add goes in a section of its own, "From the
   web", after the vault's sections, each line as
   `- text · published 2026-10-03 · [Page title](https://…)`, or, when none of the line's pages
   gives a day, `read <the build's day>`, since an undated page may be out of date (#771: a
@@ -1555,7 +1563,7 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   setting, what `web` would set, the query, what a result must name, and the search's recent
   average cost (it is recorded on the Engine's account), and counts the pages the build would
   add in the estimate (at a typical size) and the worst case (every page at its cap). Searching
-  sends the name, and a person's company, to the search provider.
+  sends the name, and a person's company or detail, to the search provider.
 - **A build cut off by a restart** (#722): a build that never sent its call is started again
   after the restart, through the same checks (a nightly rebuild only if its note still asks for
   it and it is behind); one whose call was out may have been paid, so it is reported (a run
@@ -1569,15 +1577,15 @@ vault knows about them, with the page's inputs recorded like any captured wiki p
   queued or running. The note's `dossier` field is left as it is (#723).
 - **In the journal** (#776): a build asked for on demand writes its own entry when it ends,
   written or not ("on-demand: <Name> Dossier"), as an on-demand wiki build does, with the page's
-  write as "wrote "<Name> Dossier" (42 lines)" and any `dossier` or `dossier_web` field it set.
+  write as "wrote "<Name> Dossier" (42 lines)" and any `dossier`, `dossier_web` or `dossier_web_detail` field it set.
   A removal writes one too ("removed: <Name> Dossier"), its line saying how to undo it, and so
   does a restart that found a build cut off. A nightly rebuild stays in the sweep's entry, under
   Dossiers.
 - **From Obsidian** (#715): **Build dossier for this note**, on a person or company note, shows the
   dry run (what it reads, the page, the cost and today's budget), with boxes for nightly rebuilds
   and for web search (#745: changed from the note's setting, it shows the dry run's
-  `web.with_web` or `web.without_web` cost; greyed out with `web.why_not` when the subject can't
-  be searched for), builds on confirm, follows the
+  `web.with_web` or `web.without_web` cost; for a person whose note names no company, ticking it asks
+  what else identifies them, #991), builds on confirm, follows the
   build with `curator-status` under the page title and opens the page once written. The build runs
   in the lane under its page title, as wiki builds do, so `curator-status`'s `queue.current` names it.
 - **Not built yet:** a CLI.

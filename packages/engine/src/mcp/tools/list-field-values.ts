@@ -12,10 +12,11 @@ export function registerListFieldValues(server: McpServer, db: Database.Database
       field_name: z.string().describe('Field name to list values for'),
       types: z.array(z.string()).optional().describe('Filter to nodes with these types'),
       limit: z.number().optional().describe('Maximum number of distinct values to return (default 50)'),
+      list_items: z.boolean().optional().describe('For a list field such as tags: count the nodes that hold each item, not each whole list (default false). Such values are marked item: true and match query-nodes includes'),
     },
-    async ({ field_name, types, limit }) => {
+    async ({ field_name, types, limit, list_items }) => {
       try {
-        const result = listFieldValues(db, field_name, { types, limit });
+        const result = listFieldValues(db, field_name, { types, limit, list_items });
         return ok(result);
       } catch (err) {
         return fail('INTERNAL_ERROR', err instanceof Error ? err.message : String(err));

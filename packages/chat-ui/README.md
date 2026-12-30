@@ -141,6 +141,7 @@ surfaces warning codes without converting them into failures.
 | `src/composer/` | Composer, autocomplete, insertion logic, trigger parsing, and model picker |
 | `src/context/` | Context chips and add-context picker |
 | `src/conversation/` | Conversation switcher |
+| `src/select/`, `select.css` | The one dropdown (`Select`, #1017), in place of the browser's `<select>`, whose list no theme reaches. `@vault/chat-ui/select` is its own entry; `styles.css` here and in `@vault/viz-ui` both bring `select.css`. A host that hears keys before the page does (Obsidian) calls `holdKeysWhileListOpen`; a list drawn elsewhere takes its keys with `useHeldKeys` |
 | `src/vault-markdown.tsx`, `src/markdown-blocks.ts`, `src/markdown.ts` | The shared vault Markdown renderer, its block splitter and its `./markdown` entry |
 | `src/chat-wikilinks.ts` | Wikilink conversion (aliases, headings, embeds) and internal-link parsing |
 | `src/envelope.ts` | Tool-envelope presentation helpers |

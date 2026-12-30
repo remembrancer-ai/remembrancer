@@ -29,7 +29,7 @@ export const QUERY_KEYS = [
   'types', 'query', 'fields', 'path_prefix', 'path_dir', 'sort_by', 'sort_order', 'limit', 'offset',
   'title_contains', 'title_eq', 'join_filters', 'without_joins', 'without_types', 'without_titles',
   'without_fields', 'without_node_ids', 'without_path_prefix', 'references', 'node_ids', 'modified_since',
-  'link_counts', 'where', 'full_text', 'full_text_words', 'created_since', 'without_title_contains', 'search_mode',
+  'link_counts', 'where', 'full_text', 'full_text_words', 'created_since', 'without_title_contains', 'search_mode', 'links',
 ] as const;
 export const MAX_DISPLAY_FIELDS = 8;
 const MAX_LIMIT = 200;

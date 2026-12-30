@@ -29,12 +29,13 @@ export interface ClaimInput {
   label?: string;
   description?: string;
   sort_order?: number;
-  required?: boolean;                        // maps to required_override column
-  ai_guessable?: boolean;                    // maps to ai_guessable_override column
+  // null clears the type's own setting, so it uses the shared field's (#1010).
+  required?: boolean | null;                 // maps to required_override column
+  ai_guessable?: boolean | null;             // maps to ai_guessable_override column
   default_value?: unknown;                   // maps to default_value_override column
-  default_value_overridden?: boolean;        // true when default_value key is present (even if null)
+  default_value_overridden?: boolean;        // true when default_value key is present (even if null); false clears it
   enum_groups_override?: EnumGroupsV1 | null;
-  enum_values_override?: string[];           // maps to enum_values_override column
+  enum_values_override?: string[] | null;    // maps to enum_values_override column
 }
 
 export interface CreateSchemaInput extends RelationshipViewsMutationInput {
@@ -101,11 +102,34 @@ interface GlobalFieldRow {
   overrides_allowed_ai_guessable: number;
 }
 
+type GatedOverride = 'required' | 'default_value' | 'enum_values' | 'ai_guessable';
+/** Per field, the type's own settings a patch carries forward as stored. */
+type CarriedOverrides = ReadonlyMap<string, ReadonlySet<GatedOverride>>;
+
+/** `default_value_overridden: false` clears a type's own default, also beside a null `default_value`. */
+function clearsDefault(claim: ClaimInput): boolean {
+  return claim.default_value_overridden === false && (claim.default_value === undefined || claim.default_value === null);
+}
+
+/** The settings of its own a claim holds that need the shared field's permission. */
+function ownSettings(claim: ClaimInput): Set<GatedOverride> {
+  const own = new Set<GatedOverride>();
+  if (claim.required != null) own.add('required');
+  if (!clearsDefault(claim) && (claim.default_value !== undefined || claim.default_value_overridden)) own.add('default_value');
+  if (claim.enum_values_override != null) own.add('enum_values');
+  if (claim.ai_guessable != null) own.add('ai_guessable');
+  return own;
+}
+
+/**
+ * A type's own setting needs the shared field's permission when it is set. Clearing one never does,
+ * and one a patch only carries forward is not judged again: a permission turned off later would
+ * otherwise block every change to the type (#1010).
+ */
 function validateClaims(
   db: Database.Database,
   claims: ClaimInput[],
-  existingAiGuessableOverrides: ReadonlyMap<string, boolean> = new Map(),
-  preservedRequiredOverrides: ReadonlyMap<string, boolean> = new Map(),
+  carried: CarriedOverrides = new Map(),
 ): void {
   const groups: ValidationGroup[] = [];
 
@@ -127,9 +151,9 @@ function validateClaims(
     const definition = getGlobalField(db, claim.field)!;
     if (claim.enum_groups_override != null || definition.enum_groups != null) resolveEnumGroups({context:{schema:'claim-validation',field:claim.field},fieldType:definition.field_type,globalValues:definition.enum_values,typeValues:claim.enum_values_override ?? null,globalGroups:definition.enum_groups ?? null,override:claim.enum_groups_override ?? null,overrideAllowed:definition.overrides_allowed.enum_groups === true});
 
-    const preservesRequiredOverride = claim.required !== undefined
-      && preservedRequiredOverrides.get(claim.field) === claim.required;
-    if (claim.required !== undefined && !preservesRequiredOverride && gf.overrides_allowed_required !== 1) {
+    const own = ownSettings(claim);
+    for (const setting of carried.get(claim.field) ?? []) own.delete(setting);
+    if (own.has('required') && gf.overrides_allowed_required !== 1) {
       groups.push({
         reason: 'OVERRIDE_NOT_ALLOWED',
         field: claim.field,
@@ -137,7 +161,7 @@ function validateClaims(
         message: `Field '${claim.field}' does not allow required overrides. Set overrides_allowed.required = true on the global field.`,
       });
     }
-    if ((claim.default_value !== undefined || claim.default_value_overridden) && gf.overrides_allowed_default_value !== 1) {
+    if (own.has('default_value') && gf.overrides_allowed_default_value !== 1) {
       groups.push({
         reason: 'OVERRIDE_NOT_ALLOWED',
         field: claim.field,
@@ -145,7 +169,7 @@ function validateClaims(
         message: `Field '${claim.field}' does not allow default_value overrides. Set overrides_allowed.default_value = true on the global field.`,
       });
     }
-    if (claim.enum_values_override !== undefined && gf.overrides_allowed_enum_values !== 1) {
+    if (own.has('enum_values') && gf.overrides_allowed_enum_values !== 1) {
       groups.push({
         reason: 'OVERRIDE_NOT_ALLOWED',
         field: claim.field,
@@ -153,10 +177,7 @@ function validateClaims(
         message: `Field '${claim.field}' does not allow enum_values overrides. Set overrides_allowed.enum_values = true on the global field.`,
       });
     }
-    const preservesExistingAiGuessableOverride =
-      claim.ai_guessable !== undefined &&
-      existingAiGuessableOverrides.get(claim.field) === claim.ai_guessable;
-    if (claim.ai_guessable !== undefined && !preservesExistingAiGuessableOverride && gf.overrides_allowed_ai_guessable !== 1) {
+    if (own.has('ai_guessable') && gf.overrides_allowed_ai_guessable !== 1) {
       groups.push({
         reason: 'OVERRIDE_NOT_ALLOWED',
         field: claim.field,
@@ -164,7 +185,7 @@ function validateClaims(
         message: `Field '${claim.field}' does not allow ai_guessable overrides. Set overrides_allowed.ai_guessable = true on the global field.`,
       });
     }
-    if (claim.ai_guessable === true && !preservesExistingAiGuessableOverride && !supportsAiGuessing(claim.field)) {
+    if (own.has('ai_guessable') && claim.ai_guessable === true && !supportsAiGuessing(claim.field)) {
       groups.push({
         reason: 'STRUCTURAL_INCOMPAT',
         field: claim.field,
@@ -173,7 +194,7 @@ function validateClaims(
       });
     }
 
-    if (claim.enum_values_override !== undefined) {
+    if (claim.enum_values_override != null) {
       const isEnumCompatible =
         gf.field_type === 'enum' ||
         (gf.field_type === 'list' && gf.list_item_type === 'enum');
@@ -201,9 +222,9 @@ function insertClaims(db: Database.Database, schemaName: string, claims: ClaimIn
 
   for (const claim of claims) {
     const requiredInt =
-      claim.required === undefined ? null : claim.required ? 1 : 0;
+      claim.required == null ? null : claim.required ? 1 : 0;
     const aiGuessableInt =
-      claim.ai_guessable === undefined ? null : claim.ai_guessable ? 1 : 0;
+      claim.ai_guessable == null ? null : claim.ai_guessable ? 1 : 0;
 
     // Discriminated union: default_value_overridden distinguishes inherit from override-to-null
     const overridden = claim.default_value_overridden ?? (claim.default_value !== undefined);
@@ -285,8 +306,7 @@ function applySchemaDefinitionUpdate(
   db: Database.Database,
   name: string,
   input: UpdateSchemaInput,
-  preservedAiGuessableOverrides: ReadonlyMap<string, boolean> = new Map(),
-  preservedRequiredOverrides: ReadonlyMap<string, boolean> = new Map(),
+  carried: CarriedOverrides = new Map(),
 ): SchemaDefinition {
   const current = getSchemaDefinition(db, name);
   if (!current) {
@@ -294,7 +314,7 @@ function applySchemaDefinitionUpdate(
   }
 
   if (input.field_claims !== undefined) {
-    validateClaims(db, input.field_claims, preservedAiGuessableOverrides, preservedRequiredOverrides);
+    validateClaims(db, input.field_claims, carried);
   }
 
   const tx = db.transaction(() => {
@@ -368,11 +388,10 @@ export function patchSchemaDefinition(
 
   const currentClaims = readCurrentClaims(db, name);
   const claimsByField = new Map<string, ClaimInput>();
-  const preservedAiGuessableOverrides = new Map<string, boolean>();
-  const preservedRequiredOverrides = new Map<string, boolean>();
+  const carried = new Map<string, Set<GatedOverride>>();
 
   for (const claim of currentClaims) {
-    claimsByField.set(claim.field, {
+    const stored: ClaimInput = {
       field: claim.field,
       sort_order: claim.sort_order,
       label: claim.label,
@@ -383,14 +402,21 @@ export function patchSchemaDefinition(
       default_value_overridden: claim.default_value !== undefined,
       enum_values_override: claim.enum_values_override ?? undefined,
       enum_groups_override: claim.enum_groups_override ?? null,
-    });
-    // A patch carries forward stored requirements; only explicitly supplied overrides need permission.
-    if (claim.required !== null && claim.required !== undefined) {
-      preservedRequiredOverrides.set(claim.field, claim.required);
+    };
+    claimsByField.set(claim.field, stored);
+    // A patch carries forward what is stored; only settings it names itself need permission.
+    carried.set(claim.field, ownSettings(stored));
+  }
+
+  // Removals first, so a field can be removed and added back afresh in one call (#1010).
+  const added = new Set((input.add_field_claims ?? []).map(claim => claim.field));
+  const removed = new Set(input.remove_field_claims ?? []);
+  for (const field of removed) {
+    if (!claimsByField.has(field)) {
+      throw new Error(`Cannot remove claim '${field}' because schema '${name}' does not claim it.`);
     }
-    if (claim.ai_guessable !== null && claim.ai_guessable !== undefined) {
-      preservedAiGuessableOverrides.set(claim.field, claim.ai_guessable);
-    }
+    claimsByField.delete(field);
+    carried.delete(field);
   }
 
   for (const claim of input.add_field_claims ?? []) {
@@ -401,6 +427,8 @@ export function patchSchemaDefinition(
   }
 
   for (const claim of input.update_field_claims ?? []) {
+    // Changed and removed in one call: it is removed.
+    if (removed.has(claim.field) && !added.has(claim.field)) continue;
     const existing = claimsByField.get(claim.field);
     if (!existing) {
       throw new Error(`Cannot update claim '${claim.field}' because schema '${name}' does not claim it. Use add_field_claims to add it.`);
@@ -408,25 +436,17 @@ export function patchSchemaDefinition(
     claimsByField.set(claim.field, {
       ...existing,
       ...claim,
-      default_value_overridden: claim.default_value !== undefined
-        ? true
-        : claim.default_value_overridden ?? existing.default_value_overridden,
+      ...(clearsDefault(claim)
+        ? { default_value: undefined, default_value_overridden: false }
+        : { default_value_overridden: claim.default_value !== undefined
+          ? true
+          : claim.default_value_overridden ?? existing.default_value_overridden }),
     });
-    if (claim.required !== undefined) {
-      preservedRequiredOverrides.delete(claim.field);
-    }
-    if (claim.ai_guessable !== undefined) {
-      preservedAiGuessableOverrides.delete(claim.field);
-    }
-  }
-
-  for (const field of input.remove_field_claims ?? []) {
-    if (!claimsByField.has(field)) {
-      throw new Error(`Cannot remove claim '${field}' because schema '${name}' does not claim it.`);
-    }
-    claimsByField.delete(field);
-    preservedAiGuessableOverrides.delete(field);
-    preservedRequiredOverrides.delete(field);
+    const kept = carried.get(claim.field);
+    if (claim.required !== undefined) kept?.delete('required');
+    if (claim.ai_guessable !== undefined) kept?.delete('ai_guessable');
+    if (claim.enum_values_override !== undefined) kept?.delete('enum_values');
+    if (claim.default_value !== undefined || claim.default_value_overridden !== undefined) kept?.delete('default_value');
   }
 
   const update: UpdateSchemaInput = {
@@ -440,7 +460,7 @@ export function patchSchemaDefinition(
   if (input.relationship_views !== undefined) update.relationship_views = input.relationship_views;
   if (input.expected_relationship_views_hash !== undefined) update.expected_relationship_views_hash = input.expected_relationship_views_hash;
 
-  return applySchemaDefinitionUpdate(db, name, update, preservedAiGuessableOverrides, preservedRequiredOverrides);
+  return applySchemaDefinitionUpdate(db, name, update, carried);
 }
 
 // ── deleteSchemaDefinition ───────────────────────────

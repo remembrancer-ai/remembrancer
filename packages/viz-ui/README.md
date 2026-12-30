@@ -35,6 +35,12 @@ This normalization applies at the fence and board-card parsing boundaries. Histo
 chat `data-viz` parts replayed directly by a host bypass these parsers and are not
 rewritten by this change.
 
+The views are worked by key too (#1015, `arrow-keys.ts`): one set of handlers on `.viz-main` moves the focus through
+the rows of whichever view is drawn, finds a moved row again by its `data-row-id`, and puts the focus on the next row
+when one goes away. A table's cells hold the focus themselves: Enter does what a click does, F2 renames where a click
+on a name opens the node, Ctrl or ⌘ with Enter opens the node from any cell, and Space selects the row. An open editor
+keeps its own keys (`data-editing`). A host with lists of its own passes their selectors to `moveByKey`.
+
 A table has one sort (`tableSortOf`), shown by both the header arrow and the toolbar's
 Sort, and saved with the view. Clicking the Name header or picking a toolbar order sets
 `query.sort_by` / `sort_order`, so the Engine orders every row. Clicking any other column
@@ -151,6 +157,22 @@ and the MCP app; `presentation="pane"` fills its host flush and leaves naming to
 (a board's view tab). Hosts can also provide pin, close, collapse, preview callbacks and
 `toolbarActions`.
 
+Each column header of a table has a menu (#1014, `ColumnMenu`): a small arrow in the header, a
+right click, or a finger held on it (`column-pointer.ts`) opens it. It sorts by the column, filters by it (the
+toolbar's Filter opens at a new row for the field), moves it left or right, and hides it. A header can
+also be dragged to its place with a mouse or a pen. All of it edits the spec through `onSpecChange`,
+so a saved view keeps its columns and their order, and a view that can't be changed has no menu. The
+last field column of a view of a type can't be hidden: with no `display_fields` the view would
+show the type's own columns again.
+
+What a menu can do to the field itself, in every node, is the host's to give: `FieldMenuProvider`
+takes a function from a field's name to its items, and hands it `renamed(to)` to call once the field
+has another name. The view then uses the new name in everything it saves (`renameInView`), and `renamed`
+answers a function that gives it the old name back, for a host that offers an undo. The web app
+gives "Rename the field…" and "Merge it into another field…"; the plugin and the MCP app give none.
+A host that changes a type or a field calls `schemasChanged()`, and the views on the screen read their
+types again.
+
 `VizClientProvider` also takes `vocabulary`, the names in Engine's vault map
 (`Settings/Vault.md`, read with `get-settings` and `vaultSettingsFrom`) that the views
 read: the task type, its status field and values, the tick and untick values, and the
@@ -234,6 +256,8 @@ contracts to provide:
   to do (`openBlockers`). A source that has `pathOf` (the path of the note a link names) has
   a task's blockers looked up from the task's own note, so the mark is the same wherever the
   chip is drawn. Without `details()` a chip is drawn exactly as before.
+  A source that answers `menuButton()` with true gets a button in each chip that opens the
+  same menu, for touch and the keyboard (#977).
 - Chips for every type (#869): when the source answers `types()` with the types the vault defines
   (`NoteType`: name, display name, icon), a link to a note of any of them is a chip too. It is the
   plain link with the type's icon before it, and after it a project's status or a meeting's day by
@@ -294,7 +318,8 @@ renamed home is still found; `<name> Wiki` is read first).
 The panel leads with a status board: one row for this page and one for its wiki, each with its
 state and its own **Rebuild…** (paid, confirmed in the host's dialog; the row that needs attention
 gets `mod-cta`). With a `WikiControlApi` (`curator-status` and `set-wiki-paused`),
-`useWikiStatus` reads the wiki's live status and `WikiSection` shows its controls: a **Scheduled
+`useWikiStatus` reads the wiki's live status, again every `WIKI_POLL_MS` while a build runs, and
+calls `onFinished` when it ends (#85). `WikiSection` shows its controls: a **Scheduled
 builds** toggle (pause and resume), the last full build and today's budget. Below come collapsible
 sections: **Changed since this build**, **Sources** (Read, Listed, Memoranda, Your corrections, This wiki,
 Instructions), **Pages built from this node** (`PagesBuiltFrom`, which reads
@@ -386,6 +411,7 @@ direct dependency coverage.
 | `src/DossierSection.tsx`, `src/DossierBuild.tsx`, `src/use-dossier-build.ts` | The wiki panel's dossier: its status, what is new since its build, its controls (nightly rebuilds, last build, budget), and building or rebuilding it in the host's dialog |
 | `src/PagesBuiltFrom.tsx`, `src/use-source-impact-review.ts` | Pages built from this node: bounded source-first impact review and exact-generation handoff |
 | `src/HomeRefresh.tsx`, `src/WikiRebuild.tsx` | Rebuild one page or the whole wiki: a free check, then a paid confirm, shown in the host's dialog |
+| `src/PageRebuildNotice.tsx` | How a page rebuild stands after its dialog was closed or the host reloaded (#85): read before anything is said, told once, forgotten through the host's `onForget` |
 | `src/use-viz-*.ts` | Query, schema, edit, draft, bulk, expansion, and mutation state |
 | `src/cell-editors/` | Type-aware inline editors |
 | `src/*Card.tsx` | Node, stats, and spend cards |

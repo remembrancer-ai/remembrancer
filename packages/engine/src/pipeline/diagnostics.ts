@@ -2,8 +2,7 @@ import type Database from 'better-sqlite3';
 import { readReferencePolicyVersion } from '../db/reference-policy-version.js';
 import { listGlobalFields } from '../global-fields/crud.js';
 import { deriveReferenceContexts } from './relationships.js';
-import { buildReferenceCatalog, resolveRelationship, type Candidate, type ReferenceCatalog } from '../resolver/relationship-policy.js';
-import { candidateKeysForNode } from '../resolver/candidate-keys.js';
+import { buildReferenceCatalog, resolveRelationship, withCandidate, type Candidate, type ReferenceCatalog } from '../resolver/relationship-policy.js';
 import { TYPED_REFERENCE_EDGE_SQL } from '../resolver/typed-refresh.js';
 import type { ValidationResult } from '../validation/types.js';
 import type { ReferenceRequest, Resolution } from '../resolver/relationship-policy.js';
@@ -22,34 +21,18 @@ export interface ReferenceDiagnostic {
   resolution: Resolution;
 }
 
-function referenceCatalogForProposal(db: Database.Database, sourceId: string | null, proposed?: Omit<Candidate, 'id'>) {
-  const catalog = buildReferenceCatalog(db);
-  if (proposed) {
-    const candidate: Candidate = { ...proposed, id: sourceId ?? PROPOSED_REFERENCE_NODE_ID };
-    const keys = candidateKeysForNode(candidate);
-    for (const [map, key] of [
-      [catalog.byPath, keys.file_path], [catalog.byTitle, keys.title], [catalog.byBasename, keys.basename],
-      [catalog.byLower, keys.basenameLower], [catalog.byNfcLower, keys.basenameNfcLower],
-    ] as const) {
-      // The catalog is fresh and private to this preview; replace the source's old identity.
-      const mutable = map as Map<string, readonly Candidate[]>;
-      if (sourceId !== null) for (const [name, entries] of mutable) mutable.set(name, entries.filter(entry => entry.id !== sourceId));
-      if (key !== null) mutable.set(key, [...(mutable.get(key) ?? []), candidate]);
-    }
-  }
-  return catalog;
+function referenceCatalogForProposal(catalog: ReferenceCatalog, sourceId: string | null, proposed?: Omit<Candidate, 'id'>) {
+  return proposed ? withCandidate(catalog, { ...proposed, id: sourceId ?? PROPOSED_REFERENCE_NODE_ID }) : catalog;
 }
 
 /** Inspect persisted typed edges after a composed operation, or overlay only its proposed identity. */
 export function* collectStoredReferenceDiagnostics(
   db: Database.Database, sourceId?: string, proposed?: Omit<Candidate, 'id'>,
-  /** A catalog of the current state to reuse across sources; ignored with `proposed`. */
-  shared?: ReferenceCatalog,
+  /** A catalog of the current state to reuse across sources. */
+  shared?: () => ReferenceCatalog,
 ): Iterable<ReferenceDiagnostic> {
   if (readReferencePolicyVersion(db) !== 2) return;
-  const catalog = shared !== undefined && proposed === undefined
-    ? shared
-    : referenceCatalogForProposal(db, sourceId ?? null, proposed);
+  const catalog = referenceCatalogForProposal(shared?.() ?? buildReferenceCatalog(db), sourceId ?? null, proposed);
   const rows = db.prepare(`SELECT relationships.source_id, relationships.target, relationships.rel_type,
     gf.reference_target AS required_type FROM relationships
     JOIN global_fields gf ON gf.name = relationships.rel_type
@@ -86,7 +69,7 @@ export function* recheckInboundDiagnostics(
   // One catalog of the final state serves every source.
   const catalog = buildReferenceCatalog(db);
   for (const [sourceId, keys] of bySource) {
-    for (const diagnostic of collectStoredReferenceDiagnostics(db, sourceId, undefined, catalog)) {
+    for (const diagnostic of collectStoredReferenceDiagnostics(db, sourceId, undefined, () => catalog)) {
       if (!keys.has(key(diagnostic))) continue;
       const opIndex = keys.get(key(diagnostic));
       yield opIndex === undefined ? diagnostic : { ...diagnostic, opIndex };
@@ -98,9 +81,11 @@ export function* recheckInboundDiagnostics(
 export function collectReferenceDiagnostics(
   db: Database.Database, sourceId: string | null, fields: Record<string, unknown>, body: string,
   rawFields: Record<string, string> = {}, proposed?: Omit<Candidate, 'id'>,
+  /** A catalog of the current state that a preview of many nodes asks for once (#1062). */
+  shared?: () => ReferenceCatalog,
 ): ReferenceDiagnostic[] {
   if (readReferencePolicyVersion(db) !== 2) return [];
-  const catalog = referenceCatalogForProposal(db, sourceId, proposed);
+  const catalog = referenceCatalogForProposal(shared?.() ?? buildReferenceCatalog(db), sourceId, proposed);
   const definitions = new Map(listGlobalFields(db).map(field => [field.name, field]));
   return deriveReferenceContexts(fields, body, definitions, rawFields).flatMap(edge => {
     const request = { rawTarget: edge.target, context: edge.referenceContext };

@@ -27,8 +27,26 @@ export function absentDefinitionHash(context:ClassificationContext): string {
 function configured(input:ResolveEnumGroupsInput):EffectiveEnumGroups|null {
   return input.globalGroups===null && input.override===null ? null : resolveEnumGroups(input);
 }
-function stale(actual:string,expected:string|undefined):void {
-  if (actual!==expected) throw new ClassificationError('CLASSIFICATION_STALE_DEFINITION','Classification definition changed or its expected hash is missing.',{expected_hash:expected??null,current_hash:actual});
+/** One guard hash that is missing or no longer right, for the caller to send again (#1010). */
+export interface StaleHash {parameter:keyof EnumGroupGuards;field:string;type?:string;expected_hash:string|null;current_hash:string}
+function staleHash(found:Omit<StaleHash,'expected_hash'>,expected:string|undefined):StaleHash[] {
+  return found.current_hash===expected ? [] : [{...found,expected_hash:expected??null}];
+}
+/** Names every hash that is off, with its field and the right value: which of the two it was used to be a guess. */
+function refuseStale(found:StaleHash[]):void {
+  if(!found.length) return;
+  const each=found.map(h=>`${h.parameter} for '${h.field}'${h.type===undefined?'':` on type '${h.type}'`} ${h.expected_hash===null?'is missing':'is out of date'} (now ${h.current_hash})`);
+  throw new ClassificationError('CLASSIFICATION_STALE_DEFINITION',`The choices or their groups changed, or a hash that guards them was left out: ${each.join('; ')}.`,{expected_hash:found[0].expected_hash,current_hash:found[0].current_hash,stale:found});
+}
+/** The two guards of a type's claim: the shared field's definition, and the type's own once it has the field. */
+function staleClaimHashes(db:Database.Database,schema:string,field:string,input:EnumGroupGuards):StaleHash[] {
+  const global=getGlobalField(db,field);
+  if(!global) return [];
+  const claimed=db.prepare('SELECT 1 FROM schema_field_claims WHERE schema_name=? AND field=?').get(schema,field)!==undefined;
+  return [
+    ...staleHash({parameter:'expected_global_enum_groups_hash',field,type:schema,current_hash:globalClassificationHash(global)},input.expected_global_enum_groups_hash),
+    ...(claimed?staleHash({parameter:'expected_enum_groups_hash',field,type:schema,current_hash:inputDefinitionHash(loadClassificationInput(db,{schema,field}))},input.expected_enum_groups_hash):[]),
+  ];
 }
 export function globalChangeNeedsGuard(db:Database.Database,field:string,input:UpdateGlobalFieldInput):boolean {
   return input.enum_groups!==undefined || input.overrides_allowed?.enum_groups!==undefined || ((input.enum_values!==undefined || input.field_type!==undefined) && (getGlobalField(db,field)?.enum_groups!=null || !!db.prepare('SELECT 1 FROM schema_field_claims WHERE field=? AND enum_groups_override IS NOT NULL LIMIT 1').get(field)));
@@ -37,18 +55,16 @@ export function previewEnumGroupChange(db:Database.Database,proposal:EnumGroupPr
   return db.transaction(()=>{
     const global=getGlobalField(db,proposal.field);
     if(!global) throw new ClassificationError('CLASSIFICATION_INVALID_CONFIG','Global field does not exist.');
-    const globalHash=globalClassificationHash(global);
     let pairs:{before:ResolveEnumGroupsInput;after:ResolveEnumGroupsInput;absent?:boolean}[];
     if(proposal.schema!==undefined) {
       const input=proposal.input;
       const current=readCurrentClaims(db,proposal.schema).find(c=>c.field===proposal.field);
       const before:ResolveEnumGroupsInput=current ? loadClassificationInput(db,{schema:proposal.schema,field:proposal.field}) : {context:{schema:proposal.schema,field:proposal.field},fieldType:global.field_type,globalValues:global.enum_values,typeValues:null,globalGroups:global.enum_groups??null,override:null,overrideAllowed:global.overrides_allowed.enum_groups===true};
-      stale(globalHash,input.expected_global_enum_groups_hash);
-      if(current) stale(inputDefinitionHash(before),input.expected_enum_groups_hash);
+      refuseStale(staleClaimHashes(db,proposal.schema,proposal.field,input));
       const after={...before,typeValues:input.enum_values_override===undefined?(proposal.replace?null:before.typeValues):input.enum_values_override,override:input.enum_groups_override===undefined?before.override:input.enum_groups_override};
       configured(after);pairs=[{before,after,absent:!current}];
     } else {
-      const input=proposal.input;stale(globalHash,input.expected_enum_groups_hash);
+      const input=proposal.input;refuseStale(staleHash({parameter:'expected_enum_groups_hash',field:proposal.field,current_hash:globalClassificationHash(global)},input.expected_enum_groups_hash));
       const next={...global,...input,enum_groups:input.enum_groups===undefined?global.enum_groups??null:input.enum_groups,overrides_allowed:{...global.overrides_allowed,...input.overrides_allowed}};
       validateClassificationState(db,proposal.field,next);
       pairs=(db.prepare('SELECT schema_name FROM schema_field_claims WHERE field=? ORDER BY schema_name').all(proposal.field) as {schema_name:string}[]).map(c=>{
@@ -90,14 +106,16 @@ export function previewSchemaClassification(db:Database.Database,schema:string,i
   const full='field_claims' in input?input.field_claims:undefined;
   const claims=full??[...('add_field_claims' in input?input.add_field_claims??[]:[]),...('update_field_claims' in input?input.update_field_claims??[]:[])];
   const previews:EnumGroupPreview[]=[];
-  const affectedClaims=claims.filter(claim=>{const old=current.get(claim.field),global=getGlobalField(db,claim.field);return claim.enum_groups_override!==undefined || ((claim.enum_values_override!==undefined || full!==undefined || !old) && (old?.enum_groups_override!=null || global?.enum_groups!=null));});
+  // A field removed and added back in one call is replaced whole, as in a full replacement (#1010).
+  const readded=new Set('remove_field_claims' in input&&'add_field_claims' in input?(input.add_field_claims??[]).map(c=>c.field).filter(f=>input.remove_field_claims?.includes(f)):[]);
+  const whole=(claim:ClaimInput):boolean=>full!==undefined || readded.has(claim.field);
+  const affectedClaims=claims.filter(claim=>{const old=current.get(claim.field),global=getGlobalField(db,claim.field);return claim.enum_groups_override!==undefined || ((claim.enum_values_override!==undefined || whole(claim) || !old) && (old?.enum_groups_override!=null || global?.enum_groups!=null));});
   const nodes=(db.prepare('SELECT COUNT(*) AS n FROM node_types WHERE schema_type=?').get(schema) as {n:number}).n;
   if(nodes*affectedClaims.length>100000) throw new ClassificationError('CLASSIFICATION_LIMIT_EXCEEDED','Preview exceeds 100,000 node/context pairs.');
+  refuseStale(affectedClaims.flatMap(claim=>staleClaimHashes(db,schema,claim.field,claim)));
   for(const claim of affectedClaims) {
-    const old=current.get(claim.field);const global=getGlobalField(db,claim.field);
-    const replacement=full!==undefined?{...claim,enum_groups_override:claim.enum_groups_override??null}:claim;
-    const affected=claim.enum_groups_override!==undefined || ((claim.enum_values_override!==undefined || full!==undefined || !old) && (old?.enum_groups_override!=null || global?.enum_groups!=null));
-    if(affected) previews.push(previewEnumGroupChange(db,{schema,field:claim.field,replace:full!==undefined,input:replacement}));
+    const replacement=whole(claim)?{...claim,enum_groups_override:claim.enum_groups_override??null}:claim;
+    previews.push(previewEnumGroupChange(db,{schema,field:claim.field,replace:whole(claim),input:replacement}));
   }
   if(previews.reduce((n,p)=>n+p.evaluated_node_context_pairs,0)>100000) throw new ClassificationError('CLASSIFICATION_LIMIT_EXCEEDED','Preview exceeds 100,000 node/context pairs.');
   let examples=0,bytes=2;

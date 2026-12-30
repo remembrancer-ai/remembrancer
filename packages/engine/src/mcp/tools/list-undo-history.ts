@@ -21,7 +21,7 @@ export function registerListUndoHistory(
 ): void {
   server.tool(
     'list-undo-history',
-    'List recent undo operations. Each operation corresponds to one user-intent tool call (create-node, update-node, delete-node, batch-mutate, etc.) and can be reversed via undo-operations. Filters by time window, source tool, note, and status. Pure read — no side effects.',
+    'List recent undo operations. Each operation corresponds to one user-intent tool call (create-node, update-node, delete-node, batch-mutate, etc.) and can be reversed via undo-operations. made_by says who made it: "web app" and "Obsidian" are the user\'s own hand there, a name ending in "chat" is a chat of the suite, "Curator" is its automatic and requested work, and any other AI client is named by its sign-in; null where it was not kept. Filters by time window, source tool, note, and status. Pure read — no side effects.',
     paramsShape,
     async (params) => {
       const result = listOperations(db, {
@@ -42,6 +42,7 @@ export function registerListUndoHistory(
           schema_count: o.schema_count,
           global_field_count: o.global_field_count,
           status: o.status,
+          made_by: o.made_by ?? null,
         })),
         truncated: result.truncated,
       });

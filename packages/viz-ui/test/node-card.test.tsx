@@ -126,7 +126,7 @@ describe('the One note view renders the note\'s Markdown (#637)', () => {
     expect(container.querySelector('hr')).toBeTruthy();
     expect(container.querySelector('.vm-tag')?.textContent).toBe('#tag');
     fireEvent.click(screen.getByRole('button', { name: 'Other Note' }));
-    expect(onOpenPreview).toHaveBeenCalledWith({ title: 'Other Note' });
+    expect(onOpenPreview).toHaveBeenCalledWith({ title: 'Other Note', heading: 'Section' });
     expect(container.textContent).not.toMatch(/\[\[|\]\]|\[!note\]|==|```/);
   });
 

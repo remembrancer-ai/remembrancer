@@ -22,6 +22,17 @@ once.
   typed price.
 - `@vault/client-core/curator` reads and starts the Curator's work for `@vault/viz-ui`'s wiki panel
   and dialogs: builds, single pages, new wikis, dossiers, pausing.
+- `@vault/client-core/fields` reads the vault's types and their fields, says which fields of a node may
+  be edited (`editableFields`) and which control each gets (`noteFormModel`, `quickControls` for a
+  menu), and compares field values. The chips' menus of both clients go by it.
+- `@vault/client-core/form` is the form a node is made and edited with, worked out from its type's fields,
+  and how a line of a text is read as a new node: its title, and what moves into its text. Its styles are
+  `form.css`.
+- `@vault/client-core/lines` reads the lists of a Markdown text from its syntax tree (`ListReader`), the line
+  that is given a type with what is under it (`readTyped`), and what the menu of types offers (`typeMenu`), so
+  both editors take the same lines along.
+- `@vault/client-core/related` orders the notes related to one: grouped by type, and tasks by what is
+  left to do.
 - `@vault/client-core/merge` is the merge dialog: what `merge-nodes` would do, a choice for each
   field that differs, the merge and its undo. A host says how it knows each note's id.
 

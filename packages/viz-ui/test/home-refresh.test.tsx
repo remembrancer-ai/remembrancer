@@ -97,16 +97,18 @@ it.each(['FORBIDDEN', 'READINESS_UNAVAILABLE', 'SHUTTING_DOWN'].flatMap(code => 
   expect(saved).toBe(replaced ? 'newer-request' : null);
 });
 it('previews free, persists identity before one confirmation, and shows both generation links', async () => {
-  const events: string[] = [];
+  const events: unknown[] = [];
   const api: HomeRefreshApi = { preview: vi.fn(async () => preview), execute: vi.fn(async request => { events.push('send'); return { ...status, request_id: request.request_id }; }), status: vi.fn() };
   const inspect = vi.fn();
   render(<HomeRefresh api={api} outputRevisionId="old" expectedNamespace="vault"
-    onPersist={async () => { events.push('persist'); }} onClose={() => {}} onInspect={inspect} />);
+    onPersist={async (value, id) => { events.push(value ? { saved: value } : { forgot: id }); }} onClose={() => {}} onInspect={inspect} />);
   const button = await screen.findByRole('button', { name: 'Rebuild page' });
   expect(api.execute).not.toHaveBeenCalled();
   fireEvent.click(button); fireEvent.click(button);
   await screen.findByText('Home refreshed');
-  expect(events).toEqual(['persist', 'send']);
+  // Saved with the page it rebuilds, to name it by later, and forgotten once how it ended is on screen (#85).
+  const id = vi.mocked(api.execute).mock.calls[0]![0].request_id;
+  await waitFor(() => expect(events).toEqual([{ saved: { request_id: id, vault_namespace: 'vault', title: 'Project home', node_id: 'home' } }, 'send', { forgot: id }]));
   expect(api.execute).toHaveBeenCalledTimes(1);
   expect(document.body.textContent).not.toContain('tokens in'); // no count to show
   fireEvent.click(screen.getByText('Show the previous build'));
@@ -275,4 +277,16 @@ it('drops the started line once the rebuild has ended', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild page' }));
   await screen.findByText('Home refreshed');
   expect(screen.queryByText(/You can close this/)).toBeNull();
+});
+
+it.each([['committed', true], ['failed', true], ['conflict', true], ['uncertain', false], ['preparing', false]] as const)('forgets a saved rebuild shown as %s: %s, and goes on showing it (#85)', async (phase, forgotten) => {
+  const persist = vi.fn(async () => {});
+  const api = { preview: vi.fn(), execute: vi.fn(), status: vi.fn(async () => ({ ...status, phase, message: 'How it went' })) };
+  const props = { api, expectedNamespace: 'vault', onPersist: persist, onClose: vi.fn(), onInspect: vi.fn() };
+  render(<HomeRefresh {...props} resume={{ request_id: 'request', vault_namespace: 'vault', title: 'Acme Wiki - Risks' }} />);
+  await screen.findByText('How it went');
+  expect(screen.getByRole('heading', { name: 'Rebuild of “Acme Wiki - Risks”' })).toBeTruthy();
+  // Forgotten right after it is on screen, not with it.
+  await waitFor(() => expect(persist.mock.calls).toEqual(forgotten ? [[null, 'request']] : []));
+  expect(api.execute).not.toHaveBeenCalled();
 });

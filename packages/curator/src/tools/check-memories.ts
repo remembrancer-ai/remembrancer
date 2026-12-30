@@ -12,9 +12,9 @@ export const checkMemoriesInput = {
     .describe('status (default): recent checks, or one run\'s changes. preview: check memories and keep the changes for a decision. apply: make a preview\'s changes. run: check and change at once. undo: take changes back.'),
   run_id: z.string().min(1).optional().describe('status, apply, undo: the run.'),
   memory_ids: z.array(z.number().int().positive()).min(1).max(CHECK_LIMITS.maxIds).optional()
-    .describe('preview, run: only these memories (default: the next in line). undo: the last change of each; an earlier one goes back with its run_id.'),
+    .describe('preview, run: only these memories (default: the next in line). undo: the last change of each, for changes the user says are wrong; an earlier one goes back with its run_id.'),
   except: z.array(z.number().int().positive()).max(CHECK_LIMITS.maxChanges).optional()
-    .describe('apply: memories the user wants left as they are.'),
+    .describe('apply: memories the user wants left as they are. Only those they named.'),
   changes: z.number().int().min(1).max(CHECK_LIMITS.maxChanges).optional()
     .describe(`preview, run: stop once this many changes are found (default ${CHECK_LIMITS.defaultChanges}).`),
   limit_usd: z.number().positive().max(CHECK_LIMITS.maxLimitUsd).optional()
@@ -33,7 +33,7 @@ export const CHECK_MEMORIES_DESCRIPTION =
   'Check whether memories still stand: a model reads each one against the note or chat it came from and the newest notes about the same things, then keeps it, rewords it, marks it over, retires it as a repeat or as never said, or leaves a question for the user. '
   + 'The nightly check (curator setting memoryCheckEnabled) does this by itself; use this to look at what it did, to undo it, or to try it first: where the setting is off, let the user see a preview before they turn it on. '
   + 'What the user has settled themselves is never changed. preview and run answer at once and go on in the background, from minutes to an hour or more: follow them with status and the run_id. '
-  + 'Show a preview\'s changes (before, after, because) and let the user name the ones they disagree with; then call apply with those in except. A change can be undone, but not one that brings back what the user has ruled out since or before. Requires the curate:trigger scope.';
+  + 'Show a preview\'s changes (before, after, because) and let the user name the ones they disagree with; then call apply with those in except. What a memory says once they turned a change to it down, in except or by undo with memory_ids, counts as their word: no later check changes it, it can only ask them. Undoing a whole run says nothing about each memory. A change can be undone, but not one that brings back what the user has ruled out since or before. An undone memory with replacement_stays has beside it the one the check had written in its place, changed or used since: ask the user which of the two holds. Requires the curate:trigger scope.';
 
 const TAKES: Record<Args['action'], ReadonlyArray<keyof Args>> = {
   status: ['run_id', 'offset'], preview: ['memory_ids', 'changes', 'limit_usd'], run: ['memory_ids', 'changes', 'limit_usd'], apply: ['run_id', 'except'], undo: ['run_id', 'memory_ids', 'dry_run'],
@@ -63,7 +63,7 @@ export function makeCheckMemoriesHandler(deps: CoreDeps): ToolHandler<Args> {
           if ((run_id === undefined) === (memory_ids === undefined)) return refuse('INVALID_PARAMS', 'undo needs either run_id or memory_ids.');
           const all = await undoMemoryCheck(deps, run_id === undefined ? { ids: memory_ids! } : { run: run_id }, dry_run);
           const back = all.filter(one => one.undone);
-          return reply({ ok: true, dry_run, undone: back.length, memories: back.slice(0, CHECK_LIMITS.shown).map(({ memory_id, content }) => ({ memory_id, content })),
+          return reply({ ok: true, dry_run, undone: back.length, memories: back.slice(0, CHECK_LIMITS.shown).map(({ memory_id, content, replacement_stays }) => ({ memory_id, content, ...(replacement_stays ? { replacement_stays } : {}) })),
             left_alone: all.filter(one => !one.undone).map(({ memory_id, why }) => ({ memory_id, why })) });
         }
       }

@@ -27,7 +27,8 @@ import {
   type DossierEvidence, type DossierSubject, type DossierTarget,
 } from './evidence.js';
 import {
-  DOSSIER_WEB_FIELD, WEB_SECTION, asksForWeb, dossierWebPlan, searchDossierWeb, webBytesBound, webBytesEstimate, withWebSection,
+  DOSSIER_WEB_DETAIL_FIELD, DOSSIER_WEB_FIELD, WEB_SECTION, asksForWeb, detailText, dossierWebPlan, searchDossierWeb,
+  webBytesBound, webBytesEstimate, withWebSection,
   type DossierWebPlan, type DossierWebSearch,
 } from './web.js';
 import { isDossierPlaceholder, recordDossierBuild } from '../db/dossiers.js';
@@ -142,8 +143,9 @@ interface PreparedDossier {
 }
 
 /** How a build treats the web (#745): `wanted` is the `web` argument (else the note's field), and only
- *  a live build in the lane searches; a dry run and the up-front checks never do. */
-interface WebOption { readonly wanted?: boolean | undefined; readonly search: boolean }
+ *  a live build in the lane searches; a dry run and the up-front checks never do. `detail` is the
+ *  `web_detail` argument, in place of the note's own (#991). */
+interface WebOption { readonly wanted?: boolean | undefined; readonly detail?: string | undefined; readonly search: boolean }
 
 /** Two calls' token counts added together. */
 function plusUsage(a: TokenUsage | undefined, b: TokenUsage): TokenUsage {
@@ -167,7 +169,10 @@ function olderEngine(error: unknown): boolean {
 async function prepareDossier(deps: CoreDeps, target: DossierTarget, generatedAt: Date, runRef: string,
   known?: DossierSubject, web: WebOption = { search: false }): Promise<PreparedDossier> {
   const subject = known ?? await resolveDossierSubject(deps, target);
-  const webPlan = dossierWebPlan(deps.config, subject, web.wanted ?? asksForWeb(subject.node.fields?.[DOSSIER_WEB_FIELD]));
+  const webPlan = dossierWebPlan(deps.config, subject, web.wanted ?? asksForWeb(subject.node.fields?.[DOSSIER_WEB_FIELD]), web.detail);
+  if (web.detail !== undefined && webPlan.needsDetail && webPlan.detail !== null && webPlan.detailWords.length === 0) {
+    throw new DossierError('INVALID_PARAMS', `web_detail: "${webPlan.detail}" doesn't tell "${subject.title}" from someone else with this name. Give a company, a job or a city.`);
+  }
   const status = await deps.engine.inspectProvenance({ select: 'status' });
   if (status.select !== 'status' || status.capability_version !== 1) {
     throw new DossierError('UPGRADE_REQUIRED', 'This Engine cannot record what a page was built from; update it to build dossiers.');
@@ -384,22 +389,37 @@ export async function recentSearchUsd(deps: Pick<CoreDeps, 'engine'>, now = new 
  *  changed, with no second check. */
 interface WithWeb { readonly estimated_usd: number | null; readonly worst_case_usd: number | null; readonly fits: boolean; readonly refusal: string | null }
 
+/** What a live build writes in the note's detail field (#991): undefined leaves it, null takes it off. Only a
+ *  search that needs a detail has one saved. */
+function detailToSet(plan: DossierWebPlan, subject: DossierSubject, given: string | undefined): string | null | undefined {
+  if (given === undefined || !plan.needsDetail) return undefined;
+  const now = detailText(subject.node.fields?.[DOSSIER_WEB_DETAIL_FIELD]);
+  const next = detailText(given);
+  return next === now ? undefined : next === '' ? null : next;
+}
+
 /** The web part of the dry run (#745): the note's field, what `web` would set, whether this build
  *  would search and with what, whether the subject can be searched for at all, and what it keeps.
  *  It searches nothing. */
-function webView(deps: CoreDeps, prepared: PreparedDossier, requested: boolean | undefined, searchCost: { usd: number; searches: number } | null,
+function webView(deps: CoreDeps, prepared: PreparedDossier, requested: { readonly web?: boolean | undefined; readonly detail?: string | undefined },
+  searchCost: { usd: number; searches: number } | null,
   other: { readonly withWeb: WithWeb | null; readonly withoutWeb: WithWeb | null }) {
   const plan = prepared.webPlan;
   // Whether a build that asked for the web would search: what a box can offer.
-  const eligible = plan.wanted ? plan : dossierWebPlan(deps.config, prepared.subject, true);
+  const eligible = plan.wanted ? plan : dossierWebPlan(deps.config, prepared.subject, true, requested.detail);
   const current = asksForWeb(prepared.subject.node.fields?.[DOSSIER_WEB_FIELD]);
   const config = deps.config;
   const keeps = eligible.companies.length > 0
     ? `results whose title or text names ${eligible.names.map(name => `"${name}"`).join(' or ')} and one of ${eligible.companies.map(name => `"${name}"`).join(', ')}`
-    : `results whose title or text names ${eligible.names.map(name => `"${name}"`).join(' or ')}`;
-  const setNote = requested !== undefined && requested !== current
-    ? ` This build would ${requested ? `set "${DOSSIER_WEB_FIELD}: true" on the note, so later builds and nightly rebuilds search too` : `take "${DOSSIER_WEB_FIELD}" off the note`}.`
-    : '';
+    : `results whose title or text names ${eligible.names.map(name => `"${name}"`).join(' or ')}`
+      + (eligible.detailWords.length > 0 ? ` and holds each of ${eligible.detailWords.map(word => `"${word}"`).join(', ')}` : '');
+  const set = requested.web !== undefined && requested.web !== current ? requested.web : undefined;
+  const setDetail = detailToSet(eligible, prepared.subject, requested.detail);
+  const setNote = (set !== undefined
+    ? ` This build would ${set ? `set "${DOSSIER_WEB_FIELD}: true" on the note, so later builds and nightly rebuilds search too` : `take "${DOSSIER_WEB_FIELD}" off the note`}.`
+    : '')
+    + (setDetail === undefined ? '' : setDetail === null ? ` It would take "${DOSSIER_WEB_DETAIL_FIELD}" off the note.` : ` It would save "${setDetail}" there as ${DOSSIER_WEB_DETAIL_FIELD}.`)
+    + (requested.detail !== undefined && !eligible.needsDetail ? ` web_detail is not used or saved: ${eligible.companies.length > 0 ? 'the note names a company' : 'only a person needs one'}.` : '');
   const note = plan.on
     ? `The build makes one web search through the Engine for "${plan.query}", reads the first ${Math.min(config.webFetchTop, config.webSearchResults)} `
       + `of up to ${config.webSearchResults} results in full (${config.webFetchCharCap.toLocaleString('en-US')} characters each), and keeps the ${keeps}. `
@@ -408,18 +428,19 @@ function webView(deps: CoreDeps, prepared: PreparedDossier, requested: boolean |
     : plan.wanted
       ? `${plan.reason} The dossier is built from the vault alone.${setNote}`
       : `Off: built from the vault alone. web true would set "${DOSSIER_WEB_FIELD}: true" on the note, so builds search the web: `
-        + 'a company\'s always, a person\'s only with the company their note links them to.';
-  return { current: current ? 'on' as const : 'off' as const, ...(requested !== undefined && requested !== current ? { would_set: requested ? 'on' as const : 'off' as const } : {}),
-    searches: plan.on, can_search: eligible.on, ...(eligible.reason !== null ? { why_not: eligible.reason } : {}),
+        + 'a company\'s always, a person\'s only with the company their note links them to or another detail that identifies them (web_detail).';
+  return { current: current ? 'on' as const : 'off' as const, ...(set !== undefined ? { would_set: set ? 'on' as const : 'off' as const } : {}),
+    searches: plan.on, can_search: eligible.on, needs_detail: eligible.needsDetail,
+    ...(eligible.detail !== null ? { detail: eligible.detail } : {}), ...(eligible.reason !== null ? { why_not: eligible.reason } : {}),
     ...(eligible.query !== null ? { query: eligible.query, keeps } : {}),
     ...(searchCost ? { search_usd: searchCost.usd } : {}), ...(other.withWeb ? { with_web: other.withWeb } : {}),
     ...(other.withoutWeb ? { without_web: other.withoutWeb } : {}), note };
 }
 
-export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts: { readonly rebuild?: DossierRebuild; readonly web?: boolean } = {}) {
+export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts: { readonly rebuild?: DossierRebuild; readonly web?: boolean; readonly webDetail?: string } = {}) {
   const generatedAt = new Date();
   const runRef = randomUUID();
-  const prepared = await prepareDossier(deps, target, generatedAt, runRef, undefined, { wanted: opts.web, search: false });
+  const prepared = await prepareDossier(deps, target, generatedAt, runRef, undefined, { wanted: opts.web, detail: opts.webDetail, search: false });
   let capture: { item_count: number; payload_bytes: number };
   try {
     const result = await deps.engine.prepareProvenance({ attempt_key: randomUUID(), run_ref: runRef, project_id: prepared.subject.id,
@@ -444,7 +465,7 @@ export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts
     cap = { cap_usd: null, remaining_usd: null, fits: false, refusal: budgetRefusalDetail(error) };
   }
   const reads = readsOf(prepared.gathered);
-  const eligible = prepared.webPlan.wanted ? prepared.webPlan : dossierWebPlan(deps.config, prepared.subject, true);
+  const eligible = prepared.webPlan.wanted ? prepared.webPlan : dossierWebPlan(deps.config, prepared.subject, true, opts.webDetail);
   // The ledger is read for the search's cost only when this build would search.
   const searchCost = prepared.webPlan.on ? await recentSearchUsd(deps, generatedAt) : null;
   // The cost with the search turned the other way, so the dialog's box can change it in either
@@ -459,7 +480,8 @@ export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts
     }
     return { estimated_usd: otherCost.estimated_usd, worst_case_usd: otherCost.worst_case_usd, fits: otherCap.fits, refusal: otherCap.refusal };
   };
-  const withWeb = !prepared.webPlan.on && eligible.on ? await otherWay({ estimate: webBytesEstimate(deps.config), bound: webBytesBound(deps.config) }) : null;
+  // Also while only the detail is missing (#991): the dialog asks for it, and it changes no cost.
+  const withWeb = !prepared.webPlan.on && (eligible.on || eligible.needsDetail) ? await otherWay({ estimate: webBytesEstimate(deps.config), bound: webBytesBound(deps.config) }) : null;
   const withoutWeb = prepared.webPlan.on ? await otherWay(null) : null;
   return {
     dry_run: true as const,
@@ -470,7 +492,7 @@ export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts
     reads,
     sections: sectionsView(prepared.sections),
     rebuild: rebuildView(prepared.subject, opts.rebuild),
-    web: webView(deps, prepared, opts.web, searchCost, { withWeb, withoutWeb }),
+    web: webView(deps, prepared, { web: opts.web, detail: opts.webDetail }, searchCost, { withWeb, withoutWeb }),
     ...(reads.memories.left_out > 0 ? { memories_note: `The page will say it was built from ${memoryCountPhrase(prepared.gathered.memories)}.` } : {}),
     model: { ref: prepared.policy.model, provider: prepared.preview.provider, max_output_tokens: prepared.policy.maxTokens },
     request_bytes: Buffer.byteLength(canonical(prepared.preview.payload as Json), 'utf8'),
@@ -480,7 +502,7 @@ export async function previewDossier(deps: CoreDeps, target: DossierTarget, opts
       : 'The model has no pricing, so the cost is not known.' },
     daily_budget: cap,
     ...(cap.fits ? { next: { tool: 'build-dossier', arguments: { node_id: prepared.subject.id, dry_run: false, ...(opts.rebuild ? { rebuild: opts.rebuild } : {}),
-      ...(opts.web !== undefined ? { web: opts.web } : {}) },
+      ...(opts.web !== undefined ? { web: opts.web } : {}), ...(opts.webDetail !== undefined ? { web_detail: opts.webDetail } : {}) },
       purpose: `Write "${prepared.page.title}" with ${check === null ? 'one paid call' : 'two paid calls (the page and its rule check)'} on ${prepared.policy.model}, from today's cap.` } } : {}),
   };
 }
@@ -531,6 +553,11 @@ function failureDetail(error: unknown, capture: HomeCapture | undefined, call?: 
   return message(error).slice(0, 500);
 }
 
+/** Whom a kept result had to name, in words. */
+function themAsSearched(plan: DossierWebPlan): string {
+  return plan.companies.length > 0 ? 'them with their company' : plan.detail !== null ? `them with "${plan.detail}"` : 'them';
+}
+
 /** What a build's web search came to (#745), for its Log line and reply: empty when it was not asked for. */
 export function webPhrase(plan: DossierWebPlan, search: DossierWebSearch | null, lines: number): string {
   if (!plan.wanted) return '';
@@ -539,11 +566,11 @@ export function webPhrase(plan: DossierWebPlan, search: DossierWebSearch | null,
   if (search.failed !== null) return `; the web search failed (${search.failed}), so it was built from the vault alone`;
   if (search.found === 0) return '; the web search found nothing';
   if (search.results.length === 0 && search.trimmed === 0) {
-    return `; none of the ${plural(search.found, 'web result')} named ${plan.companies.length > 0 ? 'them with their company' : 'them'}`;
+    return `; none of the ${plural(search.found, 'web result')} named ${themAsSearched(plan)}`;
   }
   const kept = search.results.length;
   return `; ${plural(lines, 'line')} from ${kept} of ${plural(search.found, 'web result')}`
-    + `${search.leftOut > 0 ? ` (${search.leftOut} did not name ${plan.companies.length > 0 ? 'them with their company' : 'them'})` : ''}`
+    + `${search.leftOut > 0 ? ` (${search.leftOut} did not name ${themAsSearched(plan)})` : ''}`
     + `${search.trimmed > 0 ? `, ${search.trimmed} more left out to fit the capture limits` : ''}`;
 }
 
@@ -776,6 +803,8 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
   readonly rebuild?: DossierRebuild;
   /** Search the web (#745): set on the note as `dossier_web: true` (false removes it) before the build is queued. */
   readonly web?: boolean;
+  /** What else identifies a person with no company (#991): kept on the note as `dossier_web_detail`; empty removes it. */
+  readonly webDetail?: string;
   /** Await the build's outcome, still tracked in background builds (the nightly phase, #714). */
   readonly wait?: boolean;
   /** Asked when the build's turn in the queue comes; false skips it (a scheduled rebuild no longer behind). */
@@ -789,7 +818,7 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
       queued_at: existing.since, detail: 'A build of this dossier is already queued or running, so nothing was started. Follow it with curator-status.',
       follow: follow(existing.name ?? subject.title) };
   }
-  const prepared = await prepareDossier(deps, target, new Date(), randomUUID(), subject, { wanted: opts.web, search: false });
+  const prepared = await prepareDossier(deps, target, new Date(), randomUUID(), subject, { wanted: opts.web, detail: opts.webDetail, search: false });
   const rules = prepared.gathered.memories.rules;
   // The pages a search would add count at their cap (#745): the search itself runs in the lane.
   const cost = costOf(deps, prepared.request, null, rules.length > 0 ? { rules, answer: null } : null,
@@ -810,6 +839,8 @@ export async function startDossier(deps: CoreDeps, target: DossierTarget, opts: 
     fields[DOSSIER_FIELD] = opts.rebuild === 'on-change' ? 'on-change' : null;
   }
   if (opts.web !== undefined && asksForWeb(subject.node.fields?.[DOSSIER_WEB_FIELD]) !== opts.web) fields[DOSSIER_WEB_FIELD] = opts.web ? true : null;
+  const detail = detailToSet(prepared.webPlan, subject, opts.webDetail);
+  if (detail !== undefined) fields[DOSSIER_WEB_DETAIL_FIELD] = detail;
   const title = prepared.page.title;
   const runRef = randomUUID();
   // The field changes are the build's (#776): recorded under its run, so its entry shows them, never

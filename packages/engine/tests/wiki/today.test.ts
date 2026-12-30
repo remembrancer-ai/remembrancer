@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestDb } from '../helpers/db.js';
 import { buildProjectDigest } from '../../src/wiki/digest.js';
 import { buildProjectEvidence } from '../../src/wiki/evidence.js';
-import { addCalendarDays, calendarDate, wikiTimeZone } from '../../src/wiki/today.js';
+import { addCalendarDays, calendarDate, dayStart, wikiTimeZone } from '../../src/wiki/today.js';
 import { renderWikiLiveSections } from '../../src/wiki/write-helpers.js';
 import { setStoredSettings } from '../../src/settings/store.js';
 
@@ -19,6 +19,23 @@ function pinClock(iso: string): number {
   vi.setSystemTime(new Date(iso));
   return Date.now();
 }
+
+describe('dayStart', () => {
+  const start = (date: string, zone: string): string => new Date(dayStart(date, zone)).toISOString();
+
+  it('is midnight in the zone, on either side of UTC and of a clock change', () => {
+    expect(start('2026-12-28', 'UTC')).toBe('2026-12-28T00:00:00.000Z');
+    expect(start('2026-03-08', 'America/New_York')).toBe('2026-03-08T05:00:00.000Z');
+    expect(start('2026-03-09', 'America/New_York')).toBe('2026-03-09T04:00:00.000Z');
+    expect(start('2026-12-28', 'Asia/Kolkata')).toBe('2026-12-27T18:30:00.000Z');
+    expect(start('2026-12-28', 'Pacific/Kiritimati')).toBe('2026-12-27T10:00:00.000Z');
+  });
+
+  it('is the first moment of a day whose midnight is skipped', () => {
+    // Clocks in Santiago went from 23:59 on September 5 to 1:00 on September 6.
+    expect(start('2026-09-06', 'America/Santiago')).toBe('2026-09-06T04:00:00.000Z');
+  });
+});
 
 describe('calendarDate and addCalendarDays', () => {
   it('gives the date in the zone, not in UTC', () => {

@@ -82,14 +82,25 @@ function nightlyHint(p: DossierPreview, nightly: boolean, subject: string): stri
     : 'Rebuilt only when you ask. The wiki panel shows when it is out of date.';
 }
 
-/** What the web box does, said next to it (#745). */
-function webHint(p: DossierPreview, web: boolean, subject: string): string {
+/** Whether a detail can tell a person from someone else with their name: more than the name again, or the
+ *  note's own that was not enough. The Curator checks it too. */
+function tellsApart(detail: string, name: string, w: NonNullable<DossierPreview['web']>): boolean {
+  if (detail === w.detail && !w.can_search) return false;
+  const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const own = new Set(wordsOf(name));
+  return wordsOf(detail).some(word => !own.has(word) && (word.length > 1 || /\p{Lo}/u.test(word)));
+}
+
+/** What the web box does, said next to it (#745). `detail`: what else identifies a person with no company. */
+function webHint(p: DossierPreview, web: boolean, subject: string, detail: string | null): string {
   const w = p.web!;
-  if (!w.can_search) return `${w.why_not ?? 'There is nothing to search the web for.'} It is built from your notes only.`;
-  const search = `Searches the web once for “${w.query ?? subject}”, which goes to the search provider. What it finds gets a section of its own, “From the web”.`;
-  if (web && !w.on) return `${search} Later builds search too. This is saved on ${subject} as dossier_web: true when the build starts.`;
-  if (!web && w.on) return 'Built from your notes only, from this build on.';
-  return web ? search : 'Built from your notes only.';
+  if (!w.can_search && !w.needs_detail) return `${w.why_not ?? 'There is nothing to search the web for.'} It is built from your notes only.`;
+  if (!web) return w.on ? 'Built from your notes only, from this build on.' : 'Built from your notes only.';
+  if (detail !== null && !tellsApart(detail, subject, w)) return 'Remembrancer needs one more detail, so it doesn’t find someone else with this name.';
+  const search = `Searches the web once for “${detail === null ? w.query ?? subject : `${subject} ${detail}`}”, which goes to the search provider.`
+    + `${detail === null ? '' : ' Only pages with the name and every word of the detail are kept.'} What it finds gets a section of its own, “From the web”.`;
+  const saved = [...(w.on ? [] : ['dossier_web: true']), ...(detail === null || detail === w.detail ? [] : [`dossier_web_detail: ${detail}`])];
+  return saved.length === 0 ? search : `${search} Later builds search too. This is saved on ${subject} as ${words(saved)} when the build starts.`;
 }
 
 /**
@@ -109,6 +120,7 @@ function Build(props: DossierBuildProps & { onAgain: () => void }) {
   const { phase, title, preview, status, ended, blocked, error } = state;
   const [nightly, setNightly] = useState<boolean | null>(null);
   const [web, setWeb] = useState<boolean | null>(null);
+  const [detail, setDetail] = useState<string | null>(null);
   // The boxes start at the note's own settings, once the check has read them.
   useEffect(() => { if (preview) setNightly(n => n ?? preview.rebuild === 'on-change'); }, [preview]);
   useEffect(() => { if (preview?.web) setWeb(w => w ?? preview.web!.on); }, [preview]);
@@ -122,8 +134,13 @@ function Build(props: DossierBuildProps & { onAgain: () => void }) {
   const left = offer?.remaining_usd ?? null;
   const share = cap && left !== null ? Math.max(0, Math.min(100, Math.round((left / cap) * 100))) : null;
   const on = nightly ?? preview?.rebuild === 'on-change';
+  // A person whose note names no company can be searched for once something else identifies them (#991).
+  const needsDetail = preview?.web?.needs_detail === true;
+  const offersWeb = needsDetail || preview?.web?.can_search === true;
   // A subject that can't be searched for is never searched, whatever its note says.
-  const searching = (web ?? preview?.web?.on ?? false) && preview?.web?.can_search === true;
+  const searching = (web ?? preview?.web?.on ?? false) && offersWeb;
+  const identified = needsDetail ? (detail ?? preview?.web?.detail ?? '').replace(/\s+/g, ' ').trim() : null;
+  const lacksDetail = searching && identified !== null && !tellsApart(identified, title, preview!.web!);
   const priced = offer ? costWith(offer, offer.web ? searching : undefined) : null;
   const waiting = phase === 'running' && waitingInLane(status, page);
   const said = outcome(ended, page);
@@ -188,10 +205,14 @@ function Build(props: DossierBuildProps & { onAgain: () => void }) {
       <p className="vp-hint">{nightlyHint(offer, on, title)}</p>
       {offer.web && <>
         <label className="vp-check">
-          <input type="checkbox" checked={searching} disabled={phase !== 'ready' || !offer.web.can_search} onChange={e => setWeb(e.target.checked)} />
+          <input type="checkbox" checked={searching} disabled={phase !== 'ready' || !offersWeb} onChange={e => setWeb(e.target.checked)} />
           Also search the web
         </label>
-        <p className="vp-hint">{webHint(offer, searching, title)}</p>
+        {searching && needsDetail && <label className="vp-topic-field">What else identifies them?
+          <input type="text" value={detail ?? offer.web.detail ?? ''} maxLength={200} disabled={phase !== 'ready'} placeholder="A company, a job or a city"
+            onChange={e => setDetail(e.target.value)} />
+        </label>}
+        <p className="vp-hint">{webHint(offer, searching, title, identified)}</p>
       </>}
       <p className="vp-free"><Icon name="b-circle-check" />{notStartedYet(rebuild ? REBUILD : BUILD)}</p>
     </>}
@@ -202,8 +223,8 @@ function Build(props: DossierBuildProps & { onAgain: () => void }) {
     <div className="vp-dialog-buttons">
       {(phase === 'unconfirmed' || (phase === 'running' && error)) && <button onClick={() => void state.retryStatus()}>Check status now</button>}
       <button onClick={props.onClose}>{offer ? 'Cancel' : 'Close'}</button>
-      {offer && <button className="mod-cta" disabled={phase !== 'ready' || !priced!.fits} title="Uses the Curator's budget"
-        onClick={() => void state.confirm(on, offer.web?.can_search ? searching : undefined)}>
+      {offer && <button className="mod-cta" disabled={phase !== 'ready' || !priced!.fits || lacksDetail} title="Uses the Curator's budget"
+        onClick={() => void state.confirm(on, offersWeb ? searching : undefined, searching && identified !== null ? identified : undefined)}>
         <Icon name="b-coins" />{rebuild ? REBUILD : BUILD}
       </button>}
       {failed && <button className="mod-cta" onClick={props.onAgain}>Try again…</button>}

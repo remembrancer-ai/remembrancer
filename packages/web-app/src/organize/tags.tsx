@@ -9,7 +9,11 @@ import { TypeForm } from '../schema/type-dialogs.js';
 import { valueText, type GlobalField } from '../schema/schema.js';
 import { Link } from '../ui/link.js';
 import { Button, Dialog, Pager, Shown } from '../ui/parts.js';
+import { byName, Pick } from '../ui/pick.js';
 import { ChangeAll } from './bulk.js';
+
+/** The entry that makes a new type. */
+const NEW_TYPE = '\u0000new';
 
 interface Tag { tag: string; notes: number; inline: number; in_field: number; untyped: number; nested_only: number; types: Array<{ type: string; notes: number }>; examples: Array<{ id: string; title: string }> }
 
@@ -44,10 +48,11 @@ function UseTag({ tag, onClose }: { tag: Tag; onClose: () => void }) {
       <form className="wa-form" onSubmit={(event) => { event.preventDefault(); carriers(tag.tag).then(setIds, sayTrouble); }}>
         <p>On {counted(tag.notes, 'node')}. Turn the tag into:</p>
         <label className="wa-check"><input type="radio" name="as" checked={as === 'type'} onChange={() => setAs('type')} /><span>A type</span></label>
-        {as === 'type' && <label><span>Type</span><select className="wa-select" value={type} onChange={(event) => { if (event.target.value === ' new') setMaking(true); else setType(event.target.value); }}><option value="">Pick one</option>{types.map((row) => <option key={row.name}>{row.name}</option>)}{type && !types.some((row) => row.name === type) && <option>{type}</option>}<option value=" new">A new type…</option></select></label>}
+        {as === 'type' && <label><span>Type</span><Pick label="Type" value={type} onChange={(name) => { if (name === NEW_TYPE) setMaking(true); else setType(name); }} placeholder="Pick one"
+          options={[...byName(types.map((row) => row.name)), ...(type && !types.some((row) => row.name === type) ? byName([type]) : []), { value: NEW_TYPE, label: 'A new type…' }]} /></label>}
         <label className="wa-check"><input type="radio" name="as" checked={as === 'field'} onChange={() => setAs('field')} /><span>A field’s value</span></label>
-        {as === 'field' && <><label><span>Field</span><select className="wa-select" value={field} onChange={(event) => setField(event.target.value)}><option value="">Pick one</option>{(fields.data ?? []).map((row) => <option key={row.name}>{row.name}</option>)}</select></label>
-          <label><span>Value</span>{about.data?.enum_values ? <select className="wa-select" value={about.data.enum_values.includes(value) ? value : ''} onChange={(event) => setValue(event.target.value)}><option value="">Pick one</option>{about.data.enum_values.map((choice) => <option key={choice}>{valueText(choice)}</option>)}</select> : <input className="wa-input" value={value} onChange={(event) => setValue(event.target.value)} />}</label>
+        {as === 'field' && <><label><span>Field</span><Pick label="Field" value={field} onChange={setField} placeholder="Pick one" options={byName((fields.data ?? []).map((row) => row.name))} /></label>
+          <label><span>Value</span>{about.data?.enum_values ? <Pick label="Value" value={about.data.enum_values.includes(value) ? value : ''} onChange={setValue} placeholder="Pick one" options={byName(about.data.enum_values.map(valueText))} /> : <input className="wa-input" value={value} onChange={(event) => setValue(event.target.value)} />}</label>
           <p className="wa-dim">Replaces the field’s current value on these nodes.</p></>}
         <div className="wa-actions"><Button onClick={onClose}>Cancel</Button><Button submit look="primary" disabled={as === 'type' ? !type : !field || !value || (about.data?.enum_values !== undefined && about.data.enum_values !== null && !about.data.enum_values.includes(value))}>Preview</Button></div>
       </form>

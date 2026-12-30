@@ -24,7 +24,7 @@ describe('describePipelineError', () => {
     const d = describePipelineError(new PipelineError('VALIDATION_FAILED', 'Validation failed', v));
     expect(d?.code).toBe('VALIDATION_FAILED');
     expect(d?.details.issues).toHaveLength(1);
-    expect(d?.details.issues[0].code).toBe('REQUIRED_MISSING');
+    expect(d?.details.issues?.[0].code).toBe('REQUIRED_MISSING');
     expect(d?.details.node_file_path).toBeUndefined();
   });
 

@@ -1,8 +1,6 @@
 import { Menu } from 'obsidian';
 import { calendarZone, parseDayKey, todayKey, type ViewVocabulary } from '@vault/viz-ui';
-import type { EditableField } from '../engine/note-types.js';
-import { dayChoices } from '../tasks/day-menu.js';
-import { canAdd, dayLink, formControls, formValue, linkedDay, noteFormModel, type FormControl } from '../tasks/form-model.js';
+import { canAdd, dayChoices, dayLink, formValue, linkedDay, quickControls, withTimeOf, type EditableField, type FormControl } from '@vault/client-core/fields';
 
 /**
  * A menu's quick changes to a note's fields (#869), worked out from the fields its type defines, so
@@ -36,22 +34,6 @@ export interface FieldMenu {
 
 const show = (menu: Menu, at: MenuPoint): void => { menu.showAtPosition({ x: at.x, y: at.y }, at.doc); };
 const texts = (value: unknown): string[] => Array.isArray(value) ? value.map(String) : [];
-
-/** A time written with its zone names another day for some readers: the dialog shows it as it is, and
- *  the note is the place to change it. */
-const ZONED = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/i;
-
-/** The fields a click or two can change, in the form's order. */
-export function quickControls(menu: Pick<FieldMenu, 'fields' | 'values' | 'vocabulary'>): FormControl[] {
-  return formControls(noteFormModel(menu.fields, menu.vocabulary)).filter((control) => {
-    switch (control.kind) {
-      case 'choice': case 'choices': return control.options.length > 0;
-      case 'yesno': return true;
-      case 'day': return !ZONED.test(String(menu.values[control.field] ?? '').trim());
-      default: return false;
-    }
-  });
-}
 
 /** Add a note's field items to a menu. `section` is given for a menu that is not ours, and is the
  *  part of it they go in; without it they are set apart with lines. */
@@ -119,12 +101,6 @@ function openFieldMenu(control: FormControl, of: FieldMenu): void {
     }
   }
   show(menu, of.at);
-}
-
-/** A day put in the place of the one a value holds: a time of day written after it stays. */
-function withTimeOf(raw: unknown, day: string): string {
-  const time = typeof raw === 'string' ? /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}.*)$/.exec(raw.trim())?.[1] : undefined;
-  return `${day}${time ?? ''}`;
 }
 
 /** The days to set a field to: today, tomorrow, in a week, any day, and none when it can be cleared. */

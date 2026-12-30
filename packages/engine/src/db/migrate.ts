@@ -444,6 +444,8 @@ export function addUndoTables(db: Database.Database): void {
     if (!tableColumns(db, 'undo_snapshots').has('file_only_fields')) {
       db.exec('ALTER TABLE undo_snapshots ADD COLUMN file_only_fields TEXT');
     }
+    // Who made each change (#940; `undo/made-by.ts`).
+    if (!tableColumns(db, 'undo_operations').has('made_by')) db.exec('ALTER TABLE undo_operations ADD COLUMN made_by TEXT');
 
     db.prepare('CREATE INDEX IF NOT EXISTS idx_undo_operations_timestamp ON undo_operations(timestamp)').run();
     db.prepare('CREATE INDEX IF NOT EXISTS idx_undo_operations_status    ON undo_operations(status)').run();
@@ -1577,6 +1579,20 @@ export function upgradeToFallbackEvents(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS fallback_events_first_at ON fallback_events(first_at);
     CREATE INDEX IF NOT EXISTS fallback_events_kind ON fallback_events(service, failed, fallback, reason, first_at);
+  `);
+}
+
+/** Notes the user said are not copies of each other (#940; `src/duplicates/marks.ts`). No foreign key:
+ *  an undone deletion finds its marks. Idempotent; run on every boot and in `createTestDb`. */
+export function upgradeToNotDuplicates(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS not_duplicates (
+      mark INTEGER NOT NULL,
+      node_id TEXT NOT NULL,
+      marked_at TEXT NOT NULL,
+      PRIMARY KEY (mark, node_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS not_duplicates_node ON not_duplicates(node_id);
   `);
 }
 

@@ -21,12 +21,22 @@ function show(toast: Omit<Toast, 'id'>, ms: number): void {
 export function say(text: string): void { show({ text, tone: 'plain' }, 6_000); }
 export function sayTrouble(error: unknown): void { show({ text: typeof error === 'string' ? error : errorText(error), tone: 'trouble' }, 12_000); }
 
-/** Says what a write did, with an Undo when it can be undone, and has the page read again. */
-export function wrote(text: string, operationId?: string | string[] | null): void {
+async function undone(ids: string[], first?: () => () => void, then?: () => void): Promise<boolean> {
+  const again = first?.();
+  let done = false;
+  try { done = await undoOperations(ids); } finally { if (!done) again?.(); }
+  if (done) then?.();
+  return done;
+}
+
+/** Says what a write did, with an Undo when it can be undone, and has the page read again. `first` is done before
+ *  the undo, and what it throws is said instead of undoing. It answers how to take that back, for an undo that is called off.
+ *  `then` is done once it is undone. */
+export function wrote(text: string, operationId?: string | string[] | null, first?: () => () => void, then?: () => void): void {
   const ids = (Array.isArray(operationId) ? operationId : [operationId]).filter((id): id is string => typeof id === 'string' && id !== '');
   show({
     text, tone: 'plain',
-    ...(ids.length > 0 ? { undo: () => undoOperations(ids) } : {}),
+    ...(ids.length > 0 ? { undo: () => undone(ids, first, then) } : {}),
   }, ids.length > 0 ? 15_000 : 6_000);
   dataChanged();
 }

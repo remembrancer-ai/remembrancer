@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type Database from 'better-sqlite3';
 import { createTestDb } from '../helpers/db.js';
 import { createOperation } from '../../src/undo/operation.js';
-import { createGlobalField, renameGlobalField } from '../../src/global-fields/crud.js';
+import { createGlobalField, deleteGlobalField, renameGlobalField } from '../../src/global-fields/crud.js';
 import {
   captureGlobalFieldSnapshot,
   restoreGlobalFieldSnapshot,
@@ -145,9 +145,7 @@ describe('global-field undo snapshots', () => {
     const op = opId();
     captureGlobalFieldSnapshot(db, op, 'status', { was_deleted: true });
 
-    db.prepare(`DELETE FROM schema_field_claims WHERE field = 'status'`).run();
-    db.prepare(`DELETE FROM node_fields WHERE field_name = 'status'`).run();
-    db.prepare(`DELETE FROM global_fields WHERE name = 'status'`).run();
+    deleteGlobalField(db, 'status');
 
     restoreGlobalFieldSnapshot(db, op, 'status');
 

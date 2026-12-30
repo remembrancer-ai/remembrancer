@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTool } from '../lib/data.js';
-import { changeText } from '../lib/changes.js';
-import { ago, timeText } from '../lib/format.js';
+import { byAndWhen, changeText } from '../lib/changes.js';
+import { timeText } from '../lib/format.js';
 import { engine } from '../lib/server.js';
 import { sayTrouble } from '../lib/toasts.js';
 import type { UndoOperation } from '../lib/types.js';
@@ -11,7 +11,8 @@ import type { FullNote } from './note.js';
 import type { Heading } from './outline.js';
 import { NewMemory } from '../memory/dialogs.js';
 import { WikiPanel } from '../wiki/panel.js';
-import { Links, Memories, type OpenRef } from './panels.js';
+import { Links } from './links.js';
+import { Memories, type OpenRef } from './panels.js';
 
 function Outline({ headings, onShow }: { headings: Heading[]; onShow: (heading: Heading, index: number) => void }) {
   if (headings.length === 0) return null;
@@ -38,7 +39,7 @@ function History({ note }: { note: FullNote }) {
       <Shown read={read} empty={(data) => data.operations.length === 0 && 'No changes through Remembrancer in the last day. Edits made in the file itself are not listed.'}>{(data) => (
         <>{data.operations.map((operation) => (
           <Row key={operation.operation_id} title={changeText(operation, note.title)}
-            note={<span title={timeText(operation.timestamp)}>{ago(operation.timestamp)}{operation.node_count > 1 ? ` · with ${operation.node_count - 1} more` : ''}</span>}>
+            note={<span title={timeText(operation.timestamp)}>{byAndWhen(operation)}{operation.node_count > 1 ? ` · with ${operation.node_count - 1} more` : ''}</span>}>
             {operation.status === 'active' ? <Button icon="undo" onClick={() => { undoPast([operation]).catch(sayTrouble); }}>Undo</Button> : <span className="wa-dim">{operation.status === 'undone' ? 'Undone' : 'Expired'}</span>}
           </Row>
         ))}</>

@@ -5,6 +5,7 @@ import type { BoardContextCard } from '@vault/chat-core';
 import type { VizSpec, BoardCardSpec } from '@vault/viz-ui';
 import type { ResolvedOp } from '../../src/boards/board-ops.js';
 import type { BoardLevelPlan } from '../../src/boards/board-level.js';
+import { choose, optionsOf } from '../../../chat-ui/test/choose.js';
 
 const SPEC: VizSpec = { kind: 'table', title: 'open tasks', query: { types: ['task'] }, display_fields: ['status'] };
 const SCOPE: ComposerScope = { cardId: 'c1', title: 'By status', spec: SPEC };
@@ -32,14 +33,14 @@ const submit = (text: string) => {
 describe('BoardComposer', () => {
   it('presents card choices in plain language while retaining the internal tool values', () => {
     setup();
-    const picker = screen.getByLabelText('composer tool') as HTMLSelectElement;
-    expect(Array.from(picker.options).map((option) => option.textContent)).toEqual([
+    const picker = screen.getByLabelText('composer tool') as HTMLButtonElement;
+    expect(optionsOf(picker).map((option) => option.text)).toEqual([
       'Vault results',
       'One node',
       'Vault overview',
       'Several views',
     ]);
-    expect(Array.from(picker.options).map((option) => option.value)).toEqual([
+    expect(optionsOf(picker).map((option) => option.value)).toEqual([
       'query-nodes',
       'get-node',
       'vault-stats',
@@ -114,9 +115,9 @@ describe('BoardComposer', () => {
 
   it('picker switches tools and drives placeholder + empty-text rule', async () => {
     const p = setup();
-    fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'get-node' } });
+    choose(screen.getByLabelText('composer tool'), 'get-node');
     expect(screen.getByPlaceholderText('which node?…')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'vault-stats' } });
+    choose(screen.getByLabelText('composer tool'), 'vault-stats');
     // vault-stats allows empty submit:
     fireEvent.keyDown(screen.getByPlaceholderText('view title (optional)…'), { key: 'Enter' });
     await waitFor(() => expect(p.interpret).toHaveBeenCalledWith('vault-stats', '', undefined, []));
@@ -126,13 +127,13 @@ describe('BoardComposer', () => {
     setup({ interpret: vi.fn(async () => ({ ok: false as const, error: 'viz model not configured' })) });
     submit('anything');
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('viz model not configured'));
-    fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'get-node' } });
+    choose(screen.getByLabelText('composer tool'), 'get-node');
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('a scope locks the picker to the card\'s tool', () => {
     setup({ scope: { cardId: 'c1', title: 'Charter', spec: { kind: 'node', title: 'Charter', node_id: 'n1' } } });
-    const select = screen.getByLabelText('composer tool') as HTMLSelectElement;
+    const select = screen.getByLabelText('composer tool') as HTMLButtonElement;
     expect(select.value).toBe('get-node');
     expect(select.disabled).toBe(true);
   });
@@ -140,7 +141,7 @@ describe('BoardComposer', () => {
   it('>board appears unscoped, routes ops to onBoardOps, and shows the applied status line', async () => {
     const ops: ResolvedOp[] = [{ op: 'add', spec: { kind: 'stats', title: 'S' } }];
     const p = setup({ interpret: vi.fn(async () => ({ ok: true as const, ops, summary: 's', capped: false })) });
-    fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'board' } });
+    choose(screen.getByLabelText('composer tool'), 'board');
     const boardInput = screen.getByPlaceholderText('describe a set of views…');
     fireEvent.change(boardInput, { target: { value: 'reshape the board' } });
     fireEvent.keyDown(boardInput, { key: 'Enter' });
@@ -153,7 +154,7 @@ describe('BoardComposer', () => {
   it('capped plans append " (capped)" to the status line', async () => {
     const ops: ResolvedOp[] = [{ op: 'add', spec: { kind: 'stats', title: 'S' } }];
     const p = setup({ interpret: vi.fn(async () => ({ ok: true as const, ops, summary: 's', capped: true })) });
-    fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'board' } });
+    choose(screen.getByLabelText('composer tool'), 'board');
     const boardInput = screen.getByPlaceholderText('describe a set of views…');
     fireEvent.change(boardInput, { target: { value: 'reshape the board' } });
     fireEvent.keyDown(boardInput, { key: 'Enter' });
@@ -168,7 +169,7 @@ describe('BoardComposer', () => {
       interpret: vi.fn(async () => ({ ok: true as const, ops, summary: 's', capped: false })),
       onBoardOps,
     });
-    fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'board' } });
+    choose(screen.getByLabelText('composer tool'), 'board');
     const boardInput = screen.getByPlaceholderText('describe a set of views…');
     fireEvent.change(boardInput, { target: { value: 'reshape the board' } });
     fireEvent.keyDown(boardInput, { key: 'Enter' });
@@ -181,7 +182,7 @@ describe('BoardComposer', () => {
       interpret: vi.fn(async () => ({ ok: true as const, ops, summary: 's', capped: false })),
       onBoardOps: onBoardOpsNull,
     });
-    fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'board' } });
+    choose(screen.getByLabelText('composer tool'), 'board');
     const boardInput2 = screen.getByPlaceholderText('describe a set of views…');
     fireEvent.change(boardInput2, { target: { value: 'reshape the board' } });
     fireEvent.keyDown(boardInput2, { key: 'Enter' });
@@ -192,19 +193,19 @@ describe('BoardComposer', () => {
   it('switching tools clears a showing status line (stale ✓ Applied must not survive a tool change)', async () => {
     const ops: ResolvedOp[] = [{ op: 'add', spec: { kind: 'stats', title: 'S' } }];
     const p = setup({ interpret: vi.fn(async () => ({ ok: true as const, ops, summary: 's', capped: false })) });
-    fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'board' } });
+    choose(screen.getByLabelText('composer tool'), 'board');
     const boardInput = screen.getByPlaceholderText('describe a set of views…');
     fireEvent.change(boardInput, { target: { value: 'reshape the board' } });
     fireEvent.keyDown(boardInput, { key: 'Enter' });
     await waitFor(() => expect(p.onBoardOps).toHaveBeenCalledWith(ops, 's', 'b1', false));
     expect(screen.getByText(/✓ Added/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('composer tool'), { target: { value: 'get-node' } });
+    choose(screen.getByLabelText('composer tool'), 'get-node');
     expect(screen.queryByText(/✓ Added/)).toBeNull();
   });
 
   it('the picker never shows >board while scoped (scope locks to the card tool)', () => {
     setup({ scope: { cardId: 'c1', title: 'Health', spec: { kind: 'stats', title: 'Health' } } });
-    const select = screen.getByLabelText('composer tool') as HTMLSelectElement;
+    const select = screen.getByLabelText('composer tool') as HTMLButtonElement;
     expect(select.value).toBe('vault-stats');
     expect(select.disabled).toBe(true);
   });

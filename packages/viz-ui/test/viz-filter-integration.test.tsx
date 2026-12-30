@@ -289,7 +289,7 @@ describe("viz-filter-integration — a view of several types (#890)", () => {
     render(<Live onSpec={onSpec} />, { wrapper: withClient(mockClient) });
     fireEvent.click(screen.getByRole("button", { name: /^filter/i }));
     const comparison = await screen.findByLabelText("status comparison");
-    expect((comparison as HTMLSelectElement).value).toBe("is_not");
+    expect((comparison as HTMLButtonElement).value).toBe("is_not");
     // Both types' values, and the field only one of them has stays a filter that can only be removed.
     expect(screen.getByRole("button", { name: "held" })).toBeDefined();
     expect(screen.getByRole("button", { name: /remove filter place/ })).toBeDefined();

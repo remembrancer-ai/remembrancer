@@ -40,13 +40,14 @@ function checkedWords({ previous, reason }: MemoryChange): string {
 
 function changeWords(change: MemoryChange): string {
   if (change.reason === 'tidied-undone') return 'Tidy up was undone';
+  if (change.reason === 'tidied-again') return 'Kept what Tidy up had changed';
   if (change.change === 'ended' && change.reason === 'tidied') return 'Brought back as a fact that used to be true';
   if (change.change === 'ended') return `Ended${change.reason ? `: ${reasonText(change.reason)}` : ''}`;
   if (change.change === 'reactivated') return 'Brought back';
   if (change.change === 'owner') return 'You settled it';
   if (change.change === 'checked') return checkedWords(change);
   // A date read from the text also keeps its wording in the metadata.
-  const names = Object.keys(change.previous).filter((name) => name !== 'metadata' || !('valid_at' in change.previous));
+  const names = Object.keys(change.previous).filter((name) => name !== 'was' && (name !== 'metadata' || !('valid_at' in change.previous)));
   const what = names.map((name) => (name === 'subjects' ? 'who it is about' : name === 'valid_at' ? 'its date' : name === 'always_show' ? 'whether every chat sees it' : name));
   return `Changed ${what.join(' and ') || 'details'}`;
 }

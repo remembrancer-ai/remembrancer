@@ -1,12 +1,15 @@
 import { normalizePath, Notice, parseYaml, stringifyYaml, TFile, type App } from 'obsidian';
 import { completedDayChange, type TaskCompletionNames } from '@vault/contract';
+import { sameFieldValue } from '@vault/client-core/fields';
 import type { VaultSettings } from '@vault/settings-registry';
 import { fieldText } from '@vault/viz-ui';
-import { editableFields, type FieldRule } from '../engine/note-types.js';
+import { editableFields, type DefinedType, type EditableField, type FieldRule } from '../engine/note-types.js';
 import type { TaskSchema } from '../engine/task-schema.js';
 import { noteTypes } from '../engine/type-key.js';
-import { dayOf, partsIn } from './day-time.js';
-import { availableName, creationFields, fitsFileName, MAX_NAME_NUMBER, newTaskFileName, taskFileName, taskNoteText } from './new-task.js';
+import {
+  availableName, creationFields, dayOf, fitsFileName, isEmptyValue, MAX_NAME_NUMBER, newTaskFileName, partsIn, taskFileName, taskNoteText,
+  type DayTimeParts,
+} from '@vault/client-core/form';
 
 /**
  * The one module of the plugin that writes to the vault (#564, #814): every change it makes to a
@@ -21,11 +24,13 @@ import { availableName, creationFields, fitsFileName, MAX_NAME_NUMBER, newTaskFi
  * holds now with what its caller read, and writes nothing when they differ (StaleEdit).
  *
  * What it may write is the owner's rule (root AGENTS.md). A task note it makes, edits and renames.
- * On a note of any other type the vault defines it sets fields, and only the ones the note's types
- * define (#869): never its text, its name or its types, and nothing on a page Engine writes. Both
- * are checked here, on the note as it is at the moment of the write, not where the caller decided
- * what the note was: one that stopped being a task, or of that type, while a chip was on screen or
- * a dialog was open is left alone (NotATask, NotEditable).
+ * A note of any other type the vault defines it makes too, from a line the user gave that type, and
+ * a note that is there already it can give one more type (#1030). On such a note it sets fields, and
+ * only the ones the note's types define (#869): never its text or its name, it takes no type away,
+ * and it leaves a page Engine writes alone. All of it is checked here, on the note as it is at the
+ * moment of the write, not where the caller decided what the note was: one that stopped being a
+ * task, or of that type, while a chip was on screen or a dialog was open is left alone (NotATask,
+ * NotEditable).
  */
 
 /**
@@ -82,6 +87,11 @@ export class NotEditable extends Error {
   constructor(readonly field: string) { super(`its type has no field “${field}”`); }
 }
 
+/** Engine writes this note, or all notes of this type. Nothing was written. */
+export class EngineWrites extends Error {
+  constructor() { super('Remembrancer writes it itself'); }
+}
+
 /** Whether frontmatter is a task's: its types, under the type key, hold the task kind. */
 function isTaskFrontmatter(frontmatter: Readonly<Record<string, unknown>>, kind: TaskKind): boolean {
   return kind.taskType !== null && noteTypes(frontmatter[kind.typeKey]).includes(kind.taskType);
@@ -103,29 +113,7 @@ export class StaleEdit extends Error {
   constructor(readonly field: string, readonly now: string) { super(`${field} is now “${now}”`); }
 }
 
-/** An unquoted `[[A]]` as YAML reads it (a one-item list holding a one-item list of text), as text. */
-function nestedLink(value: unknown): string | null {
-  return Array.isArray(value) && value.length === 1 && Array.isArray(value[0]) && value[0].length === 1
-    && typeof value[0][0] === 'string' ? `[[${value[0][0]}]]` : null;
-}
-
-/**
- * A field's value as it is compared: nothing (absent, null, empty text, an empty list) is one
- * value; a list keeps its items apart and in order, so `['a, b']` is not `['a', 'b']`; a number or a
- * yes/no is its text, as a chip holds it; a link is the same quoted or not.
- */
-function comparable(value: unknown): string {
-  const one = (item: unknown): unknown => nestedLink(item) ?? (item !== null && typeof item === 'object' ? item : item === null || item === undefined ? '' : String(item));
-  const whole = nestedLink(value);
-  if (whole !== null) return JSON.stringify(whole);
-  if (Array.isArray(value)) return value.length === 0 ? '""' : JSON.stringify(value.map(one));
-  return JSON.stringify(one(value));
-}
-
-/** Whether two field values are the same value, as `comparable` reads them. */
-export function sameFieldValue(a: unknown, b: unknown): boolean {
-  return comparable(a) === comparable(b);
-}
+export { sameFieldValue };
 
 /**
  * Set frontmatter fields of a note; a null removes the field. `check` throws when the note, as it is
@@ -185,6 +173,37 @@ export async function writeNoteFields(
   await setFields(app, file, fields, seen, kind, frontmatter => checkEditable(noteTypes(frontmatter[rule.typeKey]), fields, rule));
 }
 
+/**
+ * Give a note one more type, with the fields that come with it (#1030). It keeps the types it has.
+ * The fields are checked as `writeNoteFields` checks them, by the types the note has afterwards. A
+ * field the new type requires and the form didn't show (a time stamp) gets its default, as Engine
+ * gives it when it adds a type.
+ */
+async function addNoteType(
+  app: App, file: TFile, type: string, fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>,
+  kind: TaskKind, rule: FieldRule, parts: DayTimeParts,
+): Promise<void> {
+  await app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
+    const had = noteTypes(frontmatter[rule.typeKey]).filter(name => name !== '');
+    const types = had.includes(type) ? had : [...had, type];
+    const defined = editableFields(types, rule);
+    if (defined === null) throw new EngineWrites();
+    checkEditable(types, fields, rule);
+    checkSeen(frontmatter, fields, seen);
+    const missing = defined.filter(field => field.required && !Object.hasOwn(fields, field.name) && isEmptyValue(frontmatter[field.name]));
+    const all: Record<string, unknown> = { ...fields, ...Object.fromEntries(creationFields({ fields: missing }, {}, parts)) };
+    // Engine takes no note without what its type requires. What the note lacked before is not this change's doing.
+    const own = new Set((rule.types.get(type)?.fields ?? []).map(field => field.name));
+    const empty = defined.filter(field => field.required && own.has(field.name) && isEmptyValue(field.name in all ? all[field.name] : frontmatter[field.name]));
+    if (empty.length > 0) throw new Error(`the type needs ${empty.map(field => field.label ?? field.name).join(', ')}`);
+    frontmatter[rule.typeKey] = types;
+    for (const [field, value] of Object.entries(withCompletedDay(kind, types, frontmatter, all))) {
+      if (value === null || value === undefined) delete frontmatter[field];
+      else frontmatter[field] = value;
+    }
+  });
+}
+
 /** A note's text as its frontmatter block (with the closing line) and the body after it. */
 export function splitNote(text: string): { head: string; body: string } {
   const match = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
@@ -217,6 +236,9 @@ export interface TaskWriterDeps {
   typeKey(): string;
   /** The task kind's schema, as last known; null when unknown or the kind has none. */
   schema(): TaskSchema | null;
+  /** The types the vault defines, for a note of any other type (#1030); null while they are not
+   *  this Engine's. */
+  rule?(): FieldRule | null;
   now?(): Date;
   /** Tell the user something. Default: an Obsidian notice. */
   notify?(message: string): void;
@@ -243,6 +265,9 @@ export interface CreatedTask {
   renamed: boolean;
 }
 
+/** Said when a type's schema isn't known here yet. */
+export const NEEDS_TYPES = 'This needs one connection to Engine first, to learn your types.';
+
 export class TaskWriter {
   constructor(private readonly app: App, private readonly deps: TaskWriterDeps) {}
 
@@ -256,38 +281,91 @@ export class TaskWriter {
     return null;
   }
 
-  /** Make the note. Returns it, or null after telling the user why not. */
+  /** Make a task note. Returns it, or null after telling the user why not. */
   async create(task: NewTask): Promise<CreatedTask | null> {
     const unavailable = this.unavailable();
     const schema = this.deps.schema();
+    const { taskType } = this.deps.vault().vault;
+    if (unavailable !== null || schema === null || taskType === null) { this.notify(unavailable ?? 'Task tools are not ready.'); return null; }
+    return this.make({ ...schema, type: taskType }, 'task', task);
+  }
+
+  /** The type and its fields as a node of it can be made or given it; null after telling the user
+   *  why not: not known here, or Engine's to write. */
+  private typeOf(name: string): { rule: FieldRule; label: string; fields: EditableField[]; newNotes: DefinedType['newNotes'] } | null {
+    const rule = this.deps.ready() ? this.deps.rule?.() ?? null : null;
+    if (rule === null) { this.notify(NEEDS_TYPES); return null; }
+    const type = rule.types.get(name);
+    if (type === undefined) { this.notify(`There is no type “${name}” in your vault any more.`); return null; }
+    const fields = editableFields([name], rule);
+    if (fields === null) { this.notify(`Remembrancer writes the nodes of the type “${type.label}” itself, so you can't make one here.`); return null; }
+    return { rule, label: type.label, fields, newNotes: type.newNotes };
+  }
+
+  /**
+   * Make a note of any type the vault defines (#1030), a task among them, as `create` makes a task's:
+   * in the type's folder, named by its rule, with its defaults. Only the fields the type defines.
+   */
+  async createNode(type: string, node: NewTask): Promise<CreatedTask | null> {
+    const known = this.typeOf(type);
+    if (known === null) return null;
+    // A copy kept from before the plugin read where a type's notes go: guessing would file it wrong.
+    if (known.newNotes === undefined) { this.notify(NEEDS_TYPES); return null; }
+    try { checkEditable([type], node.fields, known.rule); } catch (err) {
+      this.notify(`Couldn't make “${node.title}”: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+    return this.make({ type, ...known.newNotes, fields: known.fields }, type === this.deps.vault().vault.taskType ? 'task' : known.label, node);
+  }
+
+  /** Give a note one more type with the fields that come with it (#1030). False after telling the
+   *  user why nothing was written. `seen` is the frontmatter the caller read. */
+  async giveType(file: TFile, type: string, fields: Readonly<Record<string, unknown>>, seen: Readonly<Record<string, unknown>>): Promise<boolean> {
+    const known = this.typeOf(type);
+    if (known === null) return false;
     const { vault, timeZone } = this.deps.vault();
-    if (unavailable !== null || schema === null || vault.taskType === null) { this.notify(unavailable ?? 'Task tools are not ready.'); return null; }
-    if (taskFileName(task.title) === '') { this.notify('A task needs a title.'); return null; }
+    const now = this.deps.now?.() ?? new Date();
+    try {
+      await addNoteType(this.app, file, type, fields, seen, taskKind(this.deps.typeKey(), vault, timeZone, now), known.rule, partsIn(now, timeZone));
+      return true;
+    } catch (err) {
+      this.notify(err instanceof StaleEdit ? `“${file.basename}” changed elsewhere: ${err.message}. Nothing was saved.`
+        : err instanceof EngineWrites ? `Remembrancer writes the page “${file.basename}” itself, so its type can't be changed.`
+          : `Couldn't save “${file.basename}”: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
+  /** Make a note by its type's schema. `what` is the type in a message: "task", or its name. */
+  private async make(schema: TaskSchema, what: string, task: NewTask): Promise<CreatedTask | null> {
+    const { vault, timeZone } = this.deps.vault();
+    const isTask = what === 'task';
+    if (taskFileName(task.title) === '') { this.notify(isTask ? 'A task needs a title.' : 'It needs a title.'); return null; }
 
     const now = this.deps.now?.() ?? new Date();
     const typeKey = this.deps.typeKey();
-    const taskType = vault.taskType;
     // A task made done gets its completed day, as a status change would give it. Judged on what
     // the caller gave, before the kind's defaults are filled in, as Engine judges a create-node:
     // a default the kind has for the completed day is no day the caller chose.
-    const given = withCompletedDay(taskKind(typeKey, vault, timeZone, now), [taskType], {}, task.fields);
+    const given = withCompletedDay(taskKind(typeKey, vault, timeZone, now), [schema.type], {}, task.fields);
     const parts = partsIn(now, timeZone);
     // Named by the kind's template when it has one, from the fields create-node would read (#845).
     const named = newTaskFileName(schema.filenameTemplate, task.title, given, dayOf(parts));
     if ('missing' in named) {
+      const them = named.missing.length === 1 ? 'it' : 'them';
       const needs = named.missing.length === 0 ? 'a value it has no field for' : named.missing.join(', ');
-      this.notify(`Task notes here are named by “${schema.filenameTemplate}”, which needs ${needs}. Give the task ${named.missing.length === 1 ? 'it' : 'them'} first.`);
+      this.notify(`${isTask ? 'Task notes here' : `Nodes of the type “${what}”`} are named by “${schema.filenameTemplate}”, which needs ${needs}. ${isTask ? `Give the task ${them}` : `Fill ${them} in`} first.`);
       return null;
     }
     const name = named.name;
-    if (name === '') { this.notify('A task needs a title.'); return null; }
+    if (name === '') { this.notify(isTask ? 'A task needs a title.' : 'It needs a title.'); return null; }
     if (!fitsFileName(name)) { this.notify('That title is too long to name a note by. Shorten it.'); return null; }
 
     const folder = schema.directory === null ? '' : normalizePath(schema.directory);
     const pathOf = (candidate: string) => normalizePath(folder === '' || folder === '/' ? `${candidate}.md` : `${folder}/${candidate}.md`);
     const fields = creationFields(schema, given, parts);
     const textAt = (path: string) =>
-      taskNoteText(typeKey, [taskType], fields, typeof task.body === 'function' ? task.body(path) : task.body ?? '', stringifyYaml);
+      taskNoteText(typeKey, [schema.type], fields, typeof task.body === 'function' ? task.body(path) : task.body ?? '', stringifyYaml);
     try {
       await this.ensureFolder(folder);
       // A name Obsidian doesn't list can still be on disk (another case, a file it hasn't read):

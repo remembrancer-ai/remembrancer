@@ -114,7 +114,7 @@ describe('the Engine\'s other writers do not replace a save it has not read (#85
     expect(read('Call notes.md')).toBe(saved);
 
     watcherReads('Call notes.md');
-    expect(preflightRepointEmbedRefs(db, vaultPath, ['call.m4a'], 'Call transcript')).toBe(1);
+    expect(preflightRepointEmbedRefs(db, vaultPath, ['call.m4a'], 'Call transcript')).toEqual({ targets: 1, linkingNodeIssues: [] });
     db.transaction(() => repointEmbedRefs(db, writeLock, vaultPath, ['call.m4a'], 'Call transcript', 'none'))();
     expect(read('Call notes.md')).toContain('![[Call transcript]]');
     expect(read('Call notes.md')).toContain('A line typed a moment ago.');

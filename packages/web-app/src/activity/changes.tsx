@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTool } from '../lib/data.js';
-import { ChangeLine, changeText, isJournal } from '../lib/changes.js';
+import { ChangeLine, changeText, isJournal, whoMade } from '../lib/changes.js';
 import { ago, counted, timeText } from '../lib/format.js';
 import { engine } from '../lib/server.js';
 import { sayTrouble } from '../lib/toasts.js';
@@ -49,11 +49,11 @@ export function Changes() {
         return (
           <>
             {chosen.length > 0 && <div className="wa-strip"><span>{counted(chosen.length, 'change')} selected</span><Button look="primary" icon="undo" disabled={busy} onClick={() => undo(chosen)}>{busy ? 'Undoing…' : `Undo ${chosen.length === 1 ? 'it' : 'them'}`}</Button><Button onClick={() => setTicked(new Set())}>Clear</Button></div>}
-            {shown.length > 0 && <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th><span className="wa-hidden">Select</span></th><th>Change</th><th className="is-num">Nodes</th><th>When</th><th>Undo within</th><th /></tr></thead><tbody>
+            {shown.length > 0 && <div className="wa-scroll-x"><table className="wa-table"><thead><tr><th><span className="wa-hidden">Select</span></th><th>Change</th><th className="is-num">Nodes</th><th>Made by</th><th>When</th><th>Undo within</th><th /></tr></thead><tbody>
               {shown.map((operation) => (
                 <tr key={operation.operation_id}>
                   <td>{operation.status === 'active' && <input type="checkbox" aria-label={`Select: ${changeText(operation)}`} checked={ticked.has(operation.operation_id)} onChange={(event) => { const next = new Set(ticked); if (event.target.checked) next.add(operation.operation_id); else next.delete(operation.operation_id); setTicked(next); }} />}</td>
-                  <td><ChangeLine operation={operation} /></td><td className="is-num">{operation.node_count || ''}</td><td className="wa-dim is-short" title={timeText(operation.timestamp)}>{ago(operation.timestamp)}</td>
+                  <td><ChangeLine operation={operation} /></td><td className="is-num">{operation.node_count || ''}</td><td className="is-short" title={operation.made_by ?? undefined}>{whoMade(operation)}</td><td className="wa-dim is-short" title={timeText(operation.timestamp)}>{ago(operation.timestamp)}</td>
                   <td className="wa-dim is-short">{operation.status === 'active' ? keptFor(operation.timestamp, hours) : operation.status === 'undone' ? 'Undone' : 'Expired'}</td>
                   <td className="is-end">{operation.status === 'active' && <Button icon="undo" disabled={busy} onClick={() => undo([operation])}>Undo</Button>}</td>
                 </tr>

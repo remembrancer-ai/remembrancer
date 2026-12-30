@@ -1,4 +1,5 @@
 import type { Client, NodeRow } from '@vault/query-core';
+import { withoutLinkBrackets } from '@vault/chat-ui/markdown';
 
 export type SearchMode = 'hybrid' | 'fts' | 'semantic';
 
@@ -15,7 +16,6 @@ export interface SearchHit {
   title: string;
   type: string;
   snippet: string;
-  score: number;
 }
 
 export type SearchResult =
@@ -45,14 +45,14 @@ export function toSearchHit(node: NodeRow): SearchHit {
     title,
     type: node.types[0] ?? 'node',
     snippet: node.snippet ?? '',
-    score: node.score ?? 0,
   };
 }
 
 /** Split an engine snippet's <mark>…</mark> HTML into plain text segments so the
  *  modal can render highlights as DOM nodes (XSS-safe — never innerHTML).
  *  Unclosed/odd markup degrades to a single plain segment. */
-export function parseSnippet(snippet: string): { text: string; mark: boolean }[] {
+export function parseSnippet(marked: string): { text: string; mark: boolean }[] {
+  const snippet = withoutLinkBrackets(marked);
   const segments: { text: string; mark: boolean }[] = [];
   const re = /<mark>([\s\S]*?)<\/mark>/gi;
   let last = 0;

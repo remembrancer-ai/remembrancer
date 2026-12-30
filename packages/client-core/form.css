@@ -1,0 +1,50 @@
+/* The form that makes and edits a node (#814, TaskForm), in Obsidian's own variables: the web app has
+   them as its tokens, and in Obsidian a modal is outside the board's token bridge. */
+.vt-form, .vt-fields { display: flex; flex-direction: column; gap: 12px; }
+.vt-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.vt-form .vt-title {
+  width: 100%; height: auto; padding: 6px 10px;
+  font-size: var(--font-ui-large, 1.15em); font-weight: var(--font-semibold, 600);
+}
+.vt-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.vt-rest { display: flex; flex-direction: column; gap: 10px; }
+.vt-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.vt-rest .vt-field { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: start; gap: 10px; }
+.vt-label { font-size: var(--font-ui-small, 0.85em); color: var(--text-muted); }
+.vt-rest .vt-label { padding-block-start: 6px; }
+.vt-form .vt-input { width: 100%; min-width: 0; }
+/* A dropdown is a box of the same height and fill as the text boxes beside it. */
+.vt-form .vt-input > .vs-btn { height: var(--input-height, var(--control, 28px)); border: 1px solid var(--background-modifier-border); background: var(--background-modifier-form-field, var(--background-primary)); font-size: var(--font-ui-small, 13px); font-weight: var(--font-normal, 400); }
+.vt-day { display: flex; align-items: center; gap: 4px; }
+.vt-clear { flex-shrink: 0; padding: 2px 6px; }
+.vt-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-block: 4px; }
+.vt-check { display: inline-flex; align-items: center; gap: 5px; }
+.vt-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vt-link {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  padding: 1px 4px 1px 9px; border-radius: 999px;
+  background: var(--background-modifier-hover); border: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-small, 0.9em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.vt-form .vt-link-x {
+  height: auto; padding: 0 4px; border: 0; box-shadow: none; background: transparent;
+  color: var(--text-muted); cursor: pointer; line-height: 1.2;
+}
+.vt-link-x:hover { color: var(--text-normal); }
+.vt-links-box { position: relative; flex: 1 1 160px; min-width: 120px; }
+.vt-options {
+  position: absolute; z-index: var(--layer-popover, 30); inset-inline: 0; top: calc(100% + 2px);
+  margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto;
+  background: var(--background-primary); border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px); box-shadow: var(--shadow-s);
+}
+.vt-option { display: flex; justify-content: space-between; gap: 10px; padding: 4px 8px; border-radius: var(--radius-s, 4px); cursor: pointer; }
+.vt-option.is-active, .vt-option:hover { background: var(--background-modifier-hover); }
+.vt-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vt-option-folder { flex-shrink: 0; color: var(--text-faint); font-size: var(--font-ui-smaller, 0.8em); }
+.vt-form .vt-body { width: 100%; min-height: 110px; resize: vertical; font-family: var(--font-text); }
+.vt-problem { margin: 0; color: var(--text-error); }
+.vt-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.vt-actions .vt-open { margin-inline-end: auto; }
+.vt-hint { color: var(--text-faint); font-size: var(--font-ui-smaller, 0.8em); }
+.vt-discard-text { margin-inline-end: auto; color: var(--text-muted); }

@@ -24,8 +24,15 @@ once the watcher has read the file. The live write checks under the write lock, 
 version check; a preview compares the file at the same point, so a stale version is
 reported first in both, and a write that changes nothing is not refused in either (the
 pipeline calls a write a no-op only while the file is the indexed one). A rename or a
-move holds every note whose links it rewrites to the same requirement: the live write
-passes each one's indexed hash, and previews check it with the existing presence check.
+move holds every note whose links it rewrites to the same requirement: the live call and its
+preview both check them all before anything is written and name every one that fails, and the
+live write passes each one's indexed hash as well. Then both ask whether each of those notes can
+take the new link (#1009): one the new link would make invalid refuses the call, a problem the
+note already had is a `LINKING_NODE_INVALID` warning, and preview and write give the same answer.
+A merge, `materialize-transcript` and `archive-source` ask both of the notes whose links they
+rewrite (#1027).
+A query-mode preview counts a refused move in `would_fail` and says why in a warning of that code
+with severity `error`.
 The other writers that render a note whole follow suit (#855), and their previews agree with
 their writes: `materialize-transcript`'s and `archive-source`'s dry runs refuse a note their
 repoint would rewrite, an undo's dry run refuses as its live call does, an `update-global-field`

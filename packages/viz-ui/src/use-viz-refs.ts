@@ -1,19 +1,22 @@
 import { useEffect, useState } from 'react';
 import type { CallFn } from '@vault/query-core';
 import { referenceFieldNames } from './viz-refs.js';
+import { onSchemasChanged, schemasVersion, useSchemasVersion } from './schemas-changed.js';
 import { useVizCall } from './viz-client-context.js';
 
 const cache = new Map<string, string[]>(); // schema type -> reference field names
+onSchemasChanged(() => cache.clear());
 
 async function fetchRefFields(type: string, call: CallFn): Promise<string[]> {
   const hit = cache.get(type);
   if (hit) return hit;
+  const asked = schemasVersion();
   try {
     const res = await call({ name: 'describe-schema', arguments: { name: type } });
     const text = (res as { content?: Array<{ type: string; text?: string }> }).content?.find((c) => c.type === 'text')?.text;
     const env = text ? (JSON.parse(text) as { ok?: boolean; data?: { fields?: Array<{ name: string; reference_target?: string | null }> } }) : { ok: false };
     const names = env.ok && env.data ? referenceFieldNames(env.data.fields) : [];
-    cache.set(type, names);
+    if (asked === schemasVersion()) cache.set(type, names);
     return names;
   } catch { return []; }
 }
@@ -23,12 +26,13 @@ export function useVizRefFields(types: string[] | undefined): Set<string> {
   const [set, setSet] = useState<Set<string>>(() => new Set());
   const key = (types ?? []).join(',');
   const call = useVizCall();
+  const version = useSchemasVersion();
   useEffect(() => {
     const list = types?.filter(Boolean) ?? [];
     if (list.length === 0) { setSet(new Set()); return; }
     let alive = true;
     void Promise.all(list.map((t) => fetchRefFields(t, call))).then((lists) => { if (alive) setSet(new Set(lists.flat())); });
     return () => { alive = false; };
-  }, [key, call]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, call, version]); // eslint-disable-line react-hooks/exhaustive-deps
   return set;
 }
