@@ -69,3 +69,21 @@ it('does not forget a newer rebuild when an older one’s notice is dismissed', 
   expect(pageRebuild()?.request_id).toBe('two');
   await waitFor(() => expect(notice()?.textContent).toMatch(/^“Acme Wiki” is being rebuilt\./));
 });
+
+it('leads from “nightly builds are off for every wiki” to the Curator’s settings (#1081)', async () => {
+  const home = { id: 'home', title: 'Acme Wiki', file_path: 'Acme Wiki.md', types: [] };
+  vi.mocked(engine.call).mockImplementation(async (call) => (call.arguments?.select === 'status'
+    ? reply({ select: 'status', capability_version: 1, inspection_features: ['output_input_comparisons_v1', 'input_text_v1'], vault_namespace: 'vault', limits: {}, actual_bytes: 0, reserved_bytes: 0, purge_restore_verification: 'unverified' })
+    : call.name === 'get-node' ? reply(call.arguments?.node_id === 'acme' || call.arguments?.title === 'Acme'
+      ? { id: 'acme', title: 'Acme', file_path: 'Acme.md', types: ['project'], fields: {}, body: '', version: 1, relationships: { outgoing: {}, incoming: {} } }
+      : { ...home, fields: {}, body: '', version: 1, relationships: { outgoing: { wiki_for: [{ target_id: 'acme', target_title: 'Acme' }] }, incoming: {} } })
+      : call.arguments?.select === 'node' ? reply({ select: 'node', outputs: [], current_provenance: 'not_recorded', next_cursor: null }) : refused('NOT_FOUND')));
+  vi.mocked(curator.call).mockImplementation(async (call) => (call.name === 'curator-status'
+    ? { content: [{ type: 'text' as const, text: JSON.stringify({ project: 'Acme', kind: 'project', root_node_id: 'acme', source: null, in_progress: null, paused: false, wiki_reconciliation_mode: 'off',
+      models: { planning: 'p', page: 'g', home: 'h' }, latest_run: null, last_written: null, daily_budget: { cap_usd: null, spent_usd: null, remaining_usd: null } }) }] }
+    : refused('NOT_FOUND')));
+  render(<VaultProvider session={{ signedIn: true, curator: true, providers: [] }}><WikiPanel note={home} onOpen={vi.fn()} /></VaultProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Change this for every wiki' }));
+  expect(location.pathname + location.hash).toContain('settings');
+  expect(location.pathname + location.hash).toContain('curator');
+});

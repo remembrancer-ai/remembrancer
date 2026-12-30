@@ -48,7 +48,8 @@ export { enterList, moveByKey, tickByKey, useArrowKeys, VIEW_LISTS, type Lists }
 
 // -- cell editors --
 export type { CellEditorProps, ReferenceListCellEditorProps } from './cell-editors/index.js';
-export { TextCellEditor, EnumCellEditor, ChoicesCellEditor, DateCellEditor, BoolCellEditor, ReferenceCellEditor, ReferenceListCellEditor, cellEditorFor, editorForField } from './cell-editors/index.js';
+export { withWords, wordFor } from './cell-editors/list-items.js';
+export { TextCellEditor, EnumCellEditor, ChoicesCellEditor, ItemsCellEditor, DateCellEditor, BoolCellEditor, ReferenceCellEditor, ReferenceListCellEditor, cellEditorFor, editorForField } from './cell-editors/index.js';
 
 // -- components --
 export type { IconName } from './icon.js';
@@ -80,7 +81,7 @@ export { VizToolbar, KIND_LABEL, KIND_TOOLBAR_ICON, activeFilterCount } from './
 export type { VizToolbarQuery } from './VizToolbar.js';
 export { VizTable } from './VizTable.js';
 export { FieldMenuProvider, useFieldMenu, type FieldAction, type FieldMenu } from './field-menu.js';
-export { schemasChanged } from './schemas-changed.js';
+export { schemasChanged, useSchemasVersion } from './schemas-changed.js';
 export { renameInView } from './rename-in-view.js';
 export { StatusPill } from './StatusPill.js';
 export { VizKanban } from './VizKanban.js';
@@ -90,7 +91,8 @@ export { VizCardView, VizCard } from './VizCard.js';
 export type { VizPresentation } from './VizCard.js';
 export { StatsCard, WATCHER_STALE_MS } from './StatsCard.js';
 export { NodeCard, BODY_SNIPPET_BLOCKS, BODY_SNIPPET_ITEMS } from './NodeCard.js';
-export { NoteEditor, NoteFields, editorFields, plainFields, type NoteEditorTarget } from './NoteEditor.js';
+export { NoteEditor, NoteFields, editorFields, type NoteEditorTarget } from './NoteEditor.js';
+export { plainFields } from './node-values.js';
 export { snippetMarkdown } from './note-snippet.js';
 export { SpendCard, loadSpendView, resolveSpendRange, offsetSegments, startOfDayInZone, type SpendView } from './SpendCard.js';
 export { readCardEnvelope, type CardEnvelope } from './card-envelope.js';

@@ -6,7 +6,7 @@
 
 import type { EmbeddingDocumentContext } from './semantic-context.js';
 
-export { createSubprocessEmbedder, resolveModelsDir } from './embedder-host.js';
+export { createSubprocessEmbedder, EmbedderUnavailableError, resolveModelsDir } from './embedder-host.js';
 export type { SubprocessEmbedderOptions } from './embedder-host.js';
 export type { EmbeddingDocumentContext } from './semantic-context.js';
 

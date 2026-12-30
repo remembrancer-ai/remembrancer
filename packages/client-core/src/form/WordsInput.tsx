@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
+import { withWords } from '@vault/viz-ui';
 
 /**
  * A list of words in the task dialog (#814): tags, or any other list of text. Each item is shown
@@ -16,10 +17,8 @@ export function WordsInput({ label, value, clean, onChange, onPending }: {
 }) {
   const [text, setTyped] = useState('');
   const setText = (next: string) => { setTyped(next); onPending?.(next.trim() !== ''); };
-  /** Add what was typed (several, when separated by commas), without repeating an item. */
   const add = (typed: string) => {
-    const next = [...value];
-    for (const word of typed.split(',').map(clean)) if (word !== '' && !next.includes(word)) next.push(word);
+    const next = withWords(value, typed, clean);
     if (next.length !== value.length) onChange(next);
     setText('');
   };

@@ -15,6 +15,9 @@ export type WikiRebuildStatus = {
   source?: 'vault' | 'vault+web' | null;
   in_progress: { since: string } | null;
   paused: boolean;
+  /** Whether any wiki is built at night: only while "live" ("off", or "dry-run" for a preview that writes
+   *  nothing). Absent from a Curator older than #1081. */
+  wiki_reconciliation_mode?: string;
   models: { planning: string; page: string; home: string };
   latest_run: WikiRebuildRun | null;
   last_written: WikiRebuildRun | null;

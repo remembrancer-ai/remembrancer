@@ -41,18 +41,23 @@ function writtenListItems(items: readonly unknown[], raw: string): unknown[] | n
 }
 
 /**
- * A raw text in the shape of the value beside it. A value a type's field holds was fitted to the
- * field (one text in a list field is a list of it, a number in a list of texts is a text), while
- * the raw text is what the file held. Null when the raw text doesn't read as the value.
+ * What a raw text says, in the shape of the value beside it. A value a type's field holds was
+ * fitted to the field (one text in a list field is a list of it, a number in a list of texts is a
+ * text), while the raw text is what the file held. Null when the raw text doesn't read as the
+ * value, and for a list that is the value itself.
  */
-export function rawTextInShape(value: unknown, raw: string): string | null {
+export function writtenInShape(value: unknown, raw: string): unknown {
   const isList = Array.isArray(value);
-  const written = writtenItems(isList ? value : [value], raw) ?? (isList ? writtenListItems(value, raw) : null);
-  if (written === null) return null;
-  if (isList) return isDeepStrictEqual(written, value) ? null : JSON.stringify(written);
-  const [only] = written;
-  if (typeof only === 'string') return only;
-  return only !== null && typeof only === 'object' ? JSON.stringify(only) : null;
+  const items = writtenItems(isList ? value : [value], raw) ?? (isList ? writtenListItems(value, raw) : null);
+  if (!isList) return items?.[0] ?? null;
+  return isDeepStrictEqual(items, value) ? null : items;
+}
+
+/** The same as the text it is kept as: a list and a map as JSON. */
+export function rawTextInShape(value: unknown, raw: string): string | null {
+  const written = writtenInShape(value, raw);
+  if (typeof written === 'string') return written;
+  return written !== null && typeof written === 'object' ? JSON.stringify(written) : null;
 }
 
 /**

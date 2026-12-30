@@ -36,7 +36,15 @@ export interface Client {
   queryNodes(args: QueryArgs): Promise<Envelope<QueryNodesData>>;
   describeSchema(name: string, include?: Array<"coverage" | "orphans" | "overrides" | "relationship_views" | "classification">): Promise<Envelope<Schema>>;
   describeGlobalField(name: string): Promise<Envelope<Record<string, unknown>>>;
-  listFieldValues(field: string): Promise<Envelope<{ values: string[] }>>;
+  /** The values nodes have in a field, most used first. `list_items` counts each item of a list, not each whole list. */
+  listFieldValues(args: { field_name: string; types?: string[]; limit?: number; list_items?: boolean }): Promise<Envelope<{ values: Array<{ value: unknown; count: number }> }>>;
+  /** update-schema and update-global-field, as far as the views change types: a new choice of a field.
+   *  `createClient` always has both; optional so a hand-built test client needn't stub them. */
+  updateSchema?(args: {
+    name: string;
+    update_field_claims: Array<{ field: string; enum_values_override: string[]; expected_enum_groups_hash?: string; expected_global_enum_groups_hash?: string }>;
+  }): Promise<Envelope<unknown>>;
+  updateGlobalField?(args: { name: string; enum_values: string[]; expected_enum_groups_hash?: string }): Promise<Envelope<unknown>>;
   updateNode(args: {
     node_id: string;
     set_fields?: Record<string, unknown>;
@@ -135,7 +143,9 @@ export function makeClient(callServerTool: CallFn, options: { sleep?: Sleep } = 
     queryNodes: (args) => call<QueryNodesData>("query-nodes", args as Record<string, unknown>),
     describeSchema: (name, include) => call<Schema>("describe-schema", { name, ...(include ? { include } : {}) }),
     describeGlobalField: (name) => call<Record<string, unknown>>("describe-global-field", { name }),
-    listFieldValues: (field) => call<{ values: string[] }>("list-field-values", { field }),
+    listFieldValues: (args) => call<{ values: Array<{ value: unknown; count: number }> }>("list-field-values", args),
+    updateSchema: (args) => call<unknown>("update-schema", args),
+    updateGlobalField: (args) => call<unknown>("update-global-field", args),
     updateNode: (args) => write<UpdateDryRunData | UpdateCommitData>("update-node", args as Record<string, unknown>),
     // A title edit is update-node set_title (the engine retired rename-node).
     renameNode: ({ new_title, ...rest }) => write<RenameData>("update-node", { ...rest, set_title: new_title }),

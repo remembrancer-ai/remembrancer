@@ -31,6 +31,7 @@ import { VaultMapIndex, readVaultMap, readVaultMapOver } from './engine/vault-ma
 import { EngineTypeKey, noteTypes, readEngineTypeKey } from './engine/type-key.js';
 import { CreateWikiModal } from './wiki/create-wiki-modal.js';
 import { DossierModal, dossierKindOf, offersDossier } from './wiki/dossier-modal.js';
+import { settingsNoteLabel } from '@vault/settings-registry';
 import { isTask, type NoteKind } from '@vault/viz-ui';
 import { CreateTopicWikiModal, engineNoteByPath } from './wiki/create-topic-wiki-modal.js';
 import { ObsidianTaskChips } from './chips/task-chips.js';
@@ -684,6 +685,12 @@ export default class VaultEnginePlugin extends Plugin {
           if (leaf.view instanceof ProvenanceView) leaf.view.readStatusAgain();
       },
     }).open();
+  }
+
+  /** Opens the note with the setting for nightly wiki builds; undefined while the vault here has no such note. */
+  nightlyBuildsNote(): (() => void) | undefined {
+    const path = settingsNoteLabel('curator', 'wikiReconciliationMode', this.vaultMap.current().settingsDir);
+    return this.app.vault.getAbstractFileByPath(path) ? () => { void this.app.workspace.openLinkText(path, '', false); } : undefined;
   }
 
   /** The wiki panel's read of a note's kind for its dossier (#554), from the vault map last read. */

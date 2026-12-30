@@ -1,31 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
+import { createTestDb } from '../helpers/db.js';
 import { StaleNodeError } from '../../src/pipeline/execute.js';
 import { buildStaleNodeEnvelope } from '../../src/mcp/tools/stale-helpers.js';
 
 function setupDbWithNode(): { db: Database.Database; nodeId: string } {
-  const db = new Database(':memory:');
-  db.prepare(`
-    CREATE TABLE nodes (
-      id TEXT PRIMARY KEY, file_path TEXT NOT NULL,
-      title TEXT, body TEXT, content_hash TEXT,
-      file_mtime INTEGER, indexed_at INTEGER, created_at INTEGER,
-      version INTEGER NOT NULL DEFAULT 1
-    )
-  `).run();
-  db.prepare('CREATE TABLE node_types (node_id TEXT, schema_type TEXT)').run();
-  db.prepare(`
-    CREATE TABLE node_fields (
-      node_id TEXT, field_name TEXT, value_text TEXT,
-      value_number REAL, value_date TEXT, value_json TEXT, source TEXT
-    )
-  `).run();
-  db.prepare(`
-    CREATE TABLE node_explicit_null_fields (
-      node_id TEXT NOT NULL, field_name TEXT NOT NULL,
-      PRIMARY KEY (node_id, field_name)
-    )
-  `).run();
+  const db = createTestDb();
   db.prepare('INSERT INTO nodes (id, file_path, title, body, version) VALUES (?, ?, ?, ?, ?)')
     .run('abc', 'abc.md', 'My Node', 'body text', 8);
   db.prepare('INSERT INTO node_types (node_id, schema_type) VALUES (?, ?)').run('abc', 'note');

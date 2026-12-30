@@ -16,6 +16,8 @@ export interface CellEditorProps {
    */
   onSubmit: (raw: unknown, meta?: { via?: "enter" }) => void;
   onCancel: () => void;
+  /** The types whose field this is. A list of choices offers to add one to them; without, it doesn't. */
+  types?: readonly string[];
   /** For a link: the node to list first, before anything is typed. */
   offer?: RefCandidate;
   /** Why the last value sent was refused, while the editor stays open for another try. */

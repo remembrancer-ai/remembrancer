@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
-import { projectFieldDetails, type FieldRow } from '../fields/project.js';
+import { projectFieldDetails, type FieldDetail, type FieldRow } from '../fields/project.js';
+import { writtenFieldsReader } from '../fields/written.js';
 
 export interface ExpandOptions {
   types: string[];
@@ -114,7 +115,8 @@ function fetchFieldsByNode(
   for (const row of rows) rowsByNode.get(row.node_id)!.push(row);
   for (const marker of markers) markersByNode.get(marker.node_id)!.push(marker.field_name);
   const out: Record<string, Record<string, { value: unknown; type: string; source: string }>> = {};
-  for (const id of nodeIds) out[id] = projectFieldDetails(rowsByNode.get(id)!, markersByNode.get(id)!);
+  const writtenOf = writtenFieldsReader(db);
+  for (const id of nodeIds) out[id] = projectFieldDetails(rowsByNode.get(id)!, markersByNode.get(id)!, writtenOf(id));
   return out;
 }
 

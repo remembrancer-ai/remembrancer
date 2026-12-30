@@ -578,6 +578,22 @@
   border-radius: 0 0 5px 5px; background: transparent; box-shadow: none; color: var(--accent); font: inherit; font-size: 11px; text-align: left; cursor: pointer;
 }
 .cell-popover .cell-choices-done:hover { background: var(--active); }
+.cell-popover .cell-choices-done:disabled { color: var(--text-faint); cursor: default; }
+/* "Add a choice…", and the box it opens in place of itself and Done. */
+.cell-popover .cell-choices-add {
+  flex: none; display: block; width: 100%; height: auto; margin: 0; padding: 4px 7px; border: 0; border-radius: 5px;
+  background: transparent; box-shadow: none; color: var(--text-dim); font: inherit; font-size: 11px; text-align: left; cursor: pointer;
+}
+.cell-popover .cell-choices-add[data-active="true"] { background: var(--active); color: var(--text); }
+.cell-choices-new { flex: none; margin-top: 3px; padding-top: 4px; border-top: 1px solid var(--border); }
+.cell-choices-goes { padding: 0 7px 2px; color: var(--text-faint); font-size: 10.5px; line-height: 1.4; }
+.cell-choices-ends { display: flex; }
+.cell-popover .cell-choices-ends .cell-choices-done { flex: 1 1 auto; width: auto; border-top: 0; margin-top: 0; }
+.cell-popover .cell-choices-ends .cell-choices-done + .cell-choices-done { color: var(--text-dim); text-align: right; }
+/* A list's items, over the box that adds one. Many scroll, so the box stays in reach. */
+.cell-items { flex: none; max-height: 92px; overflow-y: auto; margin-bottom: 4px; }
+.cell-offer { min-width: 0; overflow-wrap: anywhere; }
+.cell-popover .opt .cell-offer + .meta { flex: none; }
 .cell-popover .opt { display: flex; align-items: center; gap: 7px; padding: 4px 7px; border-radius: 5px; cursor: pointer; color: var(--text); font-size: 11px; }
 .cell-popover .opt[data-active="true"] { background: var(--active); }
 .cell-popover .opt .swatch { width: 7px; height: 7px; border-radius: 2px; background: var(--accent); flex: none; }
@@ -1030,7 +1046,7 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
   color: var(--text-dim);
 }
 /* The wiki panel (#545). It reads only Obsidian theme variables, so any theme restyles it: grounds,
-   text, accent, the callout colours (--callout-*), fonts and radii. The sidebar's own ground is
+   text, accent, the colours (--color-*), fonts and radii. The sidebar's own ground is
    --background-secondary, so cards sit on --background-primary, as search results do. */
 .vp-inspector { min-width: 0; padding: 0 0 16px; color: var(--text-normal); font-size: var(--font-ui-small); overflow-wrap: anywhere; }
 .vp-inspector [role="alert"] { color: var(--text-error); }
@@ -1080,17 +1096,19 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 .vp-inspector button.vp-crumb-link:hover { text-decoration-color: currentColor; }
 .vp-flair {
   display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: var(--radius-s);
-  background: var(--background-modifier-hover); color: var(--text-muted); font-size: var(--font-ui-smallest); font-weight: 500; white-space: nowrap;
+  background: var(--background-modifier-hover); color: var(--text-muted); font-size: var(--font-ui-smallest, 11px); font-weight: 500; white-space: nowrap;
 }
 .vp-flair svg { width: 12px; height: 12px; }
 
 /* Status board: one row for this page and one for its wiki, each with its own action. */
-.vp-status { margin: 0 12px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); overflow: hidden; }
+.vp-status { container-type: inline-size; margin: 0 12px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); overflow: hidden; }
 .vp-status-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; row-gap: 2px; align-items: center; padding: 10px 12px; }
 .vp-status-row + .vp-status-row { border-top: 1px solid var(--background-modifier-border); }
 .vp-status-label { grid-column: 1; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.3; }
 .vp-state { grid-column: 1; display: flex; align-items: center; gap: 7px; font-weight: 600; line-height: 1.3; min-width: 0; }
 .vp-status-row > .vp-row-action { grid-column: 2; grid-row: 1 / 3; }
+/* In a panel at its narrowest the button goes under the words, which would be left one letter a line. */
+@container (max-width: 220px) { .vp-status-row > .vp-row-action { grid-column: 1; grid-row: auto; justify-self: start; order: 1; margin-top: 4px; } }
 .vp-state-detail { grid-column: 1 / -1; margin-top: 3px; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.4; }
 .vp-state-detail[role="alert"] { color: var(--text-error); }
 .vp-status-foot { display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-top: 1px solid var(--background-modifier-border); color: var(--text-muted); font-size: var(--font-ui-smaller); }
@@ -1106,15 +1124,17 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 @keyframes vp-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .vp-dot.is-busy { animation: none; } }
 
-/* Callouts and banners use the theme's callout colours; text stays --text-normal for contrast. */
-.vp-callout { margin: 8px 0; padding: 9px 12px; border-radius: var(--radius-m); background: rgba(var(--callout-info, 2, 122, 255), 0.08); border: 1px solid rgba(var(--callout-info, 2, 122, 255), 0.22); }
-.vp-callout--ok { background: rgba(var(--callout-success, 68, 207, 110), 0.1); border-color: rgba(var(--callout-success, 68, 207, 110), 0.25); }
-.vp-callout--warn { background: rgba(var(--callout-warning, 233, 151, 63), 0.1); border-color: rgba(var(--callout-warning, 233, 151, 63), 0.28); }
-.vp-callout--error { background: rgba(var(--callout-error, 251, 70, 76), 0.1); border-color: rgba(var(--callout-error, 251, 70, 76), 0.28); }
+/* Callouts, banners and badges are tinted with the theme's colours; text stays --text-normal for contrast. Not with
+   its --callout-*: those are three numbers in some themes and a colour in others, and in Obsidian since 1.16 (#1086). */
+.vp-callout, .vp-banner, .vp-chip--new, .vp-chip--changed, .vp-chip--missing { --vp-tone: var(--color-blue, #3b7dd8); }
+.vp-callout { margin: 8px 0; padding: 9px 12px; border-radius: var(--radius-m); background: color-mix(in srgb, var(--vp-tone) 9%, transparent); border: 1px solid color-mix(in srgb, var(--vp-tone) 25%, transparent); }
+.vp-callout--ok { --vp-tone: var(--color-green); }
+.vp-callout--warn, .vp-chip--changed, .vp-chip--missing { --vp-tone: var(--color-orange); }
+.vp-callout--error { --vp-tone: var(--color-red); }
 .vp-callout p { margin: 2px 0; }
 .vp-callout p + p { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .vp-banner { display: flex; align-items: center; gap: 8px; margin: 6px 12px 4px; padding: 7px 10px; border-radius: var(--radius-m); font-size: var(--font-ui-smaller);
-  background: rgba(var(--callout-info, 2, 122, 255), 0.08); border: 1px solid rgba(var(--callout-info, 2, 122, 255), 0.22); }
+  background: color-mix(in srgb, var(--vp-tone) 9%, transparent); border: 1px solid color-mix(in srgb, var(--vp-tone) 25%, transparent); }
 .vp-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .vp-banner button { flex: none; height: 24px; padding: 0 8px; font-size: var(--font-ui-smaller); margin: 0; }
 .vp-banner .vp-link { cursor: pointer; color: var(--text-normal); font-weight: 600; }
@@ -1161,9 +1181,8 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 .vp-inspector button.vp-text-toggle { color: var(--text-muted); font-size: var(--font-ui-smaller); text-decoration: underline; text-decoration-color: var(--background-modifier-border-hover); text-underline-offset: 2px; }
 .vp-inspector button.vp-text-toggle:hover { color: var(--text-normal); }
 .vp-inspector button.vp-link:focus-visible, .vp-inspector button.vp-text-toggle:focus-visible, .vp-inspector button.vp-title:focus-visible, .vp-inspector button.vp-crumb-link:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-.vp-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--radius-s); font-size: var(--font-ui-smallest); font-weight: 500; white-space: nowrap; color: var(--text-normal); background: var(--background-modifier-hover); }
-.vp-chip--new { background: rgba(var(--callout-info, 2, 122, 255), 0.14); }
-.vp-chip--changed, .vp-chip--missing { background: rgba(var(--callout-warning, 233, 151, 63), 0.16); }
+.vp-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--radius-s); font-size: var(--font-ui-smallest, 11px); font-weight: 500; white-space: nowrap; color: var(--text-normal); background: var(--background-modifier-hover); }
+.vp-chip--new, .vp-chip--changed, .vp-chip--missing { background: color-mix(in srgb, var(--vp-tone) 16%, transparent); }
 .vp-diff { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; padding: 0; list-style: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
 
 /* Captured text, read-only and selectable. */
@@ -1210,6 +1229,7 @@ button.ref-list-chip-x:disabled { cursor: default; opacity: .5; }
 .vp-inspector button.vp-generation {
   display: flex; align-items: center; gap: 8px; width: 100%; height: auto; margin: 0; padding: 5px 6px; text-align: left;
   background: transparent; box-shadow: none; border: 0; border-radius: var(--radius-s); color: var(--text-normal); font-weight: 400;
+  flex-wrap: wrap; row-gap: 2px; white-space: normal;
 }
 .vp-inspector button.vp-generation:hover { background: var(--background-modifier-hover); }
 .vp-inspector button.vp-generation[aria-pressed="true"] { background: var(--background-modifier-active-hover, var(--background-modifier-hover)); }
@@ -1331,6 +1351,20 @@ span.vz-note-chip { white-space: nowrap; }
 span.vz-note-chip > * { white-space: normal; }
 .cm-lineWrapping span.vz-note-chip > * { white-space: break-spaces; }
 
+/* In a list, as in a sidebar, a node is a row and not a chip (#1086): its name is plain text that wraps beside the
+   icon, not under it, with the detail after it, and the background is the whole row's, under the mouse. A task in
+   the same list keeps its chip, which has a box of its own. */
+.vz-note-list { list-style: none; margin: 0; padding: 0; }
+.vz-note-list > li { min-width: 0; overflow-wrap: anywhere; }
+.vz-note-list > li:not(:has(.vz-chip)) { margin-inline: -6px; padding: 2px 6px; border-radius: 5px; }
+.vz-note-list > li:not(:has(.vz-chip)):hover { background: var(--hover, var(--background-modifier-hover)); }
+.vz-note-list .vz-note-chip, .vz-note-list .vz-note-chip:hover { display: flex; align-items: baseline; gap: 6px; padding: 0; background: none; white-space: normal; }
+.vz-note-list .vz-note-chip::before { flex: none; content: attr(data-icon); }
+.vz-note-list .vz-note-chip[data-detail]::after { flex: none; max-width: 50%; content: attr(data-detail); white-space: normal; overflow-wrap: break-word; }
+.vz-note-list .vz-note-chip > * { flex: 0 1 auto; min-width: 0; }
+.vz-note-list :is(.vz-note-chip, li, div) > :is(a, button) { color: var(--text-normal) !important; text-align: start; white-space: normal; overflow-wrap: anywhere; text-decoration: none; }
+.vz-note-list :is(.vz-note-chip, li, div) > :is(a, button):hover { text-decoration: underline !important; text-underline-offset: 2px; }
+
 /* ---- NoteEditor (#802): one note, editable in place ----
    Drawn as a query-nodes card (.viz): title row, Bases toolbar (Edit · Preview … Save), then the
    properties as Bases property rows and the body flush beneath them. Tokens only. */
@@ -1379,6 +1413,7 @@ span.vz-note-chip > * { white-space: normal; }
   border: 0; border-radius: var(--r-sm); background: transparent; box-shadow: none;
   color: var(--text); font: inherit; font-size: 13px; text-align: left; overflow-wrap: anywhere; cursor: text;
   transition: background var(--fast);
+  white-space: pre-line; /* a text of several lines shows them */
 }
 .vz-note-editor-refs { min-width: 0; line-height: 1.55; }
 .vz-note-editor-value:hover { background: var(--hover); }

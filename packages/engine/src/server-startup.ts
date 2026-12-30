@@ -563,10 +563,11 @@ if (embeddingIndexer) {
     embeddingIndexer.enqueue({ node_id: node.id, source_type: 'node' });
   }
 
-  const backgroundProcess = async () => {
+  /** Whether the queue got through to its end; a stop leaves the rest to the next start. */
+  const backgroundProcess = async (): Promise<boolean> => {
     const summary = await embeddingIndexer!.processAll();
     // Stopped part-way, it says nothing of the rest: the version waits for a start that gets through.
-    if (summary.stopped) return;
+    if (summary.stopped) return false;
     if (summary.completed > 0) {
       console.log(`Embedded ${summary.completed} items (${summary.skipped} unchanged, ${summary.failed} failed)`);
     }
@@ -581,14 +582,23 @@ if (embeddingIndexer) {
         console.warn(`Search index rolling upgrade incomplete: ${summary.failed} terminal failure(s) — stored version left at ${storedVersion}, will resume on next start.`);
       }
     }
+    return true;
   };
-  backgroundProcess().catch(err => console.error('Embedding error:', err instanceof Error ? err.message : err));
-
   // Memories created while the Engine ran without an embedder have no vector (#300).
-  memoryService.backfillVectors().then((r) => {
+  const backfillMemoryVectors = async (): Promise<number> => {
+    const r = await memoryService.backfillVectors();
     if (r.embedded > 0 || r.failed > 0 || r.remaining > 0) {
       console.log(`[memories] vector backfill: ${r.embedded} embedded, ${r.failed} failed, ${r.remaining} live memories still without a vector`);
     }
+    return r.remaining;
+  };
+  const nodesEmbedded = backgroundProcess().catch((err) => {
+    console.error('Embedding error:', err instanceof Error ? err.message : err);
+    return false;
+  });
+  backfillMemoryVectors().then(async (remaining) => {
+    // Where the search model didn't load, the nodes wait until it does (#1098), and then these have it too.
+    if (remaining > 0 && await nodesEmbedded) await backfillMemoryVectors();
   }).catch(err => console.error('[memories] vector backfill error:', err instanceof Error ? err.message : err));
 
   console.log(`Embedder ready, ${allNodes.length} nodes queued`);

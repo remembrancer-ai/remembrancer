@@ -41,11 +41,14 @@ when one goes away. A table's cells hold the focus themselves: Enter does what a
 on a name opens the node, Ctrl or ⌘ with Enter opens the node from any cell, and Space selects the row. An open editor
 keeps its own keys (`data-editing`). A host with lists of its own passes their selectors to `moveByKey`.
 
-`editorForField` picks a field's editor. A list of choices gets a menu to tick them in (#1077, `ChoicesCellEditor`):
-the choices the node's types have, and any value the list holds that is none of them. A list of words or numbers is
-edited as one line, its items with commas between, and always saved as its items (`cell-editors/list-text.ts`).
+`editorForField` picks a field's editor; both for a list (#1077) are a menu under the value, which stays as it was until
+it is saved. A list of choices is ticked (`ChoicesCellEditor`): the choices the node's types have, and any value the list
+holds that is none of them. "Add a choice…" adds one where the web app's Schema page would (`add-choice.ts`): to the
+type's own choices if it has them, else to the field's. The host passes `types`, or nothing is offered. Any other list
+shows its items (`ItemsCellEditor`), each with a button to remove it, and a box to add more; what other nodes have in the
+field is offered while typing. The form for a node uses the same rules for what an item is (`list-items.ts`).
 Leaving either with nothing changed saves nothing, in a table, on a node's page and in the bar for several rows alike;
-a new row's cells hand over what they hold.
+a new row's cells hand over what they hold (`useListEdit`).
 
 A table has one sort (`tableSortOf`), shown by both the header arrow and the toolbar's
 Sort, and saved with the view. Clicking the Name header or picking a toolbar order sets
@@ -413,7 +416,7 @@ direct dependency coverage.
 | `src/TaskChip.tsx`, `src/task-chip-state.ts` | Task chips: the chip, its host source and provider, and what it shows by the vault map |
 | `src/note-chip-state.ts` | Chips for notes of every other type: what one shows, and the attributes that draw it |
 | `src/ProvenanceInspector.tsx`, `src/provenance-inspector.ts`, `src/provenance-sources.ts`, `src/use-provenance-inspector.ts` | The wiki panel: the note's wiki lookup, retained-input inspection state, reader-facing grouping, and UI |
-| `src/WikiSection.tsx` | The wiki panel's wiki: its live status from Curator, its state on the status board, and its controls (scheduled builds, last build, budget) |
+| `src/WikiSection.tsx` | The wiki panel's wiki: its live status from Curator, its state on the status board, and its controls (scheduled builds, or that they are off for every wiki, last build, budget) |
 | `src/DossierSection.tsx`, `src/DossierBuild.tsx`, `src/use-dossier-build.ts` | The wiki panel's dossier: its status, what is new since its build, its controls (nightly rebuilds, last build, budget), and building or rebuilding it in the host's dialog |
 | `src/PagesBuiltFrom.tsx`, `src/use-source-impact-review.ts` | Pages built from this node: bounded source-first impact review and exact-generation handoff |
 | `src/HomeRefresh.tsx`, `src/WikiRebuild.tsx` | Rebuild one page or the whole wiki: a free check, then a paid confirm, shown in the host's dialog |

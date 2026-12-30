@@ -126,6 +126,10 @@ Run commands from the repository root unless package guidance says otherwise.
   gate.
 - `npm run lint:deps` — validate package dependency direction.
 - `npm run build -w vault-obsidian` — build the Obsidian plugin explicitly.
+- `npm run draw:panels` — draw the sidebar panels of the web app and the plugin with names that
+  break a layout, and list text out of its box or over other text. Run it after a change to a
+  panel's look, with `--theme` for a vault's theme, and look at the pictures too. Needs Chromium,
+  and for the plugin an installed Obsidian; `npm test` does not run it.
 - `npm test -w <workspace>` / `npm run build -w <workspace>` — targeted validation.
 
 For a focused change, run the smallest relevant test first, then the owning package's

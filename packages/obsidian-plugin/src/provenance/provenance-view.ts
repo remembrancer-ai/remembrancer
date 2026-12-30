@@ -510,6 +510,7 @@ export class ProvenanceView extends ItemView {
       onRebuildWiki,
       findWiki,
       wikiApi: curator?.control,
+      onOpenNightlySetting: this.plugin.nightlyBuildsNote?.(),
       statusKey: this.statusKey,
       onCreateProjectWiki: create.project,
       onCreateTopicWiki: create.topic,

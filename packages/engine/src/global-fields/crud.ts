@@ -8,6 +8,7 @@ import { readReferencePolicyVersion } from '../db/reference-policy-version.js';
 import { refreshTypedReferences } from '../resolver/typed-refresh.js';
 import type { GlobalFieldDefinition, FieldType } from '../validation/types.js';
 import { coerceValue } from '../validation/coerce.js';
+import { listToSingle, type JoinLists } from './list-to-single.js';
 import { validateUiHints, normalizeUiHints, type UiHints } from './ui-hints.js';
 import { renameExplicitNullField } from '../fields/explicit-null.js';
 import { supportsAiGuessing } from '../field-guess/field-name.js';
@@ -45,6 +46,8 @@ export interface UpdateGlobalFieldInput {
   ui?: UiHints | null;
   confirm?: boolean;
   discard_uncoercible?: boolean;
+  /** For a list field that becomes text: how several items become one text. */
+  join_lists?: JoinLists;
 }
 
 export interface TypeChangeResult {
@@ -55,6 +58,16 @@ export interface TypeChangeResult {
   coercible?: Array<{ node_id: string; old_value: unknown; new_value: unknown }>;
   uncoercible?: Array<{ node_id: string; value: unknown; reason: string }>;
   would_orphan?: number;
+}
+
+/** An empty list, which held nothing: after the change its node has no value in the field, and no row for it. */
+function isEmptied({ old_value, new_value }: { old_value: unknown; new_value: unknown }): boolean {
+  return Array.isArray(old_value) && new_value === null;
+}
+
+/** The nodes a change of type leaves without a value in the field, whose files are written again too. */
+export function nodesWithoutValue(result: TypeChangeResult): string[] {
+  return [...(result.uncoercible ?? []), ...(result.coercible ?? []).filter(isEmptied)].map(({ node_id }) => node_id);
 }
 
 export class TypeChangeRequiresDiscardError extends Error {
@@ -394,10 +407,11 @@ export function updateGlobalField(
     value_number: number | null;
     value_date: string | null;
     value_json: string | null;
+    value_raw_text: string | null;
   }
 
   const rows = db.prepare(
-    `SELECT node_id, value_text, value_number, value_date, value_json FROM node_fields WHERE field_name = ?`,
+    `SELECT node_id, value_text, value_number, value_date, value_json, value_raw_text FROM node_fields WHERE field_name = ?`,
   ).all(name) as NodeFieldRow[];
 
   const coercible: Array<{ node_id: string; old_value: unknown; new_value: unknown }> = [];
@@ -405,10 +419,10 @@ export function updateGlobalField(
 
   for (const row of rows) {
     const oldValue = extractValue(row);
-    const result = coerceValue(oldValue, newType, {
-      enum_values: input.enum_values ?? current.enum_values ?? undefined,
-      list_item_type: input.list_item_type ?? current.list_item_type ?? undefined,
-    });
+    const enum_values = input.enum_values ?? current.enum_values ?? undefined;
+    const result = Array.isArray(oldValue) && newType !== 'list'
+      ? listToSingle(oldValue, row.value_raw_text, current.list_item_type, newType, { enum_values, join: input.join_lists })
+      : coerceValue(oldValue, newType, { enum_values, list_item_type: input.list_item_type ?? current.list_item_type ?? undefined });
 
     if (result.ok) {
       coercible.push({ node_id: row.node_id, old_value: oldValue, new_value: result.value });
@@ -489,9 +503,14 @@ export function updateGlobalField(
        WHERE node_id = ? AND field_name = ?`,
     );
 
+    // A list's written form is JSON, which says nothing about the one value it became.
+    const clearWrittenStmt = db.prepare('UPDATE node_fields SET value_raw_text = NULL WHERE node_id = ? AND field_name = ?');
+    const emptyStmt = db.prepare('DELETE FROM node_fields WHERE node_id = ? AND field_name = ?');
     for (const c of coercible) {
+      if (isEmptied(c)) { emptyStmt.run(c.node_id, name); continue; }
       const cols = classifyCoercedValue(c.new_value);
       updateStmt.run(cols.value_text, cols.value_number, cols.value_date, cols.value_json, c.node_id, name);
+      if (Array.isArray(c.old_value) && newType !== 'list') clearWrittenStmt.run(c.node_id, name);
     }
 
     // Remove uncoercible values — the old value can't satisfy the new type,

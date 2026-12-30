@@ -432,23 +432,20 @@ function vectorSearch(
 
   const queryBytes = new Uint8Array(queryVec.buffer, queryVec.byteOffset, queryVec.byteLength);
 
-  // sqlite-vec may not support complex WHERE clauses on the virtual table,
-  // so we do candidate filtering in JS afterward.
+  // The filter is part of the nearest search, not applied to its result: of the nearest
+  // VECTOR_LIMIT pieces of the whole vault, a rare type may have none (#1096).
+  const within = candidateIds === undefined ? '' : `
+      AND v.id IN (SELECT id FROM embedding_meta WHERE node_id IN (SELECT value FROM json_each(?)))`;
   const sql = `
     SELECT v.id as meta_id, m.node_id, m.source_type, m.extraction_ref, m.chunk_index, v.distance
     FROM embedding_vec v
     INNER JOIN embedding_meta m ON m.id = v.id
-    WHERE v.vector MATCH ? AND k = ?
+    WHERE v.vector MATCH ? AND k = ?${within}
   `;
 
-  const rows = db.prepare(sql).all(queryBytes, VECTOR_LIMIT) as VecHit[];
-
-  if (candidateIds !== undefined) {
-    const candidateSet = new Set(candidateIds);
-    return rows.filter(r => candidateSet.has(r.node_id));
-  }
-
-  return rows;
+  return db.prepare(sql).all(
+    queryBytes, VECTOR_LIMIT, ...(candidateIds === undefined ? [] : [JSON.stringify(candidateIds)]),
+  ) as VecHit[];
 }
 
 /** Per-node ranking metadata for the Cycle 4 rerank blend (formerly the demotion pass). */

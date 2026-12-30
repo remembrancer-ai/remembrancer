@@ -1,6 +1,6 @@
 {
   "name": "vault-engine-monorepo",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -12,6 +12,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run build -w @vault/mcp-app && npm run build -w @vault/web-app && npm run lint:lockfile && npm run lint:repo-safety && npm run test:repo-safety && npm run test:move-plugin && npm run test:bundle && npm run lint:words && npm run test:words && npm run lint:deps && npm run typecheck:classification-wire && npm run typecheck:summary-wire && npm run typecheck:rollup-wire && npm run typecheck:traversal-wire && npm run typecheck:provenance-wire && npm run test:provenance && npm run typecheck:eval-models && npm run test:eval-models && npm run typecheck:task-parity && npm run test:task-parity && npm run typecheck:card-parity && npm run test:card-parity && npm run test --workspaces --if-present",
     "test:model": "npm run test:model -w vault-engine",
+    "draw:panels": "node scripts/panels/draw.mjs",
     "lint:deps": "node scripts/check-dependency-boundaries.mjs && depcruise --config .dependency-cruiser.cjs packages",
     "lint:lockfile": "node scripts/check-lockfile-platforms.mjs",
     "lint:repo-safety": "node scripts/check-repository-safety.mjs",

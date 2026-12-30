@@ -1707,7 +1707,7 @@ Dataview query:
 | Value | Meaning |
 | --- | --- |
 | `current` | Built from the notes as they are now |
-| `behind` | A project wiki whose notes changed since its last build; the next sweep rebuilds it |
+| `behind` | A project wiki whose notes changed since its last build; the next sweep rebuilds it, if nightly wiki builds are on |
 | `paused` | Paused; nothing changed since its last build |
 | `paused-behind` | Paused, and its notes changed since its last build: a refresh would change it |
 | `building` | A build is under way |
@@ -1730,12 +1730,11 @@ status the pause table calls for, writing only where one is wrong. That stamps h
 before this field existed, and puts right a `building` left by a stopped process or brought back
 by an undo. These status writes never make a build, a page request or a page refresh fail as out of date.
 
-A project build records the version of every note and memory it read, and the Engine refuses to
-write pages built from a version that is gone. So a note saved while the build runs (a task ticked
-off, a person's note edited) stops it. The Curator then waits a minute, reads the project again and
-builds once more, paying again for whatever the change means redoing; the run's detail names the
-notes that changed. If notes change again during that second build, nothing is written and the run
-says to build again once they are not being edited.
+A project build works from what it read when it started (#821). A note saved while the build runs (a
+task ticked off, a person's note edited) neither stops nor repeats it: its pages are written, the run's
+detail names what changed after it was read, and the wiki then reads `behind`, so the next build picks
+the change up. Only an edit to a page the build itself rewrites stops that write, so nothing typed
+there is lost.
 
 ### Links are no change to a wiki
 

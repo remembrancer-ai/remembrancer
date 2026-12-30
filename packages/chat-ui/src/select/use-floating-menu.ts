@@ -35,7 +35,11 @@ export function useFloatingMenu(anchor: RefObject<HTMLElement | null>, menu: Ref
     const scrolled = (event: Event): void => { if (event.target !== el) place(); };
     view.addEventListener('scroll', scrolled, true);
     view.addEventListener('resize', place);
+    // Its rows can come and go: it stays at what it opened from, and inside the window.
+    const grown = typeof view.ResizeObserver === 'function' ? new view.ResizeObserver(place) : null;
+    grown?.observe(el);
     return () => {
+      grown?.disconnect();
       view.removeEventListener('scroll', scrolled, true);
       view.removeEventListener('resize', place);
     };

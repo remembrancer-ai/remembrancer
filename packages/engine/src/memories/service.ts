@@ -3,7 +3,7 @@ import type { SourceObservation } from '../provenance/types.js';
 import type Database from 'better-sqlite3';
 import { classifyFailure, readStatedTime } from '@vault/contract';
 import { recordFallback } from '../fallbacks/record.js';
-import type { Embedder } from '../search/embedder.js';
+import { EmbedderUnavailableError, type Embedder } from '../search/embedder.js';
 import { buildFtsMatchQuery } from '../search/search.js';
 import { validateEvidence, type MemoryEvidence } from '../mcp/tools/memory-evidence.js';
 import type {
@@ -1039,7 +1039,8 @@ export class MemoryService {
           failed += 1;
           consecutiveFailures += 1;
           console.warn(`[memories] vector backfill: memory ${row.id} not embedded: ${e instanceof Error ? e.message : String(e)}`);
-          if (consecutiveFailures >= 3) return { embedded, failed, remaining: countRemaining() };
+          // A model that didn't start does no better on the next memory (#1098).
+          if (consecutiveFailures >= 3 || e instanceof EmbedderUnavailableError) return { embedded, failed, remaining: countRemaining() };
           continue;
         }
         consecutiveFailures = 0;

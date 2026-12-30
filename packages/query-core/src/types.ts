@@ -46,6 +46,8 @@ export interface SchemaField {
   required: boolean;
   default_value: unknown;
   enum_values?: string[];
+  /** With `include: ["overrides"]`: the type's own choices, or null when it uses the field's. */
+  enum_values_override?: string[] | null;
   reference_target?: string;
   list_item_type?: FieldType;
   label?: string;
@@ -174,6 +176,8 @@ export interface CurrentNode {
   title: string | null;
   types: string[];
   fields: Record<string, unknown>;
+  /** On the node a refused change shows: as on a row. get-node has it in `fields`, as `written`. */
+  written_fields?: Record<string, unknown>;
   body: string | null;
   version: number;
   /** get-node's metadata. A removal by stored value sends `content_hash` back as a guard. */
@@ -303,6 +307,9 @@ export interface NodeRow {
   version: number;
   field_count: number;
   fields?: Record<string, unknown>;
+  /** The fields that hold a link, as the node's file has them ("Ask [[Dana W]]"), where `fields` has only the
+   *  bare name. A text is changed from this one: from the other its link would be lost (#1107). */
+  written_fields?: Record<string, unknown>;
   score?: number;
   match_sources?: string[];
   snippet?: string;

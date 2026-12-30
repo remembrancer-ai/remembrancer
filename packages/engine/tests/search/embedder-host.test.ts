@@ -1,8 +1,11 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { createSubprocessEmbedder, resolveModelsDir } from '../../src/search/embedder-host.js';
+import { createSubprocessEmbedder, EmbedderUnavailableError, resolveModelsDir } from '../../src/search/embedder-host.js';
 import type { EmbeddingDocumentContext } from '../../src/search/semantic-context.js';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 function baseContext(overrides: Partial<EmbeddingDocumentContext> = {}): EmbeddingDocumentContext {
   return {
@@ -64,6 +67,26 @@ describe('SubprocessEmbedder idle lifecycle', () => {
     expect(vector).toHaveLength(256);
     expect(await embedder.scorePairs([])).toEqual([]);
     await expect(embedder.scorePairs([['fail', 'x']])).rejects.toThrow('scorer failed');
+  });
+
+  it('tells a model that did not load from a text it could not embed, and starts it anew (#1098)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'embedder-unavailable-'));
+    const workerPath = resolve(import.meta.dirname, '..', 'fixtures', 'unavailable-embedder-worker.cjs');
+    embedder = createSubprocessEmbedder({ modelsDir: join(dir, 'model'), workerPath });
+    try {
+      const both = await Promise.allSettled([embedder.embedDocument('one'), embedder.embedQuery('two')]);
+      for (const one of both) expect(one).toMatchObject({ status: 'rejected', reason: expect.any(EmbedderUnavailableError) });
+
+      writeFileSync(join(dir, 'model'), '');
+      expect(await embedder.embedDocument('one')).toHaveLength(1);
+      // Loaded, it can still end over a text. That one is the text's fault.
+      const crash = await embedder.embedDocument('crash').catch((err: unknown) => err);
+      expect(crash).toBeInstanceOf(Error);
+      expect(crash).not.toBeInstanceOf(EmbedderUnavailableError);
+      expect(await embedder.embedDocument('one')).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('sends only bounded semantic context over IPC', async () => {

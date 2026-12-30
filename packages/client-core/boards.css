@@ -158,7 +158,7 @@
 .vb-view .vz-md h1, .vb-view .vz-md h2, .vb-view .vz-md h3, .vb-view .vz-md h4, .vb-view .vz-md h5,
 .vb-view .vz-md h6 { margin: var(--size-4-3) 0 var(--size-4-1); }
 .vb-view .vz-md .vm-tag { color: var(--tag-color, var(--text-accent)); }
-.vb-view .vz-md mark.vm-mark { background: var(--text-highlight-bg); }
+.vb-view .vz-md mark.vm-mark { background: var(--text-highlight-bg, var(--highlight-background-yellow, rgba(255, 208, 0, 0.4))); }
 /* Obsidian's <button> chrome on the note's preview links, as on .viz-ref above. */
 .vz-md button.wl-ref {
   box-shadow: none !important;

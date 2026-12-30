@@ -357,6 +357,8 @@ export type WikiSectionProps = {
   live: WikiLive;
   /** What changed since the last build, when the wiki is behind (#781). */
   changes?: WikiChanges | null;
+  /** Open the setting for nightly builds, which counts for every wiki. */
+  onOpenNightlySetting?: () => void;
   /** Open the wiki's home page. */
   onOpenHome?: (homeId: string) => void;
   /** Open a note the list of changes names. */
@@ -364,8 +366,9 @@ export type WikiSectionProps = {
 };
 
 /** The wiki's controls, as setting rows: scheduled builds, its last full build and today's budget. */
-export function WikiSection({ wiki, live, changes, onOpenHome, onOpenNode }: WikiSectionProps) {
+export function WikiSection({ wiki, live, changes, onOpenNightlySetting, onOpenHome, onOpenNode }: WikiSectionProps) {
   const { status } = live;
+  const nightlyOff = status?.wiki_reconciliation_mode !== undefined && status.wiki_reconciliation_mode !== 'live';
   const web = status?.kind === 'topic' && status.source === 'vault+web';
   const written = status?.last_written ?? null;
   const cap = status?.daily_budget.cap_usd ?? null;
@@ -374,7 +377,15 @@ export function WikiSection({ wiki, live, changes, onOpenHome, onOpenNode }: Wik
   return <div className="vp-wiki">
     {live.loading && <p className="vp-hint" role="status">Checking…</p>}
     {live.error && <p role="alert" className="vp-hint">{live.error}</p>}
-    {status && <Setting
+    {/* This wiki's own switch does nothing while no wiki is built at night, so it isn't shown. */}
+    {status && nightlyOff && <Setting
+      name="Scheduled builds"
+      desc={<>
+        Nightly builds are off for every wiki. This one changes only when you rebuild it.
+        {onOpenNightlySetting && <> <button className="vp-text-toggle" onClick={onOpenNightlySetting}>Change this for every wiki</button></>}
+      </>}
+    />}
+    {status && !nightlyOff && <Setting
       name="Scheduled builds"
       desc={status.paused ? 'Off: this wiki changes only when you rebuild it.' : 'The Curator keeps this wiki up to date.'}
     >

@@ -43,6 +43,7 @@ export function useDraftEditAdapter(base: VizCellEditAPI, draft: VizDraftAPI): V
 
   return {
     cellValue: (row, field) => (isDraft(row.id) ? d?.fields[field] : base.cellValue(row, field)),
+    writtenValue: (row, field) => (isDraft(row.id) ? undefined : base.writtenValue?.(row, field)),
     cellTitle: (row) => (isDraft(row.id) ? (d?.title ?? "") : base.cellTitle(row)),
     // Draft-only (see SCOPE above) — never `?? base.*`.
     editing: d?.editing ? { id: DRAFT_ROW_ID, field: d.editing } : null,

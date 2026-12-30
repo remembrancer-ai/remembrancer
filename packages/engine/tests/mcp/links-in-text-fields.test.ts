@@ -119,6 +119,49 @@ describe.each(['1', '2'] as const)('links in a type\'s text fields, reference po
     expect(before.includes('contact > Dana W')).toBe(policy === '2');
   });
 
+  /** What the readers say the file has where a value has only a link's bare name (#1107). */
+  const WRITTEN = {
+    about: 'Ask [[Dana W]] about the hall',
+    contact: '[[Dana W|Dana]]',
+    topics: ['[[Dana W]]', 'Plain words', 'The [[Hall 2|big hall]]'],
+    room: '[[Hall 2]] or none',
+  };
+
+  it('are shown by every tool that reads the node, for each field but the link fields of its type', async () => {
+    const id = typed(CALL, callFile('Body.', ['room: "[[Hall 2]] or none"', 'floor: Two', 'seats: null']));
+    typed('Agenda.md', '---\ntypes:\n---\nFor [[Call]].\n');
+    const node = (await call('get-node', { node_id: id })).data;
+    expect(node.fields.about).toEqual({ value: 'Ask Dana W about the hall', type: 'text', source: 'frontmatter', written: WRITTEN.about });
+    const written = (fields: Record<string, { written?: unknown }>) => Object.fromEntries(Object.entries(fields).flatMap(([name, field]) => ('written' in field ? [[name, field.written]] : [])));
+    // A date and a choice show theirs too: it is what their lines say.
+    const all = { ...WRITTEN, day: '[[2026-03-01]]', stage: '[[Open]]' };
+    expect(written(node.fields)).toEqual(all);
+    const [near] = Object.values((await call('get-node', { title: 'Agenda', expand: { types: ['meeting'], direction: 'outgoing', max_nodes: 10 } })).data.expanded) as Array<{ fields: Record<string, { written?: unknown }> }>;
+    expect(written(near!.fields)).toEqual(all);
+
+    const rows = async (include_fields: string[]) => (await call('query-nodes', { node_ids: [id], include_fields })).data.nodes[0];
+    expect(await rows(['*'])).toMatchObject({ fields: { about: 'Ask Dana W about the hall' }, written_fields: all });
+    expect((await rows(['*'])).written_fields).toEqual(all);
+    expect((await rows(['about', 'boss'])).written_fields).toEqual({ about: WRITTEN.about });
+    expect(await rows(['boss', 'floor'])).not.toHaveProperty('written_fields');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const stale = JSON.parse((await (server as any)._registeredTools['update-node'].handler({ node_id: id, set_fields: { floor: 'Three' }, expected_version: 99 })).content[0].text);
+    expect(stale.error).toMatchObject({ code: 'STALE_NODE', details: { current_node: { fields: { contact: 'Dana W' }, written_fields: all } } });
+  });
+
+  it('stay when a text is changed as it was shown to be written, and not in a value put back as read', async () => {
+    const id = typed(CALL, callFile());
+    const { about, topics } = (await call('get-node', { node_id: id })).data.fields;
+    await call('update-node', { node_id: id, set_fields: { about: `${about.written}, soon`, topics: [...topics.written.slice(0, 2), 'The [[Hall 2|great hall]]'] } });
+    expect(read(CALL)).toBe(callFile().replace('about the hall', 'about the hall, soon').replace('big hall', 'great hall'));
+    // The text of a tool write is the value itself until its file is read again.
+    const now = (await call('get-node', { node_id: id })).data.fields.about;
+    expect(now.written ?? now.value).toBe(`${WRITTEN.about}, soon`);
+    typed(CALL, `${read(CALL)}More.\n`);
+    expect((await call('get-node', { node_id: id })).data.fields.about).toMatchObject({ value: 'Ask Dana W about the hall, soon', written: `${WRITTEN.about}, soon` });
+  });
+
   it('stay on a node the start-up index read, in many nodes at once and in a batch', async () => {
     save(CALL, callFile());
     fullIndex(vaultPath, db);

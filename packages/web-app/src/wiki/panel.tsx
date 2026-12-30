@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { dossierKindOf } from '@vault/client-core/curator';
 import { HomeRefresh, PageRebuildNotice, ProvenanceInspector, WikiRebuild, type HomeRefreshResume, type ImpactCandidate, type InspectorTarget, type PreviewRef } from '@vault/viz-ui';
 import { dataChanged } from '../lib/data.js';
+import { go, href } from '../lib/router.js';
 import { useVault } from '../lib/vault.js';
 import { Dialog } from '../ui/parts.js';
 import { keepPageRebuild, pageRebuild, pageRefresh, wikiClient } from './curator.js';
@@ -55,7 +56,7 @@ export function WikiPanel({ note, onOpen }: { note: { id: string; title: string 
         onReviewBuild={(candidate: ImpactCandidate, namespace) => { setReview({ target: candidate.target, outputId: candidate.impact.receipt.output_revision_id, inputs: candidate.impact.inputs.map((input) => input.input_id), ...(namespace ? { namespace } : {}) }); setEpoch((n) => n + 1); }}
         backTo={review ? note.title ?? 'the node' : null} onBack={() => { setReview(null); setFocusImpact((n) => n + 1); setEpoch((n) => n + 1); }}
         {...(has ? {
-          findWiki, wikiApi: wikiClient.control, dossierApi: wikiClient.dossier,
+          findWiki, wikiApi: wikiClient.control, onOpenNightlySetting: () => go(href('settings', 'curator')), dossierApi: wikiClient.dossier,
           onRefreshHome: (outputId: string, namespace: string) => setFlow({ is: 'page', outputId, namespace }),
           onRebuildWiki: (project: string) => setFlow({ is: 'wiki', project }),
           onBuildDossier: (subject: { nodeId: string; title: string }) => setFlow({ is: 'dossier', note: { id: subject.nodeId, title: subject.title } }),

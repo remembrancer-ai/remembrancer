@@ -57,6 +57,8 @@ export interface SearchIndexStatus {
   rolling_upgrade: boolean;
   /** Cumulative terminal failures this process, including permanent upgrade blockers. */
   terminal_failures: number;
+  /** The search model couldn't be loaded: `pending` keeps its place until a later try works (#1098). */
+  waiting_for_model: boolean;
   /** Disposition counts of the most recent drain loop. */
   last_drain: DrainSummary;
 }

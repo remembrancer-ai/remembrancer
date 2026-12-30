@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import { widgetForField } from "@vault/query-core";
-import { listFrom, listText } from "./list-text.js";
 import type { CellEditorProps } from "./types.js";
 
 export type { CellEditorProps } from "./types.js";
@@ -14,7 +13,6 @@ function toStr(v: unknown): string {
  * TextCellEditor — handles text / number / textarea widgets.
  * Controlled <input> or <textarea>; Enter→submit, Escape→cancel, Tab→submit, blur→submit.
  * Leaving by Tab or blur with nothing changed is a cancel: it saves nothing (#1077).
- * A list is edited as its items with commas between, and submitted as a list (list-text.ts).
  * Tab→STAGE instead when the host cell can stage (`onStage`, i.e. the draft row),
  * so Tab-ing out of the draft's title moves on without creating the node.
  * Also renders ✓/✗ buttons for environments where keydown is unreliable (e.g. Obsidian).
@@ -22,15 +20,13 @@ function toStr(v: unknown): string {
  */
 export function TextCellEditor({ initial, field, onSubmit, onCancel, onStage, error }: CellEditorProps) {
   const widget = widgetForField(field);
-  const isArea = widget === "textarea";
   const isNumber = widget === "number";
 
-  // A list by its value too: a field no type of the node has is edited as text, whatever it holds.
-  const [isList] = useState(() => field.type === "list" || Array.isArray(initial));
-
-  /** What the box opened with, and the value it stands for. */
-  const [opened] = useState(() => ({ value: initial, text: isList ? listText(initial) : toStr(initial) }));
-  const [value, setValue] = useState(opened.text);
+  /** What the box opened with. */
+  const [opened] = useState(() => toStr(initial));
+  // A text that has several lines gets a box with lines too: an <input> drops the breaks between them.
+  const isArea = widget === "textarea" || opened.includes("\n");
+  const [value, setValue] = useState(opened);
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const done = useRef(false);
   const sent = useRef<string | null>(null);
@@ -44,20 +40,13 @@ export function TextCellEditor({ initial, field, onSubmit, onCancel, onStage, er
     el.select();
   }, []);
 
-  /** What the text stands for. An empty list goes out as empty text does: the field is cleared. */
-  const valueOf = (text: string): unknown => {
-    if (!isList) return text;
-    const items = listFrom(text, opened.value);
-    return items.length > 0 ? items : "";
-  };
-
   const submit = (v: string, via?: "enter") => {
     if (done.current) return;
     done.current = true;
     sent.current = v;
     // Only pass meta when there is intent to report — every pre-existing
     // caller (blur, ✓, Tab-on-a-real-row) keeps its exact one-argument shape.
-    if (via) onSubmit(valueOf(v), { via }); else onSubmit(valueOf(v));
+    if (via) onSubmit(v, { via }); else onSubmit(v);
   };
 
   const cancel = () => {
@@ -73,13 +62,13 @@ export function TextCellEditor({ initial, field, onSubmit, onCancel, onStage, er
   const stage = (v: string) => {
     if (done.current || !onStage) return;
     done.current = true;
-    onStage(valueOf(v));
+    onStage(v);
   };
 
   /** Leaving the box, by Tab or by a click elsewhere. The draft row's cells always hand over what they
    *  hold: that is what makes its node. */
   const leave = () => {
-    if (!onStage && value === opened.text) cancel();
+    if (!onStage && value === opened) cancel();
     else submit(value);
   };
 
@@ -157,6 +146,7 @@ export function TextCellEditor({ initial, field, onSubmit, onCancel, onStage, er
       <span className="cell-edit-wrap cell-edit-wrap--area">
         <textarea
           ref={ref as React.RefObject<HTMLTextAreaElement>}
+          rows={Math.min(8, Math.max(2, opened.split("\n").length))}
           {...commonProps}
         />
         <span className="cell-edit-actions">

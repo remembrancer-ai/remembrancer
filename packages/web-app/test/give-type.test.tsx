@@ -26,7 +26,7 @@ const FIELDS: Record<string, unknown[]> = {
   project: [field('status', 'enum', { enum_values: ['active', 'done'], default_value: 'active' })],
   task: [field('status', 'enum', { enum_values: ['open', 'done'], default_value: 'open' }), field('owner', 'string', { required: true, required_override: true })],
 };
-const NODES: Record<string, { id: string; title: string; types: string[]; version: number; fields: Args }> = { Acme: { id: 'a1', title: 'Acme', types: ['company'], version: 7, fields: {} } };
+const NODES: Record<string, { id: string; title: string; types: string[]; version: number; fields: Args; written_fields?: Args }> = { Acme: { id: 'a1', title: 'Acme', types: ['company'], version: 7, fields: {} } };
 let sent: Array<[string, Args]>;
 let refuse: ToolError | null;
 /** What a node of this name was made as, unless another has the name. */
@@ -172,6 +172,24 @@ it('asks for what the type requires, and takes the checkbox off a line whose nod
   expect(writes()[0]![1]).toMatchObject({ add_types: ['task'], set_fields: { status: 'open', owner: 'Avery' } });
   await act(async () => { await toasts.at(-1)!.undo!(); });
   expect(text()).toBe('- [ ] [[Acme]]\n  - Terms');
+});
+
+it('keeps the links in a text the node has already, when that text is changed and when it is not', async () => {
+  NODES['Birch'] = { id: 'b1', title: 'Birch', types: ['company'], version: 2, fields: { owner: 'Avery or Sam Holt' }, written_fields: { owner: 'Avery or [[Sam Holt]]' } };
+  const give = async (change?: string) => {
+    const { pick } = await write('- [[Birch]] #tas|');
+    await pick('Task');
+    const owner = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Owner' });
+    expect(owner.value).toBe('Avery or [[Sam Holt]]');
+    if (change) fireEvent.change(owner, { target: { value: change } });
+    await press('Give the type');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    cleanup();
+  };
+  await give();
+  await give('[[Sam Holt]]');
+  expect(writes().map(([, args]) => args['set_fields'])).toEqual([{ status: 'open' }, { status: 'open', owner: '[[Sam Holt]]' }]);
+  delete NODES['Birch'];
 });
 
 it('makes the node a link names when there is none yet', async () => {

@@ -105,8 +105,8 @@ describe("decideUpdate", () => {
   });
 
   it.each([
-    [["Actor", "Drummer"], "“Drummer” isn't one of the choices: Musician, Author, Actor."],
-    [["Poet", "actor", "Drummer"], "“Poet”, “Drummer” aren't among the choices: Musician, Author, Actor."],
+    [["Actor", "Drummer"], "“Drummer” isn't one of the choices for role: Musician, Author, Actor."],
+    [["Poet", "actor", "Drummer"], "“Poet”, “Drummer” aren't among the choices for role: Musician, Author, Actor."],
   ])("names the values of a list that are no choice, and the choices (#1077): %j", (provided, message) => {
     // Engine says "1 list element(s) failed coercion". It takes a choice in any case, so "actor" is one.
     const d = decideUpdate("role", dry(

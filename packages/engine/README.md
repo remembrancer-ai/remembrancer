@@ -581,6 +581,15 @@ assembler return raw `null` values. A persisted null marker takes precedence ove
 any shadow value row without modifying storage. See the
 [projection contract and audit](docs/explicit-null-projections.md).
 
+### Links inside text fields
+
+A stored value has a link's bare name (`Ask Dana W`), while the note's file has the link
+(`Ask [[Dana W]]`). Where the two differ, a read gives both: `get-node` adds `written` to that
+field, beside `value`, and `query-nodes` with `include_fields` adds `written_fields` to the row.
+A text is saved as it is sent, so to change one that has a `written`, change that and send it;
+sending a changed `value` takes the link out of the file. A field defined as a link has no
+`written`: Engine writes its brackets itself.
+
 ### AI-guessable field repair
 
 Global fields may opt into Curator-driven value repair. Both the field flag and its override
@@ -614,6 +623,12 @@ The same holds for the other settings a type can have of its own: `required`, `d
   from a flag that was off already are named and cleared with them. The call is refused with
   `VALIDATION_FAILED` when a node holds a choice only its type allows.
 - **`vault-doctor`** lists settings without their flag as `type_overrides_not_allowed`.
+
+A new `field_type` in `update-global-field` converts the values the nodes have. Without `confirm` it
+writes nothing and lists what each value becomes (`coercible`) and which can't be converted
+(`uncoercible`); those are removed only with `discard_uncoercible: true`. For a list (#1075), one item
+converts as that item and an empty list becomes no value. Several items convert only to text, joined as
+`join_lists` says: `commas`, or `lines` for each on a line of its own. Links keep their brackets.
 
 A change to a type's fields is refused with `VALIDATION_FAILED` while one of its nodes holds a value
 that isn't a choice of its field, whether the field is new to the type or had the value before.

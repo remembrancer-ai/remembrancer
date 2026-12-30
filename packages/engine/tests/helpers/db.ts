@@ -33,6 +33,12 @@ export function createTestDb(options: { verbose?: (message?: unknown) => void } 
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   sqliteVec.load(db);
+  migrateTestDb(db);
+  return db;
+}
+
+/** The tables a start makes or brings up to date. */
+export function migrateTestDb(db: Database.Database): void {
   createSchema(db);
   addUndoTables(db);
   addNodeTypesSortOrder(db);
@@ -64,5 +70,4 @@ export function createTestDb(options: { verbose?: (message?: unknown) => void } 
   upgradeToWikiEvidenceSnapshots(db);
   upgradeToFallbackEvents(db);
   upgradeToNotDuplicates(db);
-  return db;
 }

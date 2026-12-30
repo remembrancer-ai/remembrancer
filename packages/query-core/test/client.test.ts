@@ -44,6 +44,18 @@ describe("makeClient", () => {
     expect(calls[2]).toEqual({ name: "get-node", arguments: { node_id: "t-1" } });
   });
 
+  it("asks for a field's values, and changes its choices, with the arguments Engine reads", async () => {
+    const callServerTool = vi.fn(async () => tr({ ok: true, data: {}, warnings: [] }));
+    const client = makeClient(callServerTool);
+    await client.listFieldValues({ field_name: "topics", list_items: true, limit: 500 });
+    expect(callServerTool).toHaveBeenLastCalledWith({ name: "list-field-values", arguments: { field_name: "topics", list_items: true, limit: 500 } });
+    const claim = { name: "contact", update_field_claims: [{ field: "role", enum_values_override: ["Actor", "Drummer"] }] };
+    await client.updateSchema!(claim);
+    expect(callServerTool).toHaveBeenLastCalledWith({ name: "update-schema", arguments: claim });
+    await client.updateGlobalField!({ name: "role", enum_values: ["Actor"], expected_enum_groups_hash: "h" });
+    expect(callServerTool).toHaveBeenLastCalledWith({ name: "update-global-field", arguments: { name: "role", enum_values: ["Actor"], expected_enum_groups_hash: "h" } });
+  });
+
   it("dispatches createNode / deleteNode by name", async () => {
     const calls: { name: string; arguments: unknown }[] = [];
     const callServerTool = vi.fn(async (req: { name: string; arguments?: unknown }) => {

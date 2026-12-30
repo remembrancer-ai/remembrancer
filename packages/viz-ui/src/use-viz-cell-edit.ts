@@ -37,6 +37,7 @@ import type {
 import { TITLE_FIELD } from "@vault/query-core";
 import type { Envelope } from "@vault/query-core";
 import type { VizRow } from "./viz-spec.js";
+import { ownValue, plainFields, writtenFields } from "./node-values.js";
 
 // ============================================================================
 // Overlay state (exported for pure reducer tests)
@@ -45,6 +46,8 @@ import type { VizRow } from "./viz-spec.js";
 export interface VizCellEditOverlay {
   /** Per-node field value overrides after commit. */
   values: Record<string, Record<string, unknown>>;
+  /** For a node read again after a refusal: what its file says in the fields that hold a link. */
+  written?: Record<string, Record<string, unknown>>;
   /** Per-node title overrides after rename. */
   titles: Record<string, string>;
   /** Per-node version tracking (bumped on every successful commit/rename). */
@@ -72,6 +75,12 @@ export interface VizCellEditOverlay {
 export interface VizCellEditAPI {
   /** Current cell value: overlay overrides row.fields. */
   cellValue(row: VizRow, field: string): unknown;
+  /**
+   * What the node's file says in the field, where that isn't the value: a text with a link in it (#1107).
+   * A text is changed from this one, or its link is lost. Undefined where the value is what the file says,
+   * a text just saved included.
+   */
+  writtenValue?(row: VizRow, field: string): unknown;
   /** Current cell title: overlay overrides row.title. */
   cellTitle(row: VizRow): string;
   editing: CellRef | null;
@@ -132,8 +141,11 @@ export function applyCommit(
   version: number,
 ): VizCellEditOverlay {
   const prevValues = state.values[id] ?? {};
+  // The value is what was typed now, so what the field said before is not to be opened again.
+  const { [field]: _was, ...written } = state.written?.[id] ?? {};
   return {
     ...state,
+    ...(state.written?.[id] ? { written: { ...state.written, [id]: written } } : {}),
     values: {
       ...state.values,
       [id]: { ...prevValues, [field]: value },
@@ -286,6 +298,7 @@ function overlayReducer(state: VizCellEditOverlay, action: OverlayAction): VizCe
       return {
         ...state,
         values: { ...state.values, [action.id]: { ...n.fields } },
+        written: { ...state.written, [action.id]: n.written_fields ?? {} },
         titles: { ...state.titles, [action.id]: n.title ?? "" },
         versions: { ...state.versions, [action.id]: n.version },
       };
@@ -395,8 +408,13 @@ export function useVizCellEdit(
   const cellValue = useCallback((row: VizRow, field: string): unknown => {
     const ov = overlayRef.current;
     const nodeVals = ov.values[row.id];
-    if (nodeVals && field in nodeVals) return nodeVals[field];
+    if (nodeVals && Object.hasOwn(nodeVals, field)) return nodeVals[field];
     return row.fields[field];
+  }, []);
+
+  const writtenValue = useCallback((row: VizRow, field: string): unknown => {
+    const ov = overlayRef.current;
+    return ownValue(Object.hasOwn(ov.values[row.id] ?? {}, field) ? ov.written?.[row.id] : row.written_fields, field);
   }, []);
 
   const cellTitle = useCallback((row: VizRow): string => {
@@ -762,7 +780,8 @@ export function useVizCellEdit(
 
       if (!node) {
         const env = await client.getNode({ node_id: id });
-        if (env.ok) node = env.data;
+        // The node of a refusal has its values plain; get-node wraps each in its details.
+        if (env.ok) node = { ...env.data, fields: plainFields(env.data.fields), written_fields: writtenFields(env.data) };
       }
 
       if (node) {
@@ -777,6 +796,7 @@ export function useVizCellEdit(
 
   return {
     cellValue,
+    writtenValue,
     cellTitle,
     editing: overlay.editing,
     pending: overlay.pending,

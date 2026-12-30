@@ -4,14 +4,16 @@ import { isReferenceField, isReferenceListField } from '@vault/query-core';
 import type { CurrentNode, RefCandidate, Schema, SchemaField, UpdateCommitData } from '@vault/query-core';
 import { useVizClient } from './viz-client-context.js';
 import { useVizCellEdit, type CommitReceipt } from './use-viz-cell-edit.js';
-import { editorForField, ReferenceListCellEditor } from './cell-editors/index.js';
+import { editorForField, ReferenceListCellEditor, TextCellEditor } from './cell-editors/index.js';
 import { CellErrorMsg, PromotePill, StaleReloadBar } from './CellConfirm.js';
 import { RefValue } from './RefValue.js';
 import { Icon } from './icon.js';
 import { fieldIcon } from './VizTable.js';
+import { plainFields, shownText, writtenFields } from './node-values.js';
 import { StatusPill } from './StatusPill.js';
 import { isStatus } from './viz-state.js';
 import { useStatusScale } from './viz-client-context.js';
+import { useSchemasVersion } from './schemas-changed.js';
 import type { VizRow } from './viz-spec.js';
 import type { PreviewRef } from './preview-ref.js';
 
@@ -45,14 +47,6 @@ export interface NoteEditorTarget {
 }
 
 const CONFLICT_CODES = new Set(['STALE_NODE', 'CONTENT_HASH_MISMATCH']);
-
-/** get-node's field details as plain values: `{ value, type, source }` → `value`. */
-export function plainFields(fields: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(fields).map(([name, detail]) => [
-    name,
-    detail !== null && typeof detail === 'object' && 'value' in (detail as object) ? (detail as { value: unknown }).value : detail,
-  ]));
-}
 
 /** The fields the note's types have, first type first, then every other field it holds as text. A field
  *  several of them have takes the choices of each, as Engine accepts them. */
@@ -101,7 +95,7 @@ export function NoteFields({ node, fields, values, offers = {}, onCommitted, onR
   const client = useVizClient();
   const scale = useStatusScale();
   const cellEdit = useVizCellEdit(client, onCommitted);
-  const row: VizRow = { id: node.id, title: node.title ?? '', file_path: node.file_path, types: node.types, fields: values, version: node.version };
+  const row: VizRow = { id: node.id, title: node.title ?? '', file_path: node.file_path, types: node.types, fields: values, written_fields: writtenFields(node), version: node.version };
 
   const fieldRow = (field: SchemaField): React.ReactNode => {
     const name = field.name;
@@ -124,11 +118,12 @@ export function NoteFields({ node, fields, values, offers = {}, onCommitted, onR
         />
       );
     } else if (editing) {
-      const Editor = editorForField(field);
+      const Editor = editorForField(field, raw);
       content = (
         <Editor
-          initial={raw}
+          initial={Editor === TextCellEditor ? cellEdit.writtenValue?.(row, name) ?? raw : raw}
           field={field}
+          types={node.types}
           offer={offer}
           onSubmit={(value, meta) => void cellEdit.submitEdit(row, name, value, meta)}
           onCancel={() => cellEdit.cancelEdit()}
@@ -138,7 +133,7 @@ export function NoteFields({ node, fields, values, offers = {}, onCommitted, onR
     } else if (pending && cellEdit.pending) {
       content = <PromotePill pending={cellEdit.pending} onConfirm={() => void cellEdit.confirmPending()} onCancel={() => cellEdit.cancelEdit()} />;
     } else {
-      const text = fieldText(raw);
+      const text = shownText(fieldText(raw));
       content = (
         <button type="button" className="vz-note-editor-value" onClick={() => cellEdit.beginEdit(node.id, name)} aria-label={`Edit ${field.label ?? name}`}>
           {text !== '' && (isReferenceField(field) || isReferenceListField(field))
@@ -245,6 +240,7 @@ export function NoteEditor({ target, onOpenPreview }: { target: NoteEditorTarget
   useEffect(() => { void load(); }, [load]);
 
   const typesKey = node?.types.join('\n') ?? '';
+  const schemasVersion = useSchemasVersion();
   useEffect(() => {
     if (!node) return;
     let live = true;
@@ -254,8 +250,8 @@ export function NoteEditor({ target, onOpenPreview }: { target: NoteEditorTarget
       })
       .catch(() => { /* fields still show, as text, without their schemas */ });
     return () => { live = false; };
-    // Read again when the note's kinds change, not on every reload.
-  }, [client, typesKey]);
+    // Read again when the note's kinds change or a type itself does, not on every reload.
+  }, [client, typesKey, schemasVersion]);
 
   const onCommitted = useCallback((receipt?: CommitReceipt) => {
     // The latest saved change is the one Undo names; a change with no undo id clears it.

@@ -41,6 +41,8 @@ export type ProvenanceInspectorProps = {
   findWiki?: FindWiki;
   /** The wiki's status, and pausing or resuming it (#545). Without it, the panel shows no wiki controls. */
   wikiApi?: WikiControlApi;
+  /** Open the setting that turns nightly builds on or off for every wiki (#1081). */
+  onOpenNightlySetting?: () => void;
   /** Changed by the host to read the page, its wiki and its dossier again, as after a rebuild dialog closes. */
   statusKey?: number;
   /** Offered on a note that isn't part of a wiki, when the host can start one from it. */
@@ -1171,7 +1173,7 @@ export function ProvenanceInspector(props: ProvenanceInspectorProps) {
 
           {wiki && props.wikiApi && (
             <Section id="wiki" title="Wiki" open={isOpen('wiki', true)} onToggle={toggle}>
-              <WikiSection wiki={wiki} live={live} changes={wikiChanges} onOpenHome={(id) => void open(id)} onOpenNode={(id) => void open(id)} />
+              <WikiSection wiki={wiki} live={live} changes={wikiChanges} onOpenNightlySetting={props.onOpenNightlySetting} onOpenHome={(id) => void open(id)} onOpenNode={(id) => void open(id)} />
             </Section>
           )}
 

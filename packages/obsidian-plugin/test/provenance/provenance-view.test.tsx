@@ -861,6 +861,35 @@ it('pauses the wiki from its card through Curator, and offers the create command
   expect(topic).not.toHaveBeenCalled();
 });
 
+it('leads from “nightly builds are off for every wiki” to the note with that setting, when the vault has it (#1081)', async () => {
+  const { within, fireEvent } = await import('@testing-library/react');
+  const node = (id: string, title: string, wikiFor?: string) => ({ id, title, file_path: `${title}.md`, types: [], fields: {}, body: '', version: 1,
+    relationships: { outgoing: wikiFor ? { wiki_for: [{ target_id: wikiFor, target_title: 'Project Alpha' }] } : {}, incoming: {} } });
+  vi.mocked(connectEngine).mockImplementation(async endpoint => ({ close: async () => {}, listTools: async () => (endpoint === 'http://fixture/mcp' ? [tool('inspect-provenance')] : []),
+    call: async (req: { name: string; arguments?: Record<string, unknown> }) => {
+      if (endpoint !== 'http://fixture/mcp') return { content: [{ type: 'text' as const, text: JSON.stringify({ project: 'Project Alpha', kind: 'project', root_node_id: 'alpha', source: null,
+        in_progress: null, paused: false, wiki_reconciliation_mode: 'off', models: { planning: 'p', page: 'g', home: 'h' }, latest_run: null, last_written: null,
+        daily_budget: { cap_usd: null, spent_usd: null, remaining_usd: null } }) }] };
+      if (req.name === 'get-node') return env(req.arguments?.node_id === 'alpha' || req.arguments?.title === 'Project Alpha' ? node('alpha', 'Project Alpha') : node('home', 'Project Alpha Wiki', 'alpha'));
+      if (req.arguments?.select === 'status') return env(status);
+      return env({ select: 'node', outputs: [], current_provenance: 'not_recorded', next_cursor: null });
+    } }));
+  const open = vi.fn();
+  let note: (() => void) | undefined = open;
+  const plugin = { wikiCreation: () => ({}), nightlyBuildsNote: () => note, settings: { engineUrl: 'http://fixture/mcp', token: 'test', curatorUrl: 'https://curator/mcp', curatorToken: 'test' },
+    inspectCurrentNote: vi.fn(), app: {} };
+  const view = new ProvenanceView({ app: plugin.app } as never, plugin as never); views.push(view);
+  await act(() => view.onOpen());
+  const ui = within(view.contentEl);
+  await act(() => view.inspectPath('Project Alpha Wiki.md'));
+  fireEvent.click(await ui.findByRole('button', { name: 'Change this for every wiki' }));
+  expect(open).toHaveBeenCalledTimes(1);
+  note = undefined;
+  await act(() => view.inspectPath('Project Alpha Wiki.md'));
+  await ui.findByText(/^Nightly builds are off for every wiki\./);
+  await waitFor(() => expect(ui.queryByRole('button', { name: 'Change this for every wiki' })).toBeNull());
+});
+
 it('follows the active note unless pinned, and catches up when unpinned (#545)', async () => {
   const { within, fireEvent } = await import('@testing-library/react');
   let active: string | null = 'A.md';

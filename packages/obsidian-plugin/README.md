@@ -256,7 +256,8 @@ From the top:
   build says in words what went wrong, whether anything was written and what it cost, with the
   Curator's own message under **Details** (#951).
 - **Wiki.** A **Scheduled builds** toggle (pausing is free and takes effect at once: scheduled
-  builds skip a paused wiki, and it changes only when it is rebuilt on request), the last full
+  builds skip a paused wiki, and it changes only when it is rebuilt on request), or, with nightly
+  builds off for every wiki, a line that says so with a link to that setting (#1081); the last full
   build with its estimated cost, today's Curator budget, **Changes since the last build**
   (each change with its note, when the wiki is behind) and **Open wiki home**.
 - **Changed since this build**, **Sources** and **History**: see below.

@@ -29,6 +29,14 @@ export function resolveModelsDir(vaultPath: string, configured: string | undefin
   return dir ? resolve(dir) : resolve(vaultPath, '.vault-engine', 'models');
 }
 
+/** The search model didn't start, so nothing is wrong with the text it was asked about (#1098). */
+export class EmbedderUnavailableError extends Error {
+  constructor(reason: string) {
+    super(`The search model can't be loaded (${reason}). Its first start needs a connection, to download it.`);
+    this.name = 'EmbedderUnavailableError';
+  }
+}
+
 interface PendingRequest {
   resolve: (result: Float32Array[] | number[]) => void;
   reject: (err: Error) => void;
@@ -74,7 +82,8 @@ export function createSubprocessEmbedder(options: SubprocessEmbedderOptions): Em
   function spawnChild(): Promise<void> {
     if (readyPromise) return readyPromise;
 
-    readyPromise = new Promise<void>((resolveReady, rejectReady) => {
+    readyPromise = new Promise<void>((resolveReady) => {
+      let started = false;
       // The worker's stdout is this process's stderr: on the stdio transport this process's
       // stdout carries MCP messages only, and the worker logs a line per embed.
       child = fork(workerPath, [options.modelsDir], {
@@ -83,6 +92,7 @@ export function createSubprocessEmbedder(options: SubprocessEmbedderOptions): Em
 
       child.on('message', (msg: WorkerMessage) => {
         if (msg.type === 'ready') {
+          started = true;
           resolveReady();
           return;
         }
@@ -117,24 +127,27 @@ export function createSubprocessEmbedder(options: SubprocessEmbedderOptions): Em
       });
 
       const thisChild = child;
-      child.on('exit', (code) => {
+      const ended = (error: Error): void => {
         // Only act if this is still the active child (not a previously-killed one)
-        if (child === thisChild) {
-          child = null;
-          readyPromise = null;
-          if (idleTimer) {
-            clearTimeout(idleTimer);
-            idleTimer = null;
-          }
-          for (const [id, req] of pending) {
-            req.reject(new Error(`Embedder child exited with code ${code}`));
-            pending.delete(id);
-          }
+        if (child !== thisChild) return;
+        child = null;
+        readyPromise = null;
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
         }
+        for (const [id, req] of pending) {
+          req.reject(error);
+          pending.delete(id);
+        }
+      };
+      child.on('exit', (code) => {
+        ended(started ? new Error(`Embedder child exited with code ${code}`) : new EmbedderUnavailableError(`its process ended with code ${code}`));
       });
 
       child.on('error', (err) => {
-        rejectReady(err);
+        // One that never started has no exit to wait for. The next request starts another.
+        if (!started) ended(new EmbedderUnavailableError(err.message));
       });
     });
 

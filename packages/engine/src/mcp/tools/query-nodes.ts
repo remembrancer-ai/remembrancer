@@ -11,6 +11,7 @@ import { buildNodeQuery } from '../query-builder.js';
 import { UnknownRelativeDayError, type RelativeDayUse } from '../../filters/relative-days.js';
 import type { FieldFilter, NodeQueryFilter } from '../query-builder.js';
 import { projectFieldValues, type FieldRow } from '../../fields/project.js';
+import { writtenFieldsOf, writtenFieldsReader } from '../../fields/written.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
 import type { Embedder } from '../../search/embedder.js';
 import { ResolutionLookup } from '../../resolver/resolve.js';
@@ -115,6 +116,8 @@ function enrichRows(
     ? db.prepare(`SELECT field_name FROM node_explicit_null_fields WHERE node_id = ?${fieldPredicate}`)
     : undefined;
 
+  const writtenOf = wantFields ? writtenFieldsReader(db) : undefined;
+
   return rows.map(row => {
     const node: Record<string, unknown> = {};
     if (want('id')) node.id = row.id;
@@ -137,6 +140,9 @@ function enrichRows(
       const fieldRows = getFields.all(...fieldParams) as FieldRow[];
       const markers = getNullFields.all(...fieldParams) as Array<{ field_name: string }>;
       node.fields = projectFieldValues(fieldRows, markers.map(marker => marker.field_name));
+      const written = writtenOf!(row.id);
+      if (!isWildcard) for (const name of Object.keys(written)) if (!includeFields!.includes(name)) delete written[name];
+      Object.assign(node, writtenFieldsOf(written));
     }
 
     return node;
@@ -211,6 +217,7 @@ function queryNodesDescription(n: ExampleNames): string {
   const openTasks = { ...types(n.task), fields: { [n.taskStatus]: { eq: n.open } } };
   return 'Search and query nodes across the vault: semantic (vector) search, full-text search, and structured filters on identity, type, fields, references, path, date, and cross-node joins. Use the query param for hybrid ranked results combining FTS and semantic retrieval. Scores use Reciprocal Rank Fusion (RRF) — absolute values are not meaningful, only relative ordering matters. match_sources indicates retrieval method: "fts" (full-text match), "semantic" (vector/embedding match), or both. Returns paginated results. '
     + `Use include_fields to return field values inline (e.g. ${q([n.taskStatus, n.due])} or ["*"] for all). `
+    + 'A row whose field texts hold links also has written_fields: those texts as the note\'s file has them ("Ask [[Dana W]]"), where fields has only the bare name ("Ask Dana W"). To change such a text, change the written one and send that, or the link is lost. '
     + 'Use select to project only the columns you need — e.g. ["file_path","title"] for a cheap file tree; omitting it returns the full row shape (id, file_path, title, version, types, field_count). Selectable columns: id, file_path, title, version, file_mtime, indexed_at, created_at (when the Engine first indexed the note; also a sort_by), content_hash (only when selected), types, field_count, inlink_count, outlink_count, unresolved_link_count. Link counts (#611) are exact and come only when selected: inlink_count is how many distinct notes link to the node, outlink_count how many distinct notes it links to, unresolved_link_count how many notes it links to that do not exist (attachments and same-note heading links excluded). Each counts body links and reference-field links together, never counts the node itself, and counts a note once however many times it is linked. sort_by takes the same three names; link_counts filters on them ({incoming|outgoing|unresolved: {eq|ne|gt|gte|lt|lte: n}}, optional rel_type to count only some link fields), alone or inside where. When you know the exact title, prefer get-node with title param. For partial title matching, use title_contains; without_title_contains excludes titles containing a text (or any of a list). Both match literally, case-insensitive. For exact title filtering combined with other constraints, use title_eq. Use without_node_ids or without_titles to exclude known keepers from broader filters. Cross-node filtering: join_filters narrows results to nodes linked to a target matching a nested filter; without_joins excludes them. Each filter has optional direction ("outgoing" default, or "incoming"), optional rel_type (string or array for OR), and optional target (nested NodeQueryFilter without its own join_filters). '
     + `Example — open tasks whose linked project is done: ${q({ ...openTasks, join_filters: [{ target: { ...types(n.project), fields: { [n.projectStatus]: { eq: n.projectDone } } } }] })}. `
     + 'Differs from references: references matches by identity (a specific target), join_filters matches by pattern (any node matching the target filter). When a join filter has a target, unresolved edges are invisible to it; a CROSS_NODE_FILTER_UNRESOLVED warning surfaces in the envelope warnings array if such edges existed and could have affected the answer. Use full_text for a literal case-insensitive substring match across title + body (exact phrase, no tokenization or stopword removal) — distinct from the ranked query param; combine the two to literal-filter then rank. full_text_words matches whole words instead: its words in order, in any case, so "Ark" finds "Ark" and "Ark\'s" but not "market".\n\nField operator cheatsheet (use describe-global-field if unsure of a field type):\n- scalar string / enum: eq, ne, one_of, exists\n- number / date: eq, ne, gt, gte, lt, lte, exists (dates are ISO 8601 strings)\n- list of strings / list of refs: includes (element match), exists\n- any field: contains (substring, searches both text and JSON values)\nNote: includes is for list fields only; on scalars it silently returns no rows. eq/ne on list fields likewise won\'t match. For reference fields, prefer the top-level `references:{target,rel_type}` filter over `includes` — it resolves title/path/id variants correctly.\n\nCommon query recipes:'

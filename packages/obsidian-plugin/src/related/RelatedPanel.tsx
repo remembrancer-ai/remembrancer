@@ -8,7 +8,7 @@ import { compareCompleted, compareTasks, groupNotes, related, taskGroup, titleOf
  * it, grouped by type. Tasks come first, the ones filed under the note before the ones that only
  * mention it; and a task has what it waits on, what waits on it and its subtasks on top. It replaces
  * the blocks a task plugin draws inside a note: nothing here is in the editor, so nothing here can
- * move the text being typed. Rows are chips, so a tick or a menu choice is the chip's, and works
+ * move the text being typed. A task's row is its chip, so a tick or a menu choice is the chip's, and works
  * without Engine.
  */
 
@@ -59,13 +59,13 @@ function Row({ path, onOpen }: { path: string; onOpen(path: string): void }) {
   );
 }
 
-/** Notes as chips: the first `shown`, and a button for more. */
+/** Notes as rows, tasks as chips: the first `shown`, and a button for more. */
 function Rows({ paths, shown, onOpen }: { paths: readonly string[]; shown: number; onOpen(path: string): void }) {
   const [more, setMore] = useState(0);
   const left = paths.length - shown - more;
   return (
     <>
-      <ul className="vt-panel-list">{paths.slice(0, shown + more).map(path => <Row key={path} path={path} onOpen={onOpen} />)}</ul>
+      <ul className="vz-note-list vt-panel-list">{paths.slice(0, shown + more).map(path => <Row key={path} path={path} onOpen={onOpen} />)}</ul>
       {left > 0 && (
         <button type="button" className="vt-panel-more" onClick={() => setMore(more + MORE_SHOWN)}>
           {left > MORE_SHOWN ? `Show ${MORE_SHOWN} more of ${left.toLocaleString()}` : `Show ${left} more`}

@@ -113,6 +113,41 @@ describe('hybridSearch', () => {
     }
   });
 
+  it.each(['semantic', 'hybrid'] as const)('finds the nodes of a rare type among many nearer ones (%s, #1096)', async (mode) => {
+    const toward = (angle: number): Float32Array => {
+      const vector = new Float32Array(256);
+      vector[0] = Math.cos(angle);
+      vector[1] = Math.sin(angle);
+      return vector;
+    };
+    const embed = (id: string, angle: number, chunk = 0): void => {
+      const { lastInsertRowid } = db.prepare(
+        "INSERT INTO embedding_meta (node_id, source_type, source_hash, chunk_index, extraction_ref, embedded_at) VALUES (?, 'node', 'h', ?, NULL, 'now')",
+      ).run(id, chunk);
+      db.prepare('INSERT INTO embedding_vec (id, vector) VALUES (?, ?)').run(BigInt(lastInsertRowid), new Uint8Array(toward(angle).buffer));
+    };
+    // More nearer nodes than one search takes, and the rare ones behind them all.
+    db.transaction(() => {
+      for (let i = 0; i < 450; i++) {
+        insertNode(db, `near${i}`, `Near ${i}`, 'plain');
+        embed(`near${i}`, i / 10_000);
+      }
+      for (const [i, id] of ['rare1', 'rare2', 'rare3'].entries()) {
+        insertNode(db, id, `Rare ${i}`, 'plain');
+        embed(id, 0.5 + i / 10);
+        embed(id, 0.9 + i / 10, 1);
+      }
+    })();
+    const embedder: Embedder = { embedDocument: async () => [toward(0)], embedQuery: async () => toward(0), isReady: () => true };
+
+    const rare = await hybridSearch(db, embedder, 'unmatched words', { mode, candidateIds: ['rare1', 'rare2', 'rare3'], limit: 10 });
+    expect(rare.map(hit => hit.node_id)).toEqual(['rare1', 'rare2', 'rare3']);
+    // A filter that leaves out nothing changes nothing.
+    const all = db.prepare('SELECT id FROM nodes').pluck().all() as string[];
+    expect(await hybridSearch(db, embedder, 'unmatched words', { mode, candidateIds: all, limit: 500 }))
+      .toEqual(await hybridSearch(db, embedder, 'unmatched words', { mode, limit: 500 }));
+  });
+
   it('returns empty array on no matches without crashing', async () => {
     insertNode(db, 'node1', 'Unrelated Content', 'Nothing matches here at all');
 

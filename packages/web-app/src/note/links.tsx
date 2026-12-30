@@ -93,7 +93,7 @@ function Rows<T>({ items, shown, children }: { items: readonly T[]; shown: numbe
   const left = items.length - shown - more;
   return (
     <>
-      <ul className="wa-linked-list">{items.slice(0, shown + more).map(children)}</ul>
+      <ul className="vz-note-list wa-linked-list">{items.slice(0, shown + more).map(children)}</ul>
       {left > 0 && <Button onClick={() => setMore(more + MORE_SHOWN)}>{left > MORE_SHOWN ? `Show ${MORE_SHOWN} more of ${left.toLocaleString('en-US')}` : `Show ${left} more`}</Button>}
     </>
   );
@@ -103,7 +103,7 @@ function Group({ title, icon, count, by, children }: { title: string; icon?: str
   return <div role="group" aria-label={title}><h4 className="wa-linked-head">{icon !== undefined && <span aria-hidden="true">{icon} </span>}{title} <span className="wa-dim">{count.toLocaleString('en-US')}{by ? ` · ${by}` : ''}</span></h4>{children}</div>;
 }
 
-/** The nodes linked with one as chips: tasks first, then each type, as in the plugin's panel of related notes. */
+/** The nodes linked with one: tasks first, then each type, as in the plugin's panel of related notes. */
 function LinkList({ items, onOpen }: { items: Neighbour[]; onOpen: OpenRef }) {
   const version = useSyncExternalStore(chips.subscribe, chips.version);
   const lists = useMemo(() => {

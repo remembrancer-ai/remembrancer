@@ -123,6 +123,21 @@ describe('verifyInstall', () => {
     expect(checks.search).toEqual(['warn', 'still embedding: 1 of 3 notes embedded, 2 queued. It finishes in the background.']);
   });
 
+  it('says that search waits for its model, and why', async () => {
+    const tools = engine();
+    const call = tools.call;
+    tools.call = async (tool, args, options) => {
+      const result = await call(tool, args, options) as Record<string, unknown>;
+      return (tool === 'vault-stats'
+        ? { ...result, search_index: { status: 'indexing', nodes_total: 3, nodes_indexed: 0, pending: 3, terminal_failures: 0, waiting_for_model: true } }
+        : result) as never;
+    };
+
+    const checks = byId(await verifyInstall(deps(tools), PLAN));
+
+    expect(checks.search).toEqual(['warn', "0 of 3 notes embedded; the search model can't be loaded. Its first start needs a connection, to download it. Engine keeps trying; text search works."]);
+  });
+
   it('fails Curator when it does not read the approved settings', async () => {
     const checks = byId(await verifyInstall(
       deps(engine(), { curator: { daily_budget: { cap_usd: 1 }, server: { next_sweep_at: null, wiki_reconciliation_mode: 'off' } } }),

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Select } from '@vault/chat-ui/select';
+import { wordFor } from '@vault/viz-ui';
 import { WordsInput } from './WordsInput.js';
 import { LinkPicker, type NoteCandidate } from './LinkPicker.js';
 import { canAdd, dayLink, fieldProblems, formProblems, linkedDay, type FormControl, type FormValues, type TaskFormModel } from './form-model.js';
@@ -106,11 +107,9 @@ function Control({ control, value, set, search, onPending }: {
           onChange={next => set(control.many ? next : next[0] ?? '')} />
       );
     case 'words':
-      // Tags are written without their `#`, as Obsidian's own tags property holds them. In any
-      // other list a `#` is part of the word (an issue number, say) and stays.
       return (
         <WordsInput label={control.label} value={asArray(value)} onChange={set} onPending={onPending}
-          clean={text => control.field === 'tags' ? text.trim().replace(/^#/, '') : text.trim()} />
+          clean={wordFor(control.field)} />
       );
     case 'yesno':
       return (

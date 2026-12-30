@@ -2,6 +2,7 @@ import { createFieldMap } from '../../fields/field-map.js';
 import type Database from 'better-sqlite3';
 import { StaleNodeError } from '../../pipeline/execute.js';
 import { readExplicitNullFields } from '../../fields/explicit-null.js';
+import { writtenFieldsOf, writtenFieldsReader } from '../../fields/written.js';
 import { fail } from './errors.js';
 
 interface CurrentNodeRow {
@@ -49,6 +50,7 @@ export function buildCurrentNodeForStale(db: Database.Database, nodeId: string):
     title: row.title,
     types,
     fields,
+    ...writtenFieldsOf(writtenFieldsReader(db)(nodeId)),
     body: row.body,
     version: row.version,
   };

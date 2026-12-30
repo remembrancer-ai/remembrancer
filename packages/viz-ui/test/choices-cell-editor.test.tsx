@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { Schema, SchemaField } from "@vault/query-core";
-import { ChoicesCellEditor, editorForField, EnumCellEditor, TextCellEditor } from "../src/cell-editors/index.js";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { Client, Schema, SchemaField } from "@vault/query-core";
+import { ChoicesCellEditor, editorForField, EnumCellEditor, ItemsCellEditor, TextCellEditor } from "../src/cell-editors/index.js";
 import { editorFields } from "../src/NoteEditor.js";
+import { schemasVersion } from "../src/schemas-changed.js";
+import { VizTable } from "../src/VizTable.js";
+import { VizClientProvider } from "../src/viz-client-context.js";
 
 afterEach(cleanup);
 
@@ -140,12 +143,147 @@ describe("ChoicesCellEditor (#1077)", () => {
   });
 });
 
+/** An Engine with a type "contact" that has its own choices for role, and types "person" and "band" that use the field's. */
+function engine({ refuse, own = ["Musician", "Author", "Actor"], shared = ["Friend", "Musician"] }: { refuse?: unknown; own?: string[]; shared?: string[] } = {}) {
+  const field = (enum_values: string[], enum_values_override: string[] | null) => ({ ...role(enum_values), enum_values_override });
+  const ok = (data: unknown) => ({ ok: true, data, warnings: [] });
+  const written = refuse ? { ok: false, error: refuse, warnings: [] } : ok({ operation_id: "op" });
+  const client = {
+    describeSchema: vi.fn(async (name: string) => (name === "undefined-type" ? { ok: false, error: { code: "NOT_FOUND", message: "no such type" }, warnings: [] } : ok(name === "note" ? { name, display_name: null, fields: [] } : name === "contact"
+      ? { name, display_name: null, fields: [field(own, own)], classification: { fields: { role: { available: true, definition_hash: "own", global_definition_hash: "shared" } } } }
+      : { name, display_name: null, fields: [field(shared, null)] }))),
+    describeGlobalField: vi.fn(async () => ok({ name: "role", enum_values: shared, enum_groups_hash: "shared" })),
+    updateSchema: vi.fn(async () => written),
+    updateGlobalField: vi.fn(async () => written),
+  };
+  return client;
+}
+
+function openWith(client: ReturnType<typeof engine>, types: string[], initial: unknown = [], field = role()) {
+  const onSubmit = vi.fn();
+  const onCancel = vi.fn();
+  render(
+    <VizClientProvider client={client as unknown as Client}>
+      <p>elsewhere</p>
+      <ChoicesCellEditor initial={initial} field={field} types={types} onSubmit={onSubmit} onCancel={onCancel} />
+    </VizClientProvider>,
+  );
+  const name = () => screen.getByRole("textbox", { name: "New choice" }) as HTMLInputElement;
+  return {
+    onSubmit, onCancel, name,
+    ask: () => fireEvent.mouseDown(screen.getByRole("button", { name: "Add a choice…" })),
+    call: (value: string, key = "Enter") => { fireEvent.change(name(), { target: { value } }); fireEvent.keyDown(name(), { key }); },
+    ticked: () => screen.getAllByRole("option").filter((row) => row.getAttribute("aria-selected") === "true").map((row) => row.textContent),
+    closed: () => waitFor(() => expect(screen.queryByRole("textbox", { name: "New choice" })).toBeNull()),
+    leave: () => fireEvent.pointerDown(screen.getByText("elsewhere")),
+  };
+}
+
+describe("Add a choice… (#1077)", () => {
+  it("adds it to the type's own choices, says so before, ticks it, and has the views read the type again", async () => {
+    const client = engine();
+    const before = schemasVersion();
+    const { ask, call, closed, ticked, leave, onSubmit } = openWith(client, ["contact"], ["Actor"]);
+    ask();
+    await screen.findByText("Adds it to role for the type contact only.");
+    call(" Drummer ");
+    await closed();
+    expect(client.updateSchema).toHaveBeenCalledExactlyOnceWith({ name: "contact", update_field_claims: [{
+      field: "role", enum_values_override: ["Musician", "Author", "Actor", "Drummer"], expected_enum_groups_hash: "own", expected_global_enum_groups_hash: "shared",
+    }] });
+    expect(client.updateGlobalField).not.toHaveBeenCalled();
+    expect(schemasVersion()).toBe(before + 1);
+    expect(ticked()).toEqual(["Actor", "Drummer"]);
+    leave();
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(["Actor", "Drummer"]);
+  });
+
+  it("adds it to the field when the type uses the field's choices", async () => {
+    const client = engine();
+    const { ask, call, closed } = openWith(client, ["person"], [], role(["Friend", "Musician"]));
+    ask();
+    await screen.findByText("Adds it to role for every type that uses these choices.");
+    call("Drummer");
+    await closed();
+    expect(client.updateGlobalField).toHaveBeenCalledExactlyOnceWith({ name: "role", enum_values: ["Friend", "Musician", "Drummer"], expected_enum_groups_hash: "shared" });
+    expect(client.updateSchema).not.toHaveBeenCalled();
+  });
+
+  it("on a node of several types, adds it where what is ticked is a choice, for Engine takes no mix of two types'", async () => {
+    const client = engine();
+    const { ask, call, closed } = openWith(client, ["undefined-type", "note", "contact", "person"], ["Friend"], role(["Musician", "Author", "Actor", "Friend"]));
+    ask();
+    call("Drummer");
+    await closed();
+    expect(client.updateGlobalField).toHaveBeenCalledTimes(1);
+    expect(client.updateSchema).not.toHaveBeenCalled();
+  });
+
+  it("makes a choice of a value the node has that was none, on the type that has the others", async () => {
+    const client = engine();
+    const { ask, call, closed, ticked } = openWith(client, ["person", "contact"], ["Actor", "Drummer"], role(["Friend", "Musician", "Author", "Actor"]));
+    expect(ticked()).toEqual(["Actor", "Drummernot one of the choices"]);
+    ask();
+    call("Drummer");
+    await closed();
+    expect(client.updateSchema).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "contact" }));
+    expect(ticked()).toEqual(["Actor", "Drummer"]);
+  });
+
+  it("ticks a choice that is there already, whatever its case, and changes no type", async () => {
+    const client = engine();
+    const { ask, call, closed, ticked } = openWith(client, ["contact"]);
+    ask();
+    call("actor");
+    await closed();
+    expect(ticked()).toEqual(["Actor"]);
+    expect(client.updateSchema).not.toHaveBeenCalled();
+  });
+
+  it("refused, it says why in words, keeps what was typed, and Escape goes back to the choices", async () => {
+    const client = engine({ refuse: { code: "VALIDATION_FAILED", message: "Schema change rejected: 1 validation group(s).", details: { groups: [{ reason: "ENUM_INVALID", field: "role", count: 3, invalid_values: [{ value: '["Actor","Zither"]', stored_as: "list", count: 2 }, { value: "Poet", count: 1 }] }] } } });
+    const { ask, call, name, onCancel } = openWith(client, ["contact"]);
+    ask();
+    call("Drummer");
+    await screen.findByText("Not added: 3 nodes have a value in role that isn't one of the choices: Actor + Zither, Poet. Change those first.");
+    expect(name().value).toBe("Drummer");
+    fireEvent.keyDown(name(), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "New choice" })).toBeNull();
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("is reached by key after the last choice, and takes over what was typed to find one", () => {
+    const { name } = openWith(engine(), ["contact"], [], role(MANY));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Drummer" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(name().value).toBe("Drummer");
+    cleanup();
+    const few = openWith(engine(), ["contact"]);
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "Enter"]) fireEvent.keyDown(screen.getByRole("listbox"), { key });
+    expect(few.name().value).toBe("");
+    expect(few.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("isn't offered where the node's types aren't known", () => {
+    open([]);
+    expect(screen.queryByRole("button", { name: "Add a choice…" })).toBeNull();
+  });
+});
+
 describe("editorForField", () => {
-  it("gives a list of choices its choices, and a list without any a text box", () => {
+  it("gives a list of choices its choices, and any other list its items", () => {
     expect(editorForField(role())).toBe(ChoicesCellEditor);
-    expect(editorForField(role([]))).toBe(TextCellEditor);
-    expect(editorForField({ ...role(), list_item_type: "string" })).toBe(TextCellEditor);
+    expect(editorForField(role([]))).toBe(ItemsCellEditor);
+    expect(editorForField({ ...role(), list_item_type: "string" })).toBe(ItemsCellEditor);
     expect(editorForField({ ...role(), type: "enum" })).toBe(EnumCellEditor);
+  });
+
+  it("goes by the value where no type says it is a list: a field left over is drawn as text", () => {
+    const leftover: SchemaField = { name: "old_topics", type: "string", required: false, default_value: null, ui: null };
+    expect(editorForField(leftover)).toBe(TextCellEditor);
+    expect(editorForField(leftover, "garden")).toBe(TextCellEditor);
+    expect(editorForField(leftover, ["garden", "tools"])).toBe(ItemsCellEditor);
   });
 });
 
@@ -154,4 +292,37 @@ it("editorFields offers the choices of each of the node's types", () => {
   const schemas = new Map([["person", type("person", ["Author", "Actor"])], ["company", type("company", ["Actor", "Publisher"])]]);
   expect(editorFields(["person", "company"], schemas, [])[0]!.enum_values).toEqual(["Author", "Actor", "Publisher"]);
   expect(schemas.get("person")!.fields[0]!.enum_values).toEqual(["Author", "Actor"]);
+});
+
+describe("Add a choice… in a table (#1077)", () => {
+  const table = (client: ReturnType<typeof engine>, row: { types: string[]; role: string[] }) => {
+    const schema = { name: "person", display_name: null, fields: [role(["Friend", "Musician"])] };
+    const edit = { editing: { id: "n1", field: "role" }, pending: null, cellError: null, busy: false, isFlashing: () => false, isStale: () => false,
+      cellValue: (r: { fields: Record<string, unknown> }, field: string) => r.fields[field], cellTitle: (r: { title: string }) => r.title,
+      beginEdit: vi.fn(), submitEdit: vi.fn(), cancelEdit: vi.fn(), confirmPending: vi.fn(), reloadRow: vi.fn() };
+    render(
+      <VizClientProvider client={client as unknown as Client}>
+        <VizTable rows={[{ id: "n1", title: "Sam", file_path: "Sam.md", types: row.types, fields: { role: row.role } }]} displayFields={["role"]} editable
+          schema={schema as never} edit={edit as never} onOpenPreview={vi.fn()} />
+      </VizClientProvider>,
+    );
+    fireEvent.mouseDown(screen.getByRole("button", { name: "Add a choice…" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "New choice" }), { target: { value: "Drummer" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "New choice" }), { key: "Enter" });
+    return waitFor(() => expect(screen.queryByRole("textbox", { name: "New choice" })).toBeNull());
+  };
+
+  it("goes to the list of the row's other type when that is the one with what the row holds", async () => {
+    const client = engine();
+    await table(client, { types: ["person", "contact"], role: ["Actor"] });
+    expect(client.updateGlobalField).not.toHaveBeenCalled();
+    expect(client.updateSchema).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "contact" }));
+  });
+
+  it("goes to the list the table offers when the row holds nothing yet, whichever type the row names first", async () => {
+    const client = engine();
+    await table(client, { types: ["contact", "person"], role: [] });
+    expect(client.updateSchema).not.toHaveBeenCalled();
+    expect(client.updateGlobalField).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "role" }));
+  });
 });

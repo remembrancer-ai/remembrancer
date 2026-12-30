@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { refusedValues, type VaultMap } from '@vault/client-core';
 import { editableFields, noteFormModel, readTypesNamed, type EditableField, type TaskFormModel } from '@vault/client-core/fields';
-import { changedFields, fieldsToCreate, formValuesFrom, guessedLinks, newTaskValues, partsIn, taskFileName, TaskForm, taskFormModel, type FormValues, type TaskFormState } from '@vault/client-core/form';
+import { changedFields, fieldsToCreate, formControls, formValuesFrom, guessedLinks, newTaskValues, partsIn, taskFileName, TaskForm, taskFormModel, type FormValues, type TaskFormState } from '@vault/client-core/form';
 import { linkLine, type TypedLine } from '@vault/client-core/lines';
 import { chips } from '../lib/chips.js';
 import { engine, errorText, ToolError } from '../lib/server.js';
@@ -18,7 +18,7 @@ import { dropTyped, nodeOf, putBack, putLink } from './type-line.js';
 /** The node the line is in. */
 export interface Source { id: string; title: string; path: string }
 
-interface Existing { id: string; title: string; types: string[]; fields?: Record<string, unknown>; version: number }
+interface Existing { id: string; title: string; types: string[]; fields?: Record<string, unknown>; written_fields?: Record<string, unknown>; version: number }
 
 /** What the form starts with. */
 interface Start {
@@ -55,11 +55,14 @@ async function readStart(line: TypedLine, type: string, source: Source, { vault,
   // A link to nothing yet: the node it is for gets made, under that name.
   const title = said.link !== null && line.onFirst ? said.link.slice(said.link.lastIndexOf('/') + 1) : said.title;
   const guesses = guessedLinks(fields, [...(existing?.types ?? []), type], open);
-  const held = Object.fromEntries(Object.entries(existing?.fields ?? {}).filter(([, value]) => value !== null && value !== ''));
+  // A text is shown as its file has it, or changing it would take the links out of it (#1107).
+  const texts = formControls(model).filter(({ kind }) => kind === 'text').map(({ field }) => field);
+  const values = { ...existing?.fields, ...Object.fromEntries(Object.entries(existing?.written_fields ?? {}).filter(([name]) => texts.includes(name))) };
+  const held = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== null && value !== ''));
   return {
     label: defined.label, isTask, fields, model, existing, prefix: said.prefix, end: said.blockId === null ? '' : ` ^${said.blockId}`,
     initial: { title, body: said.link !== null && line.onFirst && !existing ? nodeOf({ ...line, first: '' }, { fields }, null, from).text : said.text, values: newTaskValues({ fields }, model, partsIn(new Date(), timeZone), { ...guesses, ...held, ...said.fields }) },
-    before: formValuesFrom(model, existing?.fields ?? {}),
+    before: formValuesFrom(model, values),
   };
 }
 

@@ -3,7 +3,7 @@ import { SUITE_NOTE_FIELD } from '../notes/suite-notes.js';
 import { relative } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { DrainSummary, EmbeddingQueueItem, SearchIndexStatus } from './types.js';
-import type { Embedder } from './embedder.js';
+import { EmbedderUnavailableError, type Embedder } from './embedder.js';
 import {
   assembleDocumentContext,
   semanticSourceHash,
@@ -24,6 +24,8 @@ const UNAVAILABLE_EXTRACTION_REASONS = [
   'extraction_disabled',
   'empty_extraction',
 ] as const;
+/** The wait before the search model is started again, doubled each time up to the most. */
+const MODEL_WAIT_MS = { first: 5_000, most: 5 * 60_000 } as const;
 /** Suite notes (the memory note, the Curator Journal) are never embedded (#600). */
 const SEMANTIC_EXCLUSION_FIELD = SUITE_NOTE_FIELD;
 type UnavailableExtractionReason = (typeof UNAVAILABLE_EXTRACTION_REASONS)[number];
@@ -93,17 +95,16 @@ export function createEmbeddingIndexer(
      LIMIT 1`
   );
 
-  const stmtDeleteVecByGroup = db.prepare<[string, string, string | null], void>(
-    `DELETE FROM embedding_vec WHERE id IN (
-       SELECT id FROM embedding_meta
-       WHERE node_id = ? AND source_type = ? AND extraction_ref IS ?
-     )`
-  );
-
-  const stmtDeleteMetaByGroup = db.prepare<[string, string, string | null], void>(
-    `DELETE FROM embedding_meta
+  const stmtGroupRowIds = db.prepare<[string, string, string | null], number>(
+    `SELECT id FROM embedding_meta
      WHERE node_id = ? AND source_type = ? AND extraction_ref IS ?`
+  ).pluck();
+  const stmtNodeRowIds = db.prepare<[string], number>('SELECT id FROM embedding_meta WHERE node_id = ?').pluck();
+  const stmtNodeExtractions = db.prepare<[string], { id: number; extraction_ref: string | null }>(
+    `SELECT id, extraction_ref FROM embedding_meta WHERE node_id = ? AND source_type = 'extraction'`
   );
+  const stmtDeleteVecRow = db.prepare<[bigint], void>('DELETE FROM embedding_vec WHERE id = ?');
+  const stmtDeleteMetaRow = db.prepare<[number], void>('DELETE FROM embedding_meta WHERE id = ?');
 
   const stmtInsertMeta = db.prepare(
     `INSERT INTO embedding_meta (node_id, source_type, source_hash, chunk_index, extraction_ref, embedded_at)
@@ -114,36 +115,17 @@ export function createEmbeddingIndexer(
     'INSERT INTO embedding_vec (id, vector) VALUES (?, ?)'
   );
 
-  const stmtDeleteVecByNode = db.prepare<[string], void>(
-    `DELETE FROM embedding_vec WHERE id IN (
-       SELECT id FROM embedding_meta WHERE node_id = ?
-     )`
-  );
-
-  const stmtDeleteMetaByNode = db.prepare<[string], void>(
-    'DELETE FROM embedding_meta WHERE node_id = ?'
-  );
-
   const stmtClearVec = db.prepare<[], void>('DELETE FROM embedding_vec');
   const stmtClearMeta = db.prepare<[], void>('DELETE FROM embedding_meta');
 
-  // Prepared statements for the "delete all extraction rows for a node" fast path
-  // used by pruneStaleExtractions when currentRefs is empty.
-  const stmtDeleteVecExtractionsByNode = db.prepare<[string], void>(
-    `DELETE FROM embedding_vec WHERE id IN (
-       SELECT id FROM embedding_meta
-       WHERE node_id = ? AND source_type = 'extraction'
-     )`
-  );
-
-  const stmtDeleteMetaExtractionsByNode = db.prepare<[string], void>(
-    `DELETE FROM embedding_meta WHERE node_id = ? AND source_type = 'extraction'`
-  );
-
-  // Atomic transaction for the empty-refs fast path.
-  const pruneAllExtractions = db.transaction((nodeId: string) => {
-    stmtDeleteVecExtractionsByNode.run(nodeId);
-    stmtDeleteMetaExtractionsByNode.run(nodeId);
+  // The rows are found through embedding_meta's index and deleted one by one. `DELETE FROM embedding_vec
+  // WHERE id IN (…)` reads the whole vector table, also when there is nothing to delete, and a start
+  // did that once for every node (#1097).
+  const dropRows = db.transaction((ids: readonly number[]) => {
+    for (const id of ids) {
+      stmtDeleteVecRow.run(BigInt(id));
+      stmtDeleteMetaRow.run(id);
+    }
   });
 
   // Atomic delete-then-insert of an entire chunk group. Wrapping this in a
@@ -158,8 +140,7 @@ export function createEmbeddingIndexer(
     vectors: Float32Array[],
     now: string,
   ) => {
-    stmtDeleteVecByGroup.run(nodeId, sourceType, extractionRef);
-    stmtDeleteMetaByGroup.run(nodeId, sourceType, extractionRef);
+    dropRows(stmtGroupRowIds.all(nodeId, sourceType, extractionRef));
     for (let i = 0; i < vectors.length; i++) {
       const v = vectors[i];
       const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
@@ -217,6 +198,9 @@ export function createEmbeddingIndexer(
   // background loop (guarded by drainPromise) so no caller has to remember to
   // pump, and a multi-item enqueue (node + N extractions) never strands items.
   const queue: EmbeddingQueueItem[] = [];
+  // The keys of what is in the queue: a start queues every node, and looking each up in the queue
+  // itself takes longer with every one (#1097).
+  const queued = new Set<string>();
   let drainPromise: Promise<DrainSummary> | null = null;
   // Liveness signal: when the drain loop last made forward progress. Lets
   // vault-stats distinguish a healthy idle queue from a wedged embedder.
@@ -227,11 +211,37 @@ export function createEmbeddingIndexer(
   // reaches a final state. Permanent unavailable-extraction blockers are also
   // terminal failures. The rolling v2→v3 upgrade only persists the new version
   // when the initial drain reports none.
-  type ProcessOutcome = 'completed' | 'skipped' | 'retry' | 'dropped';
+  type ProcessOutcome = 'completed' | 'skipped' | 'retry' | 'dropped' | 'waiting';
   let lastOutcome: ProcessOutcome = 'skipped';
   let terminalFailures = 0;
   let stopped = false;
   let lastDrainSummary: DrainSummary = { completed: 0, skipped: 0, failed: 0 };
+
+  // How long to wait before the search model is started again: 0 while nothing is wrong with it.
+  let modelWaitMs = 0;
+  let wake: (() => void) | null = null;
+
+  /** Waits before the next try with a model that didn't start, longer each time. A stop ends the wait. */
+  async function waitForModel(): Promise<void> {
+    if (stopped) return;
+    if (modelWaitMs === 0) {
+      console.warn('[embedding-indexer] The search model can\'t be loaded. Its first start needs a connection, to download it. '
+        + `${queue.length} texts wait, and Engine keeps trying. Search by words works meanwhile.`);
+    }
+    modelWaitMs = modelWaitMs === 0 ? MODEL_WAIT_MS.first : Math.min(modelWaitMs * 2, MODEL_WAIT_MS.most);
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, modelWaitMs);
+      wake = () => { clearTimeout(timer); resolve(); };
+    });
+    wake = null;
+  }
+
+  function modelIsBack(): void {
+    // A text skipped as unchanged never asked the model, so it says nothing about it.
+    if (modelWaitMs === 0 || lastOutcome !== 'completed') return;
+    modelWaitMs = 0;
+    console.log('[embedding-indexer] The search model is loaded, embedding goes on.');
+  }
 
   // Start the drain loop if one isn't already running; return the in-flight
   // promise either way. The loop drains until the queue is empty, including
@@ -241,8 +251,20 @@ export function createEmbeddingIndexer(
     if (!drainPromise) {
       drainPromise = (async () => {
         const summary: DrainSummary = { completed: 0, skipped: 0, failed: 0 };
+        let letOthersIn = performance.now();
         while (queue.length > 0) {
           const ok = await processOne();
+          if (lastOutcome === 'waiting') {
+            await waitForModel();
+            continue;
+          }
+          modelIsBack();
+          // A node that is embedded already takes no real wait, and a start has thousands of them in a
+          // row: without this, nothing else runs until the last one is done (#1097).
+          if (performance.now() - letOthersIn > 20) {
+            await new Promise<void>(resolve => { setImmediate(resolve); });
+            letOthersIn = performance.now();
+          }
           if (ok) {
             summary[lastOutcome === 'completed' ? 'completed' : 'skipped']++;
             lastDrainAt = new Date().toISOString();
@@ -276,12 +298,33 @@ export function createEmbeddingIndexer(
 
   async function stop(): Promise<void> {
     stopped = true;
-    queue.length = 0;
+    emptyQueue();
+    wake?.();
     await drainPromise;
   }
 
   function itemKey(item: EmbeddingQueueItem): string {
     return `${item.node_id}::${item.source_type}::${item.extraction_ref ?? ''}`;
+  }
+
+  /** Adds an item, unless one for the same text waits already. */
+  function addToQueue(item: EmbeddingQueueItem, where: 'back' | 'front' = 'back'): void {
+    const key = itemKey(item);
+    if (queued.has(key)) return;
+    queued.add(key);
+    if (where === 'front') queue.unshift(item);
+    else queue.push(item);
+  }
+
+  function takeFromQueue(): EmbeddingQueueItem | undefined {
+    const item = queue.shift();
+    if (item) queued.delete(itemKey(item));
+    return item;
+  }
+
+  function emptyQueue(): void {
+    queue.length = 0;
+    queued.clear();
   }
 
   function isLikelyMarkdownRef(ref: string): boolean {
@@ -347,41 +390,15 @@ export function createEmbeddingIndexer(
 
   // Delete extraction rows whose extraction_ref is NOT in the current body's
   // non-markdown ref list. Used to reconcile when a node's embeds change.
-  // Wrapped in a transaction to prevent orphan vec rows if a delete fails
-  // mid-sequence. The "no refs" fast path uses cached prepared statements;
-  // the variadic path builds SQL at call time (necessary for variable-length
-  // NOT IN clauses) but still runs atomically.
-  function pruneStaleExtractions(nodeId: string, currentRefs: string[]): void {
-    if (currentRefs.length === 0) {
-      pruneAllExtractions(nodeId);
-      return;
-    }
-    const placeholders = currentRefs.map(() => '?').join(',');
-    const vecStmt = db.prepare(
-      `DELETE FROM embedding_vec WHERE id IN (
-         SELECT id FROM embedding_meta
-         WHERE node_id = ? AND source_type = 'extraction'
-           AND extraction_ref NOT IN (${placeholders})
-       )`
-    );
-    const metaStmt = db.prepare(
-      `DELETE FROM embedding_meta
-       WHERE node_id = ? AND source_type = 'extraction'
-         AND extraction_ref NOT IN (${placeholders})`
-    );
-    const pruneSome = db.transaction(() => {
-      vecStmt.run(nodeId, ...currentRefs);
-      metaStmt.run(nodeId, ...currentRefs);
-    });
-    pruneSome();
+  function pruneStaleExtractions(nodeId: string, currentRefs: readonly string[]): void {
+    const stale = stmtNodeExtractions.all(nodeId)
+      .filter(row => row.extraction_ref === null || !currentRefs.includes(row.extraction_ref));
+    if (stale.length > 0) dropRows(stale.map(row => row.id));
   }
 
   function enqueue(item: EmbeddingQueueItem): void {
     if (stopped) return;
-    const key = itemKey(item);
-    if (!queue.some(q => itemKey(q) === key)) {
-      queue.push(item);
-    }
+    addToQueue(item);
 
     if (item.source_type === 'node' && deps?.extractionCache && deps?.vaultPath) {
       const row = stmtGetNode.get(item.node_id);
@@ -393,15 +410,7 @@ export function createEmbeddingIndexer(
         pruneStaleExtractions(item.node_id, currentNonMdRefs);
 
         for (const ref of currentNonMdRefs) {
-          const extractionItem: EmbeddingQueueItem = {
-            node_id: item.node_id,
-            source_type: 'extraction',
-            extraction_ref: ref,
-          };
-          const extKey = itemKey(extractionItem);
-          if (!queue.some(q => itemKey(q) === extKey)) {
-            queue.push(extractionItem);
-          }
+          addToQueue({ node_id: item.node_id, source_type: 'extraction', extraction_ref: ref });
         }
       } else if (row) {
         // Body was emptied entirely — drop all extraction rows for this node.
@@ -418,7 +427,7 @@ export function createEmbeddingIndexer(
   }
 
   async function processOne(): Promise<boolean> {
-    const item = queue.shift();
+    const item = takeFromQueue();
     if (!item) return false;
     // Default disposition for every early-return path below (unsupported
     // extension, empty extraction, vanished node, ...): nothing written.
@@ -568,10 +577,16 @@ export function createEmbeddingIndexer(
     } catch (err) {
       // The search model was ended under it, or it failed for good: the next start tries it again.
       if (stopped) return true;
+      // The model didn't start, which says nothing about this text: it keeps its place and its tries (#1098).
+      if (err instanceof EmbedderUnavailableError) {
+        addToQueue(item, 'front');
+        lastOutcome = 'waiting';
+        return false;
+      }
       const retries = (item.retries ?? 0) + 1;
       if (retries < 3) {
         console.warn(`[embedding-indexer] embed failed for ${item.node_id} (attempt ${retries}), requeueing:`, err);
-        queue.push({ ...item, retries });
+        addToQueue({ ...item, retries });
         lastOutcome = 'retry';
       } else {
         console.error(`[embedding-indexer] embed failed for ${item.node_id} after 3 attempts, dropping:`, err);
@@ -622,20 +637,20 @@ export function createEmbeddingIndexer(
       target_version: CURRENT_SEARCH_VERSION,
       rolling_upgrade: storedVersion < CURRENT_SEARCH_VERSION,
       terminal_failures: terminalFailures,
+      waiting_for_model: modelWaitMs > 0,
       last_drain: lastDrainSummary,
     };
   }
 
   function removeNode(nodeId: string): void {
-    // Delete vec rows FIRST (they reference meta IDs via subquery), then meta rows
-    stmtDeleteVecByNode.run(nodeId);
-    stmtDeleteMetaByNode.run(nodeId);
+    const ids = stmtNodeRowIds.all(nodeId);
+    if (ids.length > 0) dropRows(ids);
   }
 
   function clearAll(): void {
     stmtClearVec.run();
     stmtClearMeta.run();
-    queue.length = 0;
+    emptyQueue();
   }
 
   function queueSize(): number {

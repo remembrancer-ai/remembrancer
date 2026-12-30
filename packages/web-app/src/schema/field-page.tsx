@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useTool } from '../lib/data.js';
 import { count, counted } from '../lib/format.js';
 import { href } from '../lib/router.js';
@@ -40,38 +40,65 @@ export function RenameField({ field, inView, onClose, onDone }: { field: GlobalF
 
 interface TypeChange { affected_nodes: number; coercible: Array<{ node_id: string; old_value: unknown; new_value: unknown }>; uncoercible: Array<{ node_id: string; value: unknown; reason: string }>; would_orphan: number }
 
+type Join = 'commas' | 'lines';
+const hasSeveral = ({ old_value: old }: TypeChange['coercible'][number]): boolean => Array.isArray(old) && old.length > 1;
+
+/** A few values as they will be, those of several items first: a count can't show whether they come out right. */
+function Becomes({ found }: { found: TypeChange }) {
+  const values = [...found.coercible].sort((a, b) => Number(hasSeveral(b)) - Number(hasSeveral(a))).flatMap(({ old_value: old, new_value: value }): Array<{ was: string | null; is: string }> => {
+    if (value === null) return [];
+    const [was, is] = [valueText(old), valueText(value)];
+    // A list reads the same with commas as before, so only what it becomes is worth showing.
+    return Array.isArray(old) ? [{ was: null, is }] : was === is ? [] : [{ was, is }];
+  });
+  const few = values.filter(({ is }, i) => values.findIndex((other) => other.is === is) === i).slice(0, 3);
+  if (few.length === 0) return null;
+  return <div className="wa-field"><span>For example</span><ul className="wa-becomes">{few.map(({ was, is }) => <li key={is}>{was !== null && <span className="wa-dim">{was} becomes </span>}{is}</li>)}</ul></div>;
+}
+
 /** Another kind of value: what each note's value becomes, and which can't be read that way. */
 function ChangeKind({ field, onClose }: { field: GlobalField; onClose: () => void }) {
   const [type, setType] = useState<FieldType | ''>('');
   const [found, setFound] = useState<TypeChange | null>(null);
+  const [join, setJoin] = useState<Join>('commas');
+  /** Counts the looks, so that one asked for before another says nothing any more. */
+  const looks = useRef(0);
   const [drop, setDrop] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const values = useTool<{ values: Array<{ value: unknown; count: number }> }>(engine, 'list-field-values', type === 'enum' ? { field_name: field.name, limit: 200 } : null);
   const none = values.data?.values.length === 0;
   const args = { name: field.name, field_type: type, expected_enum_groups_hash: field.enum_groups_hash, ...(type === 'enum' ? { enum_values: field.enum_values ?? (values.data?.values ?? []).map(({ value }) => String(value)) } : {}), ...(field.enum_groups && type !== 'enum' ? { enum_groups: null } : {}), ...(type === 'list' ? { list_item_type: field.field_type === 'reference' ? 'reference' : 'string' } : {}) };
-  const look = (event: FormEvent): void => {
-    event.preventDefault();
+  const joins = (how: Join) => (field.field_type === 'list' && type === 'string' ? { join_lists: how } : {});
+  const look = (how: Join): void => {
+    setJoin(how);
     setBusy(true);
     setError(null);
-    engine.run<TypeChange>('update-global-field', args).then(({ data }) => setFound(data), (failure: unknown) => setError(schemaTrouble(failure))).finally(() => setBusy(false));
+    const mine = ++looks.current;
+    const now = (then: () => void): void => { if (looks.current === mine) { then(); setBusy(false); } };
+    engine.run<TypeChange>('update-global-field', { ...args, ...joins(how) }).then(({ data }) => now(() => setFound(data)), (failure: unknown) => now(() => setError(schemaTrouble(failure))));
   };
   const apply = (): void => {
     setBusy(true);
     setError(null);
-    engine.run<Changed>('update-global-field', { ...args, confirm: true, ...(drop ? { discard_uncoercible: true } : {}) })
+    engine.run<Changed>('update-global-field', { ...args, ...joins(join), confirm: true, ...(drop ? { discard_uncoercible: true } : {}) })
       .then(({ data }) => { wrote(`Field type of ${field.name} changed to ${TYPE_WORDS[type as FieldType].toLowerCase()}.`, data.operation_id); onClose(); }, (failure: unknown) => { setError(schemaTrouble(failure)); setBusy(false); });
   };
   const lost = found?.uncoercible.length ?? 0;
   return (
     <Dialog title={`Field type of ${field.name}`} onClose={onClose} keep={busy}>
-      <form className="wa-form" onSubmit={look}>
-        <label><span>New field type (now {TYPE_WORDS[field.field_type].toLowerCase()})</span><Pick label="New field type" value={type} onChange={(next) => { setType(next); setFound(null); setDrop(false); }} placeholder="Pick one" options={FIELD_TYPES.filter((key) => key !== field.field_type).map(typeOption)} /></label>
+      <form className="wa-form" onSubmit={(event: FormEvent) => { event.preventDefault(); if (!found) look(join); }}>
+        <label><span>New field type (now {TYPE_WORDS[field.field_type].toLowerCase()})</span><Pick label="New field type" value={type} disabled={busy} onChange={(next) => { setType(next); setFound(null); setDrop(false); }} placeholder="Pick one" options={FIELD_TYPES.filter((key) => key !== field.field_type).map(typeOption)} /></label>
         {type === 'enum' && !field.enum_values && <p className="wa-dim">{none ? 'Its choices would be the values already in your nodes, and no node has one yet. Give a node a value first.' : 'Its choices will be the values already in your nodes.'}</p>}
         {field.enum_groups && type !== '' && type !== 'enum' && <p className="wa-dim">Its choice groups are removed too.</p>}
         {found && <>
           <p>{found.affected_nodes === 0 ? 'No node has a value in it.' : `${counted(found.coercible.length, 'value')} of ${count(found.affected_nodes)} can be converted to ${TYPE_WORDS[type as FieldType].toLowerCase()}.`}</p>
-          {lost > 0 && <><p>{lost === 1 ? 'This one can’t:' : `These ${count(lost)} can’t:`} {[...new Set(found.uncoercible.map((entry) => valueText(entry.value)))].slice(0, 6).join(', ')}</p>
+          {type === 'string' && found.coercible.some(hasSeveral) && <fieldset className="wa-join"><legend>How to join several items into one text</legend>
+            <label className="wa-check"><input type="radio" name="join" checked={join === 'commas'} onChange={() => look('commas')} /><span>With commas between them</span></label>
+            <label className="wa-check"><input type="radio" name="join" checked={join === 'lines'} onChange={() => look('lines')} /><span>Each on a line of its own</span></label>
+          </fieldset>}
+          <Becomes found={found} />
+          {lost > 0 && <><p>{lost === 1 ? 'This one can’t:' : `These ${count(lost)} can’t:`} {[...new Set(found.uncoercible.map((entry) => valueText(entry.value)))].slice(0, 6).join(found.uncoercible.some(({ value }) => Array.isArray(value)) ? '; ' : ', ')}</p>
             <label className="wa-check"><input type="checkbox" checked={drop} onChange={(event) => setDrop(event.target.checked)} /><span>Remove {lost === 1 ? 'it' : 'them'} from the {lost === 1 ? 'node' : 'nodes'}<span className="wa-dim">You can undo this.</span></span></label></>}
         </>}
         {error && <Trouble>{error}</Trouble>}

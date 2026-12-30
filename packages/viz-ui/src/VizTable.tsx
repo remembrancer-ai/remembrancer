@@ -11,7 +11,8 @@ import type { VizBulkAPI } from './use-viz-bulk.js';
 import type { Schema, SchemaField } from "@vault/query-core";
 import { isReferenceListField, widgetForField } from "@vault/query-core";
 import { TITLE_FIELD, LINK_COUNT_HINT, LINK_COUNT_KINDS } from "@vault/query-core";
-import { cellEditorFor, editorForField, ReferenceListCellEditor } from './cell-editors/index.js';
+import { cellEditorFor, editorForField, ReferenceListCellEditor, TextCellEditor } from './cell-editors/index.js';
+import { shownText } from './node-values.js';
 import { PromotePill, CellErrorMsg, StaleReloadBar } from './CellConfirm.js';
 import { DRAFT_ROW_ID, draftRowFor, useDraftEditAdapter } from './use-draft-edit-adapter.js';
 import type { VizDraftAPI } from './use-viz-draft.js';
@@ -35,7 +36,8 @@ export function fieldIcon(field: SchemaField): IconName {
 }
 
 /** A value as text. A day stays on one line: a browser breaks one at its hyphens in a narrow column. */
-function PlainValue({ text }: { text: string }) {
+function PlainValue({ text: held }: { text: string }) {
+  const text = shownText(held);
   return <span className={/^\d{4}-\d{2}-\d{2}(?!\d)/.test(text) && text.length <= 25 ? 'mono c-day' : 'mono'}>{text}</span>;
 }
 
@@ -546,12 +548,14 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
         </>
       );
     } else if (isEditingThisCell && schemaField && !locked) {
-      const Editor = editorForField(schemaField);
+      const Editor = editorForField(schemaField, raw);
       content = (
         <>
           <Editor
-            initial={raw}
+            initial={Editor === TextCellEditor ? cellEdit.writtenValue?.(row, field) ?? raw : raw}
             field={schemaField}
+            // The table's own type first: a new choice goes to its list unless the row's value is of another's.
+            types={schema ? [schema.name, ...row.types.filter((type) => type !== schema.name)] : undefined}
             onSubmit={(rawVal, meta) => void cellEdit.submitEdit(row, field, rawVal, meta)}
             onStage={cellEdit.stageEdit && ((rawVal) => cellEdit.stageEdit!(row, field, rawVal))}
             onCancel={() => cellEdit.cancelEdit()}
@@ -923,6 +927,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
                               <Editor
                                 initial={draft!.draft?.fields[blockedField.err.field]}
                                 field={blockedField.field}
+                                types={schema ? [schema.name] : undefined}
                                 // Supplying the value RETRIES the create — the user already
                                 // asked for the row; this strip only exists because the engine
                                 // demanded one more field. Staging and stopping would clear the

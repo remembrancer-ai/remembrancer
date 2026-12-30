@@ -144,7 +144,7 @@ describe('curator-status', () => {
 
       const body = await ask(withModels(db), 'Wiki');
 
-      expect(body).toMatchObject({ project: 'Wiki', in_progress: null, paused: false,
+      expect(body).toMatchObject({ project: 'Wiki', in_progress: null, paused: false, wiki_reconciliation_mode: 'off',
         models: { planning: 'shared', page: 'pages', home: 'shared' },
         latest_run: { outcome: 'skipped_budget' }, last_written: { outcome: 'written', cost_usd: 0.25 } });
       expect(body.latest_run.id).toBeGreaterThan(body.last_written.id);

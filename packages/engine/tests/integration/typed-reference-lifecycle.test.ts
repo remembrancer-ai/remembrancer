@@ -149,6 +149,10 @@ describe('typed reference lifecycle', () => {
     node('src', 'Source', [], { project: ['Same'] }); expect(target()).toBe('p1');
     updateGlobalField(db, 'project', { list_item_type: 'string' }); expect(target()).toBeUndefined();
     updateGlobalField(db, 'project', { list_item_type: 'reference' }); expect(target()).toBe('p1');
+    // One item stays, as the one link (#1075); several can't, and are discarded.
+    updateGlobalField(db, 'project', { field_type: 'reference', confirm: true }); expect(target()).toBe('p1');
+    updateGlobalField(db, 'project', { field_type: 'list', list_item_type: 'reference', confirm: true });
+    node('src', 'Source', [], { project: ['Same', 'Other'] });
     updateGlobalField(db, 'project', { field_type: 'reference', confirm: true, discard_uncoercible: true }); expect(target()).toBeUndefined();
     node('src', 'Source', [], { project: 'Same' }); expect(target()).toBe('p1');
     updateGlobalField(db, 'project', { field_type: 'string', confirm: true }); expect(target()).toBeUndefined();

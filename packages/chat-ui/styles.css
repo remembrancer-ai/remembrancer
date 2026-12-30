@@ -11,7 +11,7 @@
 /* ---- messages ---- */
 /* What you said stands in a bubble at the right; an answer has the full width. */
 .msg { display: flex; max-width: 100%; }
-.msg .body { flex: 1; min-width: 0; line-height: 1.55; font-size: 13.5px; }
+.msg .body { flex: 1; min-width: 0; line-height: 1.55; font-size: 13.5px; overflow-wrap: break-word; }
 .msg.user { justify-content: flex-end; }
 .msg.user .body { flex: 0 1 auto; max-width: 88%; padding: 8px 12px; border-radius: 12px; background: var(--hover); overflow-wrap: anywhere; }
 .msg .body p { margin: 0 0 8px; }
@@ -120,8 +120,8 @@ section.footnotes > h2.sr-only {
 .composer .send:hover { transform: translateY(-1px); }
 .composer .send:disabled { opacity: .4; cursor: default; transform: none; }
 .composer .send svg { width: 15px; height: 15px; }
-/* A narrow chat column has room for the model and the send button. */
-@container (max-width: 340px) {
+/* The hints are there where both fit beside a model's name; a narrower chat column has the model and the send button. */
+@container (max-width: 440px) {
   .composer .sigils, .composer .hint { display: none; }
 }
 

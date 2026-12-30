@@ -110,6 +110,8 @@ async function wikiStatus(deps: CoreDeps, db: import('better-sqlite3').Database,
     in_progress: build ? { since: build.since } : null,
     queue: deps.queue.state,
     paused: isPaused(db, project),
+    // A wiki that isn't paused is still built only on request while this isn't "live" (#1081).
+    wiki_reconciliation_mode: deps.config.wikiReconciliationMode,
     models: {
       planning: resolveWikiModel(deps.config, 'planning'),
       page: resolveWikiModel(deps.config, 'page'),

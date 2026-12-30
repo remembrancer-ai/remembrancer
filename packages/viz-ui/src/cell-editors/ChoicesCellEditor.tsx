@@ -1,7 +1,9 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useId, useLayoutEffect, useRef, useState } from "react";
 import { useFloatingMenu } from "@vault/chat-ui/select";
 import type { CellEditorProps } from "./types.js";
-import { itemsOf } from "./list-text.js";
+import { AddChoice } from "./AddChoice.js";
+import { itemsOf } from "./list-items.js";
+import { useListEdit } from "./use-list-edit.js";
 import { Icon } from "../icon.js";
 import { useDismissOnOutside } from "../use-dismiss-on-outside.js";
 
@@ -17,12 +19,16 @@ const sameOnes = (a: readonly string[], b: readonly string[]): boolean =>
  * table's columns keep their widths under the menu. A value the list holds that is no choice is listed
  * too and says so, or it could not be taken out.
  *
- * A click or Space ticks. Enter and Done save what is ticked, none included: that is how the bar for
- * several rows clears a list. Tab and a click elsewhere save too, but not the same ones again, and
- * Escape saves nothing. With something typed in the box, Enter ticks the row it is on.
+ * A click or Space ticks. Enter and Done save what is ticked, none included. Tab and a click elsewhere
+ * save too, but not the same ones again, and Escape saves nothing (`useListEdit`). With something typed
+ * in the box, Enter ticks the row it is on. "Add a choice…" after the last one adds one to the types the
+ * host names, and ticks it.
  */
-export function ChoicesCellEditor({ initial, field, onSubmit, onCancel, onStage, error }: CellEditorProps) {
-  const choices = field.enum_values ?? [];
+export function ChoicesCellEditor({ initial, field, types = [], onSubmit, onCancel, onStage, error }: CellEditorProps) {
+  /** Added here. The field has them too once the views have read the types again. */
+  const [added, setAdded] = useState<readonly string[]>([]);
+  const listed = field.enum_values ?? [];
+  const choices = [...listed, ...added.filter((value) => !listed.includes(value))];
   const [had] = useState(() => itemsOf(initial).map(String));
   const [picked, setPicked] = useState(had);
   const [typed, setTyped] = useState("");
@@ -37,66 +43,60 @@ export function ChoicesCellEditor({ initial, field, onSubmit, onCancel, onStage,
   const menuRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
-  const done = useRef(false);
-  const sent = useRef<readonly string[] | null>(null);
-  // Refused: what is ticked can be changed and sent again, or left.
-  useEffect(() => { if (error) done.current = false; }, [error]);
-
   useFloatingMenu(wrapRef, menuRef);
   useLayoutEffect(() => {
     // The rows keep their height while typing narrows them: a menu above its field would come loose from it.
     if (rowsRef.current && findRef.current) rowsRef.current.style.height = `${rowsRef.current.offsetHeight}px`;
-    (findRef.current ?? rowsRef.current)?.focus({ preventScroll: true });
+    focusList();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const value = picked.length > 0 ? picked : null;
-  const submit = (via?: "enter") => {
-    if (done.current) return;
-    done.current = true;
-    sent.current = picked;
-    if (via) onSubmit(value, { via }); else onSubmit(value);
-  };
-  const cancel = () => {
-    if (done.current) return;
-    done.current = true;
-    onCancel();
-  };
-  /** As a text box is left: the same ones again save nothing, and what was refused isn't sent twice. */
-  const leave = () => {
-    if (sent.current && sameOnes(sent.current, picked)) return;
-    if (!onStage && sameOnes(had, picked)) cancel();
-    else submit();
-  };
-  useDismissOnOutside(wrapRef, true, leave);
+  const edit = useListEdit({ had, same: sameOnes, onSubmit, onCancel, onStage, error });
+  /** The name typed so far for a choice to add, or null while none is being added. */
+  const [adding, setAdding] = useState<string | null>(null);
+  const saving = useRef(false);
+  // A choice on its way to the type is ticked when it lands: the menu waits for it.
+  useDismissOnOutside(wrapRef, true, () => { if (!saving.current) edit.leave(picked); });
+  const canAdd = types.length > 0;
+  const lastRow = canAdd ? visible.length : visible.length - 1;
+  const focusList = () => (findRef.current ?? rowsRef.current)?.focus({ preventScroll: true });
 
   const toggle = (option: string) =>
     setPicked((now) => (now.includes(option) ? now.filter((other) => other !== option) : [...now, option]));
   const moveTo = (row: number) => {
     setActive(row);
-    rowsRef.current?.children[row]?.scrollIntoView?.({ block: "nearest" });
+    if (row < visible.length) rowsRef.current?.children[row]?.scrollIntoView?.({ block: "nearest" });
   };
+  const startAdding = () => setAdding(typed.trim());
+  const take = (choice: string) => {
+    setAdded((now) => (now.includes(choice) ? now : [...now, choice]));
+    setPicked((now) => (now.includes(choice) ? now : [...now, choice]));
+    setTyped("");
+    stopAdding();
+  };
+  const stopAdding = () => { setAdding(null); focusList(); };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return;
     const row = visible[active];
-    if (e.key === "ArrowDown") moveTo(Math.min(visible.length - 1, active + 1));
+    const onAdd = canAdd && active === visible.length;
+    if (e.key === "ArrowDown") moveTo(Math.min(lastRow, active + 1));
     else if (e.key === "ArrowUp") moveTo(Math.max(0, active - 1));
-    else if (e.key === " " && typed === "") { if (row !== undefined) toggle(row); }
+    else if (e.key === " " && typed === "") { if (onAdd) startAdding(); else if (row !== undefined) toggle(row); }
     else if (e.key === "Enter") {
       e.stopPropagation();
-      if (wanted === "") submit("enter");
+      if (onAdd) startAdding();
+      else if (wanted === "") edit.submit(picked, "enter");
       else if (row !== undefined) { toggle(row); setTyped(""); setActive(options.indexOf(row)); }
-    } else if (e.key === "Escape") { e.stopPropagation(); cancel(); }
+    } else if (e.key === "Escape") { e.stopPropagation(); edit.cancel(); }
     else {
-      // Tab goes on to the table, which opens the next cell. A new row's cell only hands its value over.
-      if (e.key === "Tab") { if (onStage) { done.current = true; onStage(value); } else leave(); }
+      if (e.key === "Tab") edit.tab(picked);
       return;
     }
     e.preventDefault();
   };
 
-  const refused = error && typeof error === "object" && "message" in error ? String(error.message) : null;
-
+  const activeId = active < visible.length ? `${id}-${active}` : canAdd ? `${id}-add` : undefined;
   return (
     <span ref={wrapRef} className="cell-enum-edit">
       {had.length === 0 ? <span className="cell-enum-none">Choose…</span> : <span>{had.join(", ")}</span>}
@@ -108,13 +108,13 @@ export function ChoicesCellEditor({ initial, field, onSubmit, onCancel, onStage,
             className="cell-choices-find"
             aria-label="Find a choice"
             aria-controls={id}
-            aria-activedescendant={visible.length > 0 ? `${id}-${active}` : undefined}
+            aria-activedescendant={activeId}
             placeholder="Find a choice…"
             value={typed}
             onChange={(e) => { setTyped(e.target.value); setActive(0); }}
           />
         )}
-        {refused && <div className="cell-error-msg">{refused}</div>}
+        {edit.refused && <div className="cell-error-msg">{edit.refused}</div>}
         <div
           ref={rowsRef}
           id={id}
@@ -122,7 +122,7 @@ export function ChoicesCellEditor({ initial, field, onSubmit, onCancel, onStage,
           role="listbox"
           aria-label={field.label ?? field.name}
           aria-multiselectable="true"
-          aria-activedescendant={visible.length > 0 ? `${id}-${active}` : undefined}
+          aria-activedescendant={activeId}
           tabIndex={finds ? -1 : 0}
         >
           {visible.map((option, i) => (
@@ -143,7 +143,18 @@ export function ChoicesCellEditor({ initial, field, onSubmit, onCancel, onStage,
           ))}
           {visible.length === 0 && <div className="empty">No choice has “{typed.trim()}” in it.</div>}
         </div>
-        <button type="button" className="cell-choices-done" tabIndex={-1} onMouseDown={(e) => { e.preventDefault(); submit(); }}>Done</button>
+        {adding !== null ? (
+          <AddChoice field={field} types={types} choices={choices} ticked={picked} start={adding}
+            onSaving={(now) => { saving.current = now; }} onAdded={take} onClose={stopAdding} />
+        ) : (
+          <>
+            {canAdd && (
+              <button id={`${id}-add`} type="button" className="cell-choices-add" tabIndex={-1} data-active={active === visible.length ? "true" : "false"}
+                onMouseMove={() => setActive(visible.length)} onMouseDown={(e) => { e.preventDefault(); startAdding(); }}>Add a choice…</button>
+            )}
+            <button type="button" className="cell-choices-done" tabIndex={-1} onMouseDown={(e) => { e.preventDefault(); edit.submit(picked); }}>Done</button>
+          </>
+        )}
       </div>
     </span>
   );

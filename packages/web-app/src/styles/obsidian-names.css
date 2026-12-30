@@ -9,6 +9,6 @@
   --accent-h: 235; --accent-s: 62%; --accent-l: 57%;
   --radius-s: var(--r-sm); --radius-m: var(--r-md); --radius-l: var(--r-lg); --shadow-s: var(--shadow-lg);
   --font-interface: var(--font-ui); --font-text: var(--font-ui); --font-monospace: var(--font-mono);
-  --font-ui-smallest: 11px; --font-ui-smaller: 12px; --font-ui-small: 13px; --font-ui-medium: 14px; --font-ui-large: 16px; --font-normal: 400; --font-medium: 500; --font-semibold: 600;
+  --font-ui-smaller: 12px; --font-ui-small: 13px; --font-ui-medium: 14px; --font-ui-large: 16px; --font-normal: 400; --font-medium: 500; --font-semibold: 600;
   --size-2-1: 2px; --size-4-1: 4px; --size-4-2: 8px; --size-4-3: 12px; --size-4-4: 16px; --size-4-8: 32px;
 }

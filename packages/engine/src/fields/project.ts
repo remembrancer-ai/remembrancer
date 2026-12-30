@@ -13,6 +13,8 @@ export interface FieldDetail {
   value: unknown;
   type: string;
   source: string;
+  /** The field as its file has it, where that holds a link and `value` only the link's bare name (`writtenFieldsReader`). */
+  written?: unknown;
 }
 
 export function resolveFieldValue(row: FieldRow): unknown {
@@ -34,7 +36,7 @@ export function projectFieldValues(rows: FieldRow[], explicitNullFields: Iterabl
 }
 
 /** The get-node wire format includes storage type and source alongside each value. */
-export function projectFieldDetails(rows: FieldRow[], explicitNullFields: Iterable<string>): Record<string, FieldDetail> {
+export function projectFieldDetails(rows: FieldRow[], explicitNullFields: Iterable<string>, written: Readonly<Record<string, unknown>> = {}): Record<string, FieldDetail> {
   const markers = new Set(explicitNullFields);
   const fields = createFieldMap<FieldDetail>();
   for (const row of rows) {
@@ -43,7 +45,10 @@ export function projectFieldDetails(rows: FieldRow[], explicitNullFields: Iterab
       : row.value_number !== null ? 'number'
       : row.value_date !== null ? 'date'
       : 'text';
-    fields[row.field_name] = { value: resolveFieldValue(row), type, source: row.source };
+    fields[row.field_name] = {
+      value: resolveFieldValue(row), type, source: row.source,
+      ...(Object.hasOwn(written, row.field_name) ? { written: written[row.field_name] } : {}),
+    };
   }
   for (const field of markers) fields[field] = { value: null, type: 'null', source: 'frontmatter' };
   return fields;

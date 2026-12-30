@@ -35,6 +35,7 @@ export function nodeRowToVizRow(n: NodeRow): VizRow {
     file_path: n.file_path,
     types: n.types,
     fields: n.fields ?? {},
+    ...(n.written_fields ? { written_fields: n.written_fields } : {}),
     version: n.version,
   };
 }

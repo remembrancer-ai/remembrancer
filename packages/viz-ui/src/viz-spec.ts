@@ -92,6 +92,8 @@ export interface VizRow {
   file_path: string;
   types: string[];
   fields: Record<string, unknown>;
+  /** What the node's file says in the fields that hold a link; `fields` has only the link's bare name. */
+  written_fields?: Record<string, unknown>;
   /** Node version counter; present when query-nodes returns it (default shape). */
   version?: number;
   /** Link counts; present when the query selected them (vizQueryArgs, for a table showing them). */
@@ -167,6 +169,7 @@ export function rowsFromCallResult(result: CallResultLike): { rows: VizRow[]; to
         types: Array.isArray(node.types) ? node.types.filter((t): t is string => typeof t === 'string') : [],
         fields: (typeof node.fields === 'object' && node.fields !== null ? node.fields : {}) as Record<string, unknown>,
       };
+      if (typeof node.written_fields === 'object' && node.written_fields !== null) row.written_fields = node.written_fields as Record<string, unknown>;
       if (typeof node.version === 'number') row.version = node.version;
       if (LINK_COUNT_COLUMNS.every((col) => typeof node[col] === 'number')) {
         row.link_counts = Object.fromEntries(LINK_COUNT_KINDS.map((kind) => [kind, node[LINK_COUNT_COLUMN[kind]] as number])) as Record<LinkCountKind, number>;

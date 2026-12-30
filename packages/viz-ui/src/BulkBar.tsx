@@ -291,6 +291,7 @@ export function BulkBar({ bulk, schema }: BulkBarProps) {
                 initial={plan?.kind === "setField" ? plan.value : null}
                 field={fieldForValue}
                 schema={schema ?? undefined}
+                types={schema ? [schema.name] : undefined}
                 onSubmit={(v) => bulk.setPlanValue(v)}
                 onCancel={() => bulk.cancel()}
               />

@@ -167,7 +167,7 @@ p.ve-wiki-retained-action {
 .vt-type-icon { margin-inline-end: 6px; }
 .vt-type-note { margin-inline-start: 8px; color: var(--text-faint); font-size: var(--font-ui-smaller, 0.8em); }
 
-/* Related-notes panel (#814, #870): the notes linked to or from the one being edited. Rows are chips. */
+/* Related-notes panel (#814, #870): the notes linked to or from the one being edited. Its tasks are chips. */
 .vt-panel { display: flex; flex-direction: column; gap: 14px; padding: 0 12px; }
 /* The chat panel's top row: the name, and a line from edge to edge. */
 .vt-panel-top { display: flex; align-items: center; min-height: 44px; margin: 0 -12px; padding: 0 12px; box-sizing: border-box; border-bottom: 1px solid var(--background-modifier-border); }
@@ -181,9 +181,8 @@ p.ve-wiki-retained-action {
 }
 .vt-panel-sub { margin-block: 10px 6px; font-weight: var(--font-normal, 400); }
 .vt-panel-count { color: var(--text-faint); font-weight: var(--font-normal, 400); margin-inline-start: 2px; }
-.vt-panel-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
-.vt-panel-row { min-width: 0; }
-/* Beside the tasks' chips, the other notes' are text: the same size of it. */
+.vt-panel-list { display: flex; flex-direction: column; gap: 5px; }
+/* Beside the tasks' chips, the other notes are rows of text (.vz-note-list): the same size of it. */
 .vt-panel-row > .vz-note-chip, .vt-panel-row > .internal-link { font-size: 0.92em; }
 /* A row is as wide as the panel, whatever its title's length: the title takes the room and the
    priority and days sit at the end. (A chip sized to its content, as in a sentence, wraps a short
@@ -192,7 +191,7 @@ p.ve-wiki-retained-action {
 .vt-panel-row .vz-chip, .vt-panel-own .vz-chip { max-width: 100%; flex-wrap: wrap; row-gap: 0; border-radius: 12px; }
 .vt-panel-row .vz-chip { display: flex; }
 .vt-panel-own .vz-chip { flex: 1 1 auto; }
-.vt-panel-row .vz-chip-title, .vt-panel-own .vz-chip-title { flex: 1 1 9em; }
+.vt-panel-row .vz-chip-title, .vt-panel-own .vz-chip-title { flex: 1 1 7em; }
 .vt-panel-icon { font-size: 0.9em; }
 .vt-panel .vt-panel-more {
   height: auto; margin-block-start: 6px; padding: 2px 8px; background: none; box-shadow: none;

@@ -32,6 +32,8 @@ interface VaultStats {
     nodes_indexed: number;
     pending: number;
     terminal_failures: number;
+    /** Not reported by an Engine from before 0.2.2. */
+    waiting_for_model?: boolean;
   };
 }
 
@@ -129,6 +131,7 @@ async function searchCheck(call: EngineCall): Promise<CheckResult> {
   if (!index) return check('search', 'warn', 'Search', 'Engine reports no search index');
   if (index.status === 'disabled') return check('search', 'warn', 'Search', 'semantic search is off: the local search model is not loaded; text search works');
   const progress = `${index.nodes_indexed} of ${count(index.nodes_total, 'note')} embedded`;
+  if (index.waiting_for_model) return check('search', 'warn', 'Search', `${progress}; the search model can't be loaded. Its first start needs a connection, to download it. Engine keeps trying; text search works.`);
   if (index.terminal_failures > 0) return check('search', 'warn', 'Search', `${progress}; ${count(index.terminal_failures, 'item')} could not be embedded`);
   return index.status === 'indexing'
     ? check('search', 'warn', 'Search', `still embedding: ${progress}, ${index.pending} queued. It finishes in the background.`)

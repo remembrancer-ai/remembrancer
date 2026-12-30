@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Schema } from '@vault/query-core';
-import { editorFields, NoteFields, plainFields, useVizClient, type CommitReceipt, type PreviewRef } from '@vault/viz-ui';
+import { editorFields, NoteFields, plainFields, useSchemasVersion, useVizClient, type CommitReceipt, type PreviewRef } from '@vault/viz-ui';
 import { factDay } from '../lib/format.js';
 import { href } from '../lib/router.js';
 import { engine } from '../lib/server.js';
@@ -20,13 +20,14 @@ export function Properties({ note, reload, onOpen }: { note: FullNote; reload: (
   const offers = useOffers(note);
   const [schemas, setSchemas] = useState<ReadonlyMap<string, Schema>>(new Map());
   const typesKey = note.types.join('\n');
+  const schemasVersion = useSchemasVersion();
   useEffect(() => {
     let live = true;
     void Promise.all(typesKey.split('\n').filter(Boolean).map(async (type) => [type, await client.describeSchema(type)] as const))
       .then((read) => { if (live) setSchemas(new Map(read.flatMap(([type, reply]) => (reply.ok ? [[type, reply.data] as const] : [])))); })
       .catch(() => { /* Fields still show, as text, without their schemas. */ });
     return () => { live = false; };
-  }, [client, typesKey]);
+  }, [client, typesKey, schemasVersion]);
   const values = useMemo(() => plainFields(note.fields), [note.fields]);
   const fields = useMemo(() => editorFields(note.types, schemas, Object.keys(values)), [note.types, schemas, values]);
   const committed = (receipt?: CommitReceipt): void => wrote('Field saved.', receipt?.operation_id);

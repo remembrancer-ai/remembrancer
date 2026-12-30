@@ -5,7 +5,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { ok, fail } from './errors.js';
-import { getGlobalField, updateGlobalField, TypeChangeRequiresDiscardError, definitionToWire } from '../../global-fields/crud.js';
+import { getGlobalField, updateGlobalField, nodesWithoutValue, TypeChangeRequiresDiscardError, definitionToWire } from '../../global-fields/crud.js';
+import { JOIN_LISTS } from '../../global-fields/list-to-single.js';
 import { withGlobalFieldTransaction } from '../../global-fields/transaction.js';
 import { renderFieldsFile, renderSchemaFile } from '../../schema/render.js';
 import { assertFieldRerenderFilesPresent, diffClaims, propagateSchemaChange, rerenderNodesWithField } from '../../schema/propagate.js';
@@ -25,7 +26,7 @@ const fieldTypeEnum = z.enum(['string', 'number', 'date', 'boolean', 'reference'
 export function registerUpdateGlobalField(server: McpServer, db: Database.Database, ctx?: { writeLock?: WriteLockManager; vaultPath?: string; syncLogger?: SyncLogger; embeddingIndexer?: EmbeddingIndexer }): void {
   server.tool(
     'update-global-field',
-    'Updates an existing global field definition. For type changes, omit confirm to preview impact; set confirm=true to apply. If existing values cannot coerce to the new type, the apply is refused with CONFIRMATION_REQUIRED unless discard_uncoercible: true is also set. Turning a permission in overrides_allowed off while types have their own setting is refused with CONFIRMATION_REQUIRED and names them, unless clear_type_overrides: true is also set.',
+    'Updates an existing global field definition. For type changes, omit confirm to preview impact; set confirm=true to apply. If existing values cannot coerce to the new type, the apply is refused with CONFIRMATION_REQUIRED unless discard_uncoercible: true is also set. A list with one item converts as that item; one with several converts only to string, joined as join_lists says. Turning a permission in overrides_allowed off while types have their own setting is refused with CONFIRMATION_REQUIRED and names them, unless clear_type_overrides: true is also set.',
     {
       dry_run: z.boolean().optional(),
       expected_enum_groups_hash: z.string().optional(),
@@ -55,6 +56,7 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
       }).nullable().optional().describe('UI rendering hints. Pass null or {} to clear; absent key = no change; populated object = REPLACE existing hints (no merge).'),
       confirm: z.boolean().optional().describe('Set true to apply a type change (otherwise previews impact)'),
       discard_uncoercible: z.boolean().optional().describe('When applying a type change with uncoercible values, set true to delete those values. Default: refuse the change with CONFIRMATION_REQUIRED.'),
+      join_lists: z.enum(JOIN_LISTS).optional().describe('For a list field changed to string: how several items become one text. "commas" puts ", " between them, "lines" puts each on a line of its own. Links keep their brackets. Default: such values cannot coerce.'),
     },
     async ({ name, dry_run, expected_enum_groups_hash, clear_type_overrides, ...rest }) => {
       let operation_id: string | null = null;
@@ -87,7 +89,7 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
         if (current && current.field_type !== rest.field_type) {
           const preview = updateGlobalField(db, name, rest);
           if (ctx?.vaultPath && ctx.writeLock) {
-            assertFieldRerenderFilesPresent(db, ctx.vaultPath, name, preview.uncoercible?.map(u => u.node_id));
+            assertFieldRerenderFilesPresent(db, ctx.vaultPath, name, nodesWithoutValue(preview));
           }
           return ok(preview);
         }
@@ -113,7 +115,7 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
           // gone, and keep every re-render inside the field's transaction.
           const rerender = rest.confirm && rest.field_type && ctx?.vaultPath && ctx.writeLock
             ? rerenderNodesWithField(db, ctx.writeLock, ctx.vaultPath, name,
-              result.uncoercible?.map(u => u.node_id), ctx.syncLogger, fsRollback)
+              nodesWithoutValue(result), ctx.syncLogger, fsRollback)
             : undefined;
           // The nodes of a type that lost its own setting are checked as after `update-schema`,
           // against the field as it is now.
@@ -163,9 +165,13 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
         // A node holds a choice only its type allowed: refused with the values, as in update-schema.
         if (err instanceof SchemaValidationError) return fail('VALIDATION_FAILED', err.message, { details: { groups: err.groups } });
         if (err instanceof TypeChangeRequiresDiscardError) {
+          const joinable = rest.field_type === 'string' && !rest.join_lists
+            ? err.details.uncoercible.filter(({ value }) => Array.isArray(value)).length : 0;
           return fail(
             'CONFIRMATION_REQUIRED',
-            `${err.details.uncoercible.length} value(s) cannot coerce to the new type. Set discard_uncoercible: true to delete them, or omit confirm to preview.`,
+            `${err.details.uncoercible.length} value(s) cannot coerce to the new type. `
+              + (joinable > 0 ? `${joinable} of them ${joinable === 1 ? 'is a list' : 'are lists'} of several items: set join_lists: "commas" or "lines" to join the items into one text. ` : '')
+              + 'Set discard_uncoercible: true to delete them, or omit confirm to preview.',
             { details: {
                 affected_nodes: err.details.affected_nodes,
                 coercible_count: err.details.coercible_count,

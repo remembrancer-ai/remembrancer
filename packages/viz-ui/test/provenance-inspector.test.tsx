@@ -557,6 +557,26 @@ describe('the wiki card on a project wiki page (#545)', () => {
     await waitFor(() => expect(opened).toHaveBeenCalledWith('home', expect.any(Function)));
   });
 
+  it.each(['off', 'dry-run'])('with nightly builds %s for every wiki, it says so, links to the setting, and shows no switch (#1081)', async (wiki_reconciliation_mode) => {
+    const setting = vi.fn();
+    renderInspector(wikiEngine(nodes, true), { target: { nodeId: 'home', title: 'Project Alpha Wiki', path: 'Project Alpha Wiki.md' },
+      onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: controlApi(curatorStatus('Project Alpha', { wiki_reconciliation_mode })), onOpenNightlySetting: setting });
+    const region = within(await card());
+    expect(await region.findByText('Nightly builds are off for every wiki. This one changes only when you rebuild it.')).toBeTruthy();
+    expect(region.queryByRole('switch')).toBeNull();
+    expect(region.queryByText(/keeps this wiki up to date/)).toBeNull();
+    fireEvent.click(region.getByRole('button', { name: 'Change this for every wiki' }));
+    expect(setting).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['live', undefined])('with nightly builds on for every wiki, or a Curator that does not say (%s), it keeps this wiki\'s own switch', async (wiki_reconciliation_mode) => {
+    renderInspector(wikiEngine(nodes, true), { target: { nodeId: 'home', title: 'Project Alpha Wiki', path: 'Project Alpha Wiki.md' },
+      onRebuildWiki: vi.fn(), findWiki: find(), wikiApi: controlApi(curatorStatus('Project Alpha', wiki_reconciliation_mode ? { wiki_reconciliation_mode } : {})), onOpenNightlySetting: vi.fn() });
+    const region = within(await card());
+    expect((await scheduled(region)).getAttribute('aria-checked')).toBe('true');
+    expect(region.queryByRole('button', { name: 'Change this for every wiki' })).toBeNull();
+  });
+
   it('pauses and resumes the wiki through the control API, then reads the home again', async () => {
     const api = controlApi(curatorStatus('Project Alpha'));
     const engine = vi.fn(wikiEngine(nodes, true));
