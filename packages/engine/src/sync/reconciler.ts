@@ -1,11 +1,11 @@
-import { readdirSync, statSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { statSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { sha256 } from '../indexer/hash.js';
 import { collectNewPathHashes, pairRenames, type MissingNode } from './rename-pairing.js';
-import { shouldIgnore } from '../indexer/ignore.js';
 import { executeDeletion } from '../pipeline/delete.js';
 import { processFileChange } from './watcher.js';
+import { readVaultFiles, unreadableFolderOf, unreadableFoldersLine, vaultAway } from './vault-files.js';
 import type { IndexMutex } from './mutex.js';
 import { WriteLockManager } from './write-lock.js';
 import type { SyncLogger } from './sync-logger.js';
@@ -15,6 +15,18 @@ import type { TranscriptStore } from '../extraction/transcript-store.js';
 export interface ReconcilerOptions {
   initialDelayMs?: number;
   intervalMs?: number;
+}
+
+interface SweepStats {
+  indexed: number;
+  skipped: number;
+  deleted: number;
+  renamed: number;
+  errors: number;
+  transcripts_undeleted: number;
+  /** Only when a folder could not be read: which, and how many nodes in there were kept. */
+  unreadable_folders?: string[];
+  kept?: number;
 }
 
 export function startReconciler(
@@ -33,11 +45,19 @@ export function startReconciler(
 
   function sweep(): void {
     mutex.run(async () => {
-      const stats = { indexed: 0, skipped: 0, deleted: 0, renamed: 0, errors: 0, transcripts_undeleted: 0 };
+      const stats: SweepStats = { indexed: 0, skipped: 0, deleted: 0, renamed: 0, errors: 0, transcripts_undeleted: 0 };
 
       // Walk vault and collect files
-      const diskFiles = new Set<string>();
-      walkDir(vaultPath, vaultPath, diskFiles);
+      const { files: diskFiles, unreadable } = readVaultFiles(vaultPath);
+
+      // A vault that isn't there has nothing to compare with: its nodes stay as they are (#1085).
+      // Asked after the walk, so one that goes away during it isn't read as emptied.
+      const away = vaultAway(db, vaultPath);
+      if (away !== null) {
+        console.error(`[reconciler] ${away}. Its nodes are kept as they are.`);
+        logReconcilerError(db, null, { step: 'sweep', error: away });
+        return;
+      }
 
       // Detect deletions — but first pair missing nodes with brand-new disk
       // paths by content hash: a rename the watcher missed must keep its node
@@ -45,7 +65,13 @@ export function startReconciler(
       // it), not be deleted and re-created.
       const dbNodes = db.prepare('SELECT id, file_path, content_hash FROM nodes').all() as MissingNode[];
       const dbPaths = new Set(dbNodes.map(n => n.file_path));
-      const missing = dbNodes.filter(n => !diskFiles.has(n.file_path));
+      // A node in a folder that couldn't be read isn't missing: whether its file is there is unknown.
+      const missing = dbNodes.filter(n => !diskFiles.has(n.file_path) && unreadableFolderOf(n.file_path, unreadable) === null);
+      if (unreadable.length > 0) {
+        stats.unreadable_folders = unreadable;
+        stats.kept = dbNodes.filter(n => !diskFiles.has(n.file_path)).length - missing.length;
+        console.error(`[reconciler] ${unreadableFoldersLine(unreadable, stats.kept)}`);
+      }
 
       const renamedByPath = missing.length > 0 && writeLock
         ? pairRenames(missing, collectNewPathHashes(vaultPath, diskFiles, dbPaths))
@@ -124,15 +150,14 @@ export function startReconciler(
 
       // Reconcile retained-transcript source_deleted flags against disk. The
       // watcher SETS the flag on file removal but nothing CLEARS it when a file
-      // reappears (capture() only runs on note re-enqueue). walkDirAllFiles
-      // excludes dotfolder paths, so .vault-engine/archive/ paths are never
+      // reappears (capture() only runs on note re-enqueue). readVaultFiles
+      // leaves out dotfolders, so .vault-engine/archive/ paths are never
       // present -> genuinely archived rows stay flagged while files back in the
       // vault get un-flagged. Clear-only, presence-based (no re-extraction);
       // case-folded so a folder case-flip self-heals.
       if (transcriptStore) {
         try {
-          const allDiskFilesLower = new Set<string>();
-          walkDirAllFiles(vaultPath, vaultPath, allDiskFilesLower);
+          const allDiskFilesLower = new Set([...readVaultFiles(vaultPath, { allowNonMarkdown: true }).files].map(path => path.toLowerCase()));
           for (const vp of transcriptStore.listSourceDeletedPaths()) {
             if (allDiskFilesLower.has(vp.toLowerCase())) {
               stats.transcripts_undeleted += transcriptStore.clearSourceDeleted(vp);
@@ -179,57 +204,4 @@ function logReconcilerError(
   db.prepare(
     'INSERT INTO edits_log (node_id, timestamp, event_type, details) VALUES (?, ?, ?, ?)',
   ).run(nodeId, Date.now(), 'reconciler-error', JSON.stringify(details));
-}
-
-function walkDir(dir: string, vaultPath: string, results: Set<string>): void {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[reconciler] walkDir failed for ${dir}: ${msg}`);
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
-      walkDir(join(dir, entry.name), vaultPath, results);
-    } else if (entry.isFile()) {
-      const absPath = join(dir, entry.name);
-      const relPath = relative(vaultPath, absPath);
-      if (!shouldIgnore(relPath)) results.add(relPath);
-    }
-  }
-}
-
-/**
- * Walk the vault collecting all non-ignored paths (markdown AND non-markdown),
- * lowercased, into `results`. Used by the transcript reconciliation pass so that
- * attachment files (.m4a, .pdf, etc.) are visible for presence checks.
- * Dotfolders are skipped at the directory level, mirroring walkDir behaviour, so
- * .vault-engine/archive/ paths are never included.
- */
-function walkDirAllFiles(dir: string, vaultPath: string, results: Set<string>): void {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[reconciler] walkDirAllFiles failed for ${dir}: ${msg}`);
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
-      walkDirAllFiles(join(dir, entry.name), vaultPath, results);
-    } else if (entry.isFile()) {
-      const absPath = join(dir, entry.name);
-      const relPath = relative(vaultPath, absPath);
-      // Reuse shouldIgnore with allowNonMarkdown so custom excluded dirs
-      // (VAULT_EXCLUDE_DIRS) and dotfolder segment rules still apply.
-      if (!shouldIgnore(relPath, { allowNonMarkdown: true })) {
-        results.add(relPath.toLowerCase());
-      }
-    }
-  }
 }

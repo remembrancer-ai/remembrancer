@@ -48,7 +48,7 @@ function Unclaimed({ type, field, notes, used }: { type: TypeDetail; field: stri
       {removing && <RemoveField type={type.name} field={field} claimedBy={removing.claimedBy} onClose={() => setRemoving(null)} />}
       {merging && <MergeInto field={field} own={type.fields.map((entry) => entry.name)} onClose={() => setMerging(false)} />}
       <Button look="outline" onClick={start}>{exists ? 'Add to this type…' : 'Make it a field…'}</Button>
-      {adding === 'claim' && <ClaimField type={type} field={field} nothing="The values already there become part of the type." onClose={() => setAdding(null)} />}
+      {adding === 'claim' && <ClaimField type={type} field={field} onClose={() => setAdding(null)} />}
       {adding !== null && adding !== 'claim' && <FieldForm name={field} type={adding.type} values={adding.values} onClose={() => setAdding(null)} onSaved={() => setAdding('claim')} />}
     </Row>
   );

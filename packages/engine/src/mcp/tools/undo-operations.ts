@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { ok, fail } from './errors.js';
 import { getOperation } from '../../undo/operation.js';
 import { restoreMany } from '../../undo/restore.js';
+import { VaultAwayError } from '../../sync/vault-files.js';
 import type { WriteLockManager } from '../../sync/write-lock.js';
 import type { EmbeddingIndexer } from '../../search/indexer.js';
 import { FieldGuessCandidateIdentityBudgetError } from '../../field-guess/candidate-contract.js';
@@ -92,6 +93,7 @@ export function registerUndoOperations(
         }
         // A note the undo would write holds a save the Engine has not read yet (#855).
         if (error instanceof ContentHashMismatchError && error.currentHash !== null) return buildContentHashMismatchEnvelope(db, error);
+        if (error instanceof VaultAwayError) return fail('INTERNAL_ERROR', error.message);
         throw error;
       }
 

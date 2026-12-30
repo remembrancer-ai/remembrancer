@@ -3,6 +3,7 @@ import { mkdtempSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { createTestDb } from '../helpers/db.js';
 import { registerEmbedAttachment } from '../../src/mcp/tools/embed-attachment.js';
 
 let dirs: string[] = [];
@@ -11,7 +12,7 @@ afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true
 function handlerFor(vaultPath: string, attachmentDir = 'attachments') {
   let captured!: (args: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>;
   const fake = { tool: (_n: string, _d: string, _s: unknown, h: (...a: unknown[]) => unknown) => { captured = (a) => h(a) as Promise<{ content: Array<{ text: string }> }>; } } as unknown as McpServer;
-  registerEmbedAttachment(fake, vaultPath, attachmentDir);
+  registerEmbedAttachment(fake, createTestDb(), vaultPath, attachmentDir);
   return captured;
 }
 const parse = (r: { content: Array<{ text: string }> }) => JSON.parse(r.content[0]!.text);

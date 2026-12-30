@@ -3,6 +3,7 @@
 // Conflict detection + restore orchestration. See design spec:
 // docs/superpowers/specs/2026-04-19-undo-system-design.md
 
+import { assertVaultThere } from '../sync/vault-files.js';
 import { createFieldMap } from '../fields/field-map.js';
 import { isDeepStrictEqual } from 'node:util';
 import type Database from 'better-sqlite3';
@@ -31,6 +32,7 @@ import { assertFieldGuessCandidateIdentityBudget } from '../field-guess/candidat
 import { keptFileFields, readFileFields, type FileField } from '../pipeline/kept-file-fields.js';
 import { snapshotFileOnlyFields } from './file-only-fields.js';
 import { restoreLinkBindings } from './link-bindings.js';
+import { writtenTexts } from '../pipeline/written-texts.js';
 import { restoreMemorySources } from './memory-sources.js';
 import { restoreMemorySubjects } from './memory-subjects.js';
 import { notifyToolWrite, settingsNoteDomain } from '../settings/hook.js';
@@ -757,10 +759,7 @@ function restoredNodeContent(
     if (gf.field_type === 'list' && gf.list_item_type === 'reference') listReferenceFields.add(name);
   }
 
-  const orphanRawValues = createFieldMap<string>();
-  for (const fieldName of validation.orphan_fields) {
-    if (Object.hasOwn(rawFieldTexts, fieldName)) orphanRawValues[fieldName] = rawFieldTexts[fieldName];
-  }
+  const rawValues = writtenTexts(finalFields, validation.orphan_fields, globalFields, field => rawFieldTexts[field]);
 
   const absPath = safeVaultPath(vaultPath, node.file_path);
   const explicitNullFields = readExplicitNullFields(db, nodeId);
@@ -803,7 +802,7 @@ function restoredNodeContent(
       explicitNullFields),
     referenceFields,
     listReferenceFields,
-    orphanRawValues,
+    rawValues,
     explicitNullFields,
     ...(keptFields.size > 0 ? { keptFields } : {}),
   });
@@ -846,6 +845,7 @@ export function restoreMany(
   idRows.sort((a, b) => b.timestamp - a.timestamp);
 
   const inCall = new Set(idRows.map(r => r.operation_id));
+  assertVaultThere(db, vaultPath);
   // Before anything commits, preview included: no note the undo would write or remove holds a
   // save the Engine has not read (#855).
   assertRestoredFilesAsIndexed(db, vaultPath, idRows.map(r => r.operation_id), inCall, params.resolve_conflicts);

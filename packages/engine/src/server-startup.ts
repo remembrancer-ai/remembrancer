@@ -34,12 +34,14 @@ import { startHttpTransport } from './transport/http.js';
 import { createAuthSchema } from './auth/schema.js';
 import { webAppConfigFromEnv } from './web-app/config.js';
 import { ownerPasswordWarning, validateAuthEnv } from './auth/env.js';
+import { backfillWrittenLinks } from './indexer/written-links-backfill.js';
 import { fullIndex, indexProgressLog } from './indexer/indexer.js';
 import { rereadTypeKeyValues, typesRereadLog } from './indexer/types-reread.js';
 import { setExcludeDirs } from './indexer/ignore.js';
 import { processFileChange, startWatcher } from './sync/watcher.js';
 import { backfillExplicitNullFields } from './sync/explicit-null-backfill.js';
 import { startReconciler } from './sync/reconciler.js';
+import { vaultAway } from './sync/vault-files.js';
 import { startNormalizer, runNormalizerSweep } from './sync/normalizer.js';
 import { startUndoCleanup } from './undo/cleanup.js';
 import { editSessions } from './undo/edit-session.js';
@@ -182,6 +184,17 @@ try {
   db.close();
   process.exit(1);
 }
+// A vault on a disk that isn't mounted: stop before anything reads it as emptied or writes a new,
+// nearly empty vault in its place (#1085). The service manager tries again until it is there.
+{
+  const away = vaultAway(db, vaultPath);
+  if (away !== null) {
+    console.error(`${away}. Engine doesn't start, so that none of them are lost. If the disk isn't mounted, mount it. `
+      + 'If the folder is empty on purpose, put any file in it and start Engine again.');
+    db.close();
+    process.exit(1);
+  }
+}
 const usageRecorder = new UsageRecorder(db);
 // Uncharged Auto Router rows get an estimate from the charged calls nearest them (#340): the
 // past ones once, and any a thin ledger couldn't price yet at a later start. Best-effort, and
@@ -276,6 +289,17 @@ try {
   for (const line of typesRereadLog(rereadTypeKeyValues(vaultPath, db, indexStart))) console.log(line);
 } catch (err) {
   console.error('[types] reading notes\' types again failed; next start retries:', err instanceof Error ? err.message : err);
+}
+
+// Once per database (#1085): links in types' text fields that an older Engine stored without
+// their brackets get them back, DB-only, before anything can save the nodes without them.
+try {
+  const written = backfillWrittenLinks(vaultPath, db);
+  if (written !== null && written.fields > 0) {
+    console.log(`[links] ${written.fields} text field(s) of ${written.nodes} node(s) keep their links as written from now on. No file was changed.`);
+  }
+} catch (err) {
+  console.error('[links] reading the links of text fields failed; next start retries:', err instanceof Error ? err.message : err);
 }
 
 // Resolved-target backfill: populates resolved_target_id on any rows left NULL.

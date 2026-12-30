@@ -14,6 +14,7 @@ import { executeMutation } from '../pipeline/execute.js';
 import { refreshOnCreate } from '../resolver/refresh.js';
 import { notifySettingsChange } from '../settings/hook.js';
 import type { IndexMutex, PendingEvent } from './mutex.js';
+import { fileIsGone } from './vault-files.js';
 import type { WriteLockManager } from './write-lock.js';
 import type { SyncLogger } from './sync-logger.js';
 import type { EmbeddingIndexer } from '../search/indexer.js';
@@ -103,7 +104,8 @@ export function startWatcher(
       // A file recreated at the handoff boundary owns its new contents. Its
       // live add/change event will ingest normally; a stale unlink must not
       // overwrite it with the prior settings projection.
-      if (existsSync(join(vaultPath, relPath))) continue;
+      // One that can't be told to be gone (#1085) isn't written over either.
+      if (!fileIsGone(db, vaultPath, relPath)) continue;
       notifySettingsChange(relPath, 'unlink', {
         allowWriteBack: true,
         expectedDiskContentHash: null,
@@ -151,6 +153,20 @@ export function startWatcher(
     const pending = pendingUnlinks.get(fromPath)!;
     cancelPendingUnlink(fromPath, { retainSuppressedWriteBack: fromPath !== relPath });
     return { node_id: pending.nodeId, from_path: fromPath };
+  }
+
+  // One line for all the files that went away together, however many.
+  let kept: { count: number; example: string } | null = null;
+  function noteKept(relPath: string): void {
+    if (kept !== null) {
+      kept.count++;
+      return;
+    }
+    kept = { count: 1, example: relPath };
+    setTimeout(() => {
+      console.error(`[watcher] ${kept!.count} node${kept!.count === 1 ? '' : 's'} kept: the folder or the vault can't be read, so whether the files are gone is unknown (${kept!.example}).`);
+      kept = null;
+    }, 1000).unref();
   }
 
   function deleteByPath(relPath: string, rethrow = false): void {
@@ -226,6 +242,15 @@ export function startWatcher(
     } else if (event.type === 'unlink-expired') {
       const pending = pendingUnlinks.get(relPath);
       if (!pending) return;
+      // A folder that can't be read, or a vault that went away, unlinks its files too, as far as
+      // the watcher can see (#1085). Their nodes stay, and nothing is written back in their place;
+      // the reconciler ends the ones that turn out to be gone.
+      if (!existsSync(absPath) && !fileIsGone(db, vaultPath, relPath)) {
+        noteKept(relPath);
+        pendingUnlinks.delete(relPath);
+        if (pending.blocksSuspendedHandoff) settleHandoffUnlink(relPath);
+        return;
+      }
       try {
         deleteByPath(relPath, pending.blocksSuspendedHandoff);
         const allowSettingsWriteBack = options?.allowSettingsWriteBack ?? !deliverySuspended;

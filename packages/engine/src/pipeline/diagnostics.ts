@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { readReferencePolicyVersion } from '../db/reference-policy-version.js';
 import { listGlobalFields } from '../global-fields/crud.js';
-import { deriveReferenceContexts } from './relationships.js';
+import { deriveReferenceContexts, type BodyLink } from './relationships.js';
 import { buildReferenceCatalog, resolveRelationship, withCandidate, type Candidate, type ReferenceCatalog } from '../resolver/relationship-policy.js';
 import { TYPED_REFERENCE_EDGE_SQL } from '../resolver/typed-refresh.js';
 import type { ValidationResult } from '../validation/types.js';
@@ -83,11 +83,13 @@ export function collectReferenceDiagnostics(
   rawFields: Record<string, string> = {}, proposed?: Omit<Candidate, 'id'>,
   /** A catalog of the current state that a preview of many nodes asks for once (#1062). */
   shared?: () => ReferenceCatalog,
+  /** The body's links where the caller knows them (`storedBodyLinks`, #1073). */
+  bodyLinks?: readonly BodyLink[],
 ): ReferenceDiagnostic[] {
   if (readReferencePolicyVersion(db) !== 2) return [];
   const catalog = referenceCatalogForProposal(shared?.() ?? buildReferenceCatalog(db), sourceId, proposed);
   const definitions = new Map(listGlobalFields(db).map(field => [field.name, field]));
-  return deriveReferenceContexts(fields, body, definitions, rawFields).flatMap(edge => {
+  return deriveReferenceContexts(fields, body, definitions, rawFields, true, bodyLinks).flatMap(edge => {
     const request = { rawTarget: edge.target, context: edge.referenceContext };
     const resolution = resolveRelationship(catalog, request, 2);
     return resolution.status === 'unresolved' ? [{ sourceId, request, resolution }] : [];

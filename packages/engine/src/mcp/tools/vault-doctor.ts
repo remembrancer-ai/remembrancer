@@ -8,6 +8,7 @@ import { findNearMissTargets } from '../../resolver/near-miss.js';
 import { findFilenameUnresolvableLinks } from '../../resolver/file-link.js';
 import { checkQueue } from '../../memories/attention.js';
 import { typeKey } from '../../parser/type-key.js';
+import { readVaultFiles, unreadableFolderOf, vaultAway } from '../../sync/vault-files.js';
 import { describeTypeOverrides, listDisallowedOverrides } from '../../schema/type-overrides.js';
 
 interface InvariantReport {
@@ -17,10 +18,10 @@ interface InvariantReport {
   detail: string;
 }
 
-export function registerVaultDoctor(server: McpServer, db: Database.Database): void {
+export function registerVaultDoctor(server: McpServer, db: Database.Database, vaultPath?: string): void {
   server.tool(
     'vault-doctor',
-    'Read-only database health report: SQLite integrity check (quick_check; full:true for exhaustive integrity_check), file/WAL/free-page sizes, per-table row counts, last-backup status, and cross-table invariant checks (embedding sync, dangling resolved targets, unresolved near-miss references, links unresolvable by filename, dangling materialized transcripts, orphan fields, fields named like the type key, types\' own field settings the shared field does not allow). Never mutates anything — invariant ok:false is a signal to investigate, not a tool error. Synchronous and proportional to DB size — call on demand for diagnostics, not routinely.',
+    'Read-only database health report: SQLite integrity check (quick_check; full:true for exhaustive integrity_check), file/WAL/free-page sizes, per-table row counts, last-backup status, and cross-table invariant checks (embedding sync, dangling resolved targets, unresolved near-miss references, links unresolvable by filename, dangling materialized transcripts, orphan fields, fields named like the type key, types\' own field settings the shared field does not allow, vault folders that cannot be read). Never mutates anything — invariant ok:false is a signal to investigate, not a tool error. Synchronous and proportional to DB size — call on demand for diagnostics, not routinely.',
     {
       full: z.boolean().optional().describe('Run exhaustive PRAGMA integrity_check instead of quick_check (slower)'),
     },
@@ -268,6 +269,26 @@ export function registerVaultDoctor(server: McpServer, db: Database.Database): v
           + 'Clear it with update-schema (update_field_claims with required: null, and likewise for the others), or allow it with update-global-field'
           + (disallowed.length > 0 ? `: ${describeTypeOverrides(disallowed.slice(0, 10), true)}${disallowed.length > 10 ? ', …' : ''}` : ''),
       });
+
+      // A folder that can't be read keeps its nodes as they were (#1085), so someone has to be told.
+      if (vaultPath !== undefined) {
+        const { unreadable } = readVaultFiles(vaultPath);
+        const away = vaultAway(db, vaultPath);
+        const held = new Map<string, number>();
+        for (const { file_path } of unreadable.length === 0 ? [] : db.prepare('SELECT file_path FROM nodes').all() as Array<{ file_path: string }>) {
+          const folder = unreadableFolderOf(file_path, unreadable);
+          if (folder !== null) held.set(folder, (held.get(folder) ?? 0) + 1);
+        }
+        invariants.push({
+          name: 'vault_folders_not_readable',
+          ok: away === null && held.size === 0,
+          count: away !== null ? 1 : held.size,
+          detail: 'folders of the vault that Engine can\'t read and that hold nodes. The nodes are kept as they were, and changes to their files '
+            + 'are not seen until the folder can be read again. Check its permissions, or whether its disk is mounted'
+            + (away !== null ? `: ${away}`
+              : held.size === 0 ? '' : `: ${[...held].slice(0, 10).map(([folder, nodes]) => `${folder} (${nodes} ${nodes === 1 ? 'node' : 'nodes'})`).join(', ')}${held.size > 10 ? ', …' : ''}`),
+        });
+      }
 
       return ok({ integrity, size, backup, invariants });
     },

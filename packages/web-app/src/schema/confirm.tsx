@@ -5,11 +5,13 @@ import { Refused } from './refused.js';
 import type { Changed } from './schema.js';
 
 /** Says what a change would do, from a look that writes nothing, then does it. */
-export function Confirm({ title, action, danger, look, act, said, ready = true, refused = (error) => <Refused error={error} />, children, onClose, onDone }: {
+export function Confirm({ title, action, danger, known, look, act, said, ready = true, refused = (error) => <Refused error={error} />, children, onClose, onDone }: {
   title: string; action: string; danger?: boolean;
   /** False while something under what will happen is still to be picked. */
   ready?: boolean;
   refused?: (error: unknown) => ReactNode; children?: ReactNode;
+  /** What can be said before the look answers. */
+  known?: ReactNode;
   /** What will happen, one line each. */
   look: () => Promise<ReactNode>;
   act: () => Promise<Changed | void>;
@@ -39,6 +41,7 @@ export function Confirm({ title, action, danger, look, act, said, ready = true, 
   return (
     <Dialog title={title} onClose={onClose}>
       <div className="wa-form">
+        {known}
         {found === null && !error ? <Loading>Checking what would change…</Loading> : found}
         {children}
         {error && <Trouble>{error}</Trouble>}

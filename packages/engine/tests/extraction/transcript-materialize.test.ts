@@ -87,6 +87,7 @@ describe('repointEmbedRefs', () => {
     db = new Database(':memory:');
     createSchema(db);
     dir = mkdtempSync(join(tmpdir(), 've-repoint-'));
+    mkdirSync(join(dir, '.obsidian')); // a wholly empty vault counts as away (vault-files.ts)
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   });
 
@@ -166,6 +167,7 @@ describe('materializeTranscript (core)', () => {
     addSchemaUndoSnapshots(db);
     addUiHints(db);
     dir = mkdtempSync(join(tmpdir(), 've-mat-'));
+    mkdirSync(join(dir, '.obsidian')); // a wholly empty vault counts as away (vault-files.ts)
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     store = makeStore(db);
     store.capture({

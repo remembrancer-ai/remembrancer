@@ -6,6 +6,7 @@ import { readableNoteDate } from '../memories/service.js';
 import { userNotesWhere } from '../notes/user-notes.js';
 import { reconstructValue } from '../pipeline/classify-value.js';
 import { ContentHashMismatchError, StaleNodeError, executeMutation } from '../pipeline/execute.js';
+import { RunCatalogs } from '../pipeline/shared-catalogs.js';
 import { PipelineError } from '../pipeline/types.js';
 import { getVaultSettings } from '../settings/vault.js';
 import type { SyncLogger } from '../sync/sync-logger.js';
@@ -520,6 +521,7 @@ export function writeDates(
     'SELECT field_name, value_text, value_number, value_date, value_json FROM node_fields WHERE node_id = ?',
   );
   const result: DateWriteResult = { written: [], skipped: [], attempted: 0 };
+  const catalogs = new RunCatalogs(db);
   for (const proposal of proposals) {
     if (!proposal.writable || proposal.date === null) continue;
     // The limit is on notes written: a note that cannot be written is passed over, or the
@@ -539,7 +541,7 @@ export function writeDates(
     const rawFieldTexts = createFieldMap<string>();
     rawFieldTexts[dateField] = proposal.date;
     try {
-      executeMutation(db, deps.writeLock, deps.vaultPath, {
+      catalogs.write(proposal.id, shared => executeMutation(db, deps.writeLock, deps.vaultPath, {
         source: 'tool',
         node_id: proposal.id,
         file_path: row.file_path,
@@ -551,7 +553,8 @@ export function writeDates(
         body: row.body ?? '',
         // An edit the watcher has not read yet is never written over.
         ...(row.content_hash === null ? {} : { expectedDiskContentHash: row.content_hash }),
-      }, deps.syncLogger, { operation_id: operationId });
+        ...shared,
+      }, deps.syncLogger, { operation_id: operationId }));
       result.written.push(proposal.id);
     } catch (error) {
       result.skipped.push({ id: proposal.id, path: row.file_path, reason: skipReason(error) });

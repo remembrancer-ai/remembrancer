@@ -7,7 +7,7 @@ import { Pick } from '../ui/pick.js';
 import { Confirm, Lines } from './confirm.js';
 import { linesOf } from './field-form.js';
 import { FixValues, Refused, valueFixes, type Choices } from './refused.js';
-import { hasChoices, notAllowedHere, parseDefault, propagationWords, refusals, schemaTrouble, TYPE_WORDS, useField, useFieldNames, valueText, type Changed, type Propagation, type Refusal, type TypeDetail, type TypeField } from './schema.js';
+import { hasChoices, heldBy, notAllowedHere, parseDefault, propagationWords, refusals, schemaTrouble, TYPE_WORDS, useField, useFieldNames, valueText, type Changed, type Propagation, type Refusal, type TypeDetail, type TypeField } from './schema.js';
 
 /** A new type, or where one's notes are filed and how they are named. */
 export function TypeForm({ type, name: named = '', onClose, onSaved }: { type?: TypeDetail; name?: string; onClose: () => void; onSaved?: (name: string) => void }) {
@@ -48,7 +48,7 @@ export function ConfirmChange({ title, action, args, field, said, danger, nothin
 }
 
 /** Makes a shared field one of a type's. Values in the way that aren't choices are put right in the same change. */
-export function ClaimField({ type, field, nothing, onClose }: { type: TypeDetail; field: string; nothing?: string; onClose: () => void }) {
+export function ClaimField({ type, field, onClose }: { type: TypeDetail; field: string; onClose: () => void }) {
   const about = useField(field);
   const [misfits, setMisfits] = useState<Refusal[]>([]);
   const [picks, setPicks] = useState<Readonly<Record<string, string>>>({});
@@ -63,13 +63,15 @@ export function ClaimField({ type, field, nothing, onClose }: { type: TypeDetail
   // A field whose choices are grouped joins a type only with the grouping that was looked at.
   const claim = { field, sort_order: type.fields.length, ...(shared.enum_groups ? { expected_global_enum_groups_hash: shared.enum_groups_hash } : {}) };
   const args = { name: type.name, add_field_claims: [claim] };
+  const held = heldBy(type, field);
   const others = shared.claimed_by_types.filter((name) => name !== type.name);
   return (
     <Confirm title={`Add ${field} to ${type.name}?`} action="Add field" said={`${type.name} has ${field} now.`} ready={fixes !== null} onClose={onClose}
+      known={held > 0 && <p>{counted(held, 'node has', 'nodes have')} a value in {field} already.</p>}
       look={async () => {
         try {
           const lines = await dryRun(args);
-          return <Lines>{lines.length > 0 ? lines : [nothing ?? `Every ${type.name} gets this field, empty for now. No nodes change.`]}</Lines>;
+          return <Lines>{held > 0 ? ['Those values become part of the type.', ...lines] : lines.length > 0 ? lines : [`Every ${type.name} gets this field, empty for now. No nodes change.`]}</Lines>;
         } catch (failure) {
           const found = refusals(failure);
           if (found.length === 0 || !found.every((refusal) => refusal.reason === 'ENUM_INVALID' && refusal.invalid_values && choices.has(refusal.field))) throw failure;

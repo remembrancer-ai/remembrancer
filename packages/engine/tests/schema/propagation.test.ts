@@ -11,6 +11,9 @@ import { createGlobalField } from '../../src/global-fields/crud.js';
 import { createSchemaDefinition, updateSchemaDefinition } from '../../src/schema/crud.js';
 import { propagateSchemaChange, diffClaims, rerenderNodesWithField } from '../../src/schema/propagate.js';
 import { createTempVault } from '../helpers/vault.js';
+import { fullIndex } from '../../src/indexer/indexer.js';
+import { extractBodyWikiLinks } from '../../src/parser/wiki-links.js';
+import { storedBodyLinks } from '../../src/pipeline/relationships.js';
 
 let vaultPath: string;
 let cleanup: () => void;
@@ -701,5 +704,61 @@ describe('propagateSchemaChange — operation_id threading', () => {
 
     const opRow = db.prepare('SELECT node_count FROM undo_operations WHERE operation_id = ?').get(op) as { node_count: number };
     expect(opRow.node_count).toBeGreaterThan(0);
+  });
+});
+
+describe('propagateSchemaChange — the links of a text it leaves alone (#1073)', () => {
+  const long = 'Before the trip we talked about where to stay and what to see, '.repeat(5);
+  const texts: Record<string, string> = {
+    'Links.md': 'Met [[Dana W|Dana]] about [[Garden Plan#Costs]] and ![[map.png]].\n\nThen [[Garden Plan#Costs]] again.\n\n- [[Budget Review]]\n',
+    'Late link.md': `${long}[[Budget Review]].\n`,
+    'Code.md': '`[[Not a link]]`\n\n```\n[[Nor this]]\n```\n\n| a | b |\n| - | - |\n| [[Dana W\\|Dana]] | x |\n',
+    'No links.md': 'Nothing here.\n',
+  };
+  const linksOf = (title: string) => db.prepare(`SELECT r.target, r.rel_type, r.context FROM relationships r
+    JOIN nodes n ON n.id = r.source_id WHERE n.title = ? ORDER BY r.id`).all(title);
+  const idOf = (title: string) => db.prepare('SELECT id FROM nodes WHERE title = ?').pluck().get(title) as string;
+
+  function setUp() {
+    createGlobalField(db, { name: 'status', field_type: 'string', default_value: 'open', required: true });
+    createSchemaDefinition(db, { name: 'note', field_claims: [] });
+  }
+  /** Writes the file of every note: each gets a status. */
+  function giveStatus() {
+    updateSchemaDefinition(db, 'note', { field_claims: [{ field: 'status' }] });
+    propagateSchemaChange(db, writeLock, vaultPath, 'note', diffClaims([], [{ field: 'status' }]));
+  }
+  const written = (file: string) => readFileSync(join(vaultPath, file), 'utf8').includes('status: open\n');
+
+  it('keeps every link as it was read from the text', () => {
+    setUp();
+    for (const [file, body] of Object.entries(texts)) writeFileSync(join(vaultPath, file), `---\ntypes:\n  - note\nsource: app\n---\n${body}`);
+    fullIndex(vaultPath, db);
+
+    const titles = Object.keys(texts).map(file => file.slice(0, -3));
+    const before = titles.map(linksOf);
+    for (const [i, body] of Object.values(texts).entries()) {
+      const read = extractBodyWikiLinks(body).map(({ target, context }) => ({ target, context }));
+      const once = read.filter((link, at) => read.findIndex(other => other.target === link.target) === at);
+      expect(storedBodyLinks(db, idOf(titles[i]))).toEqual(once);
+    }
+
+    giveStatus();
+    expect(Object.keys(texts).every(written)).toBe(true);
+    expect(titles.map(linksOf)).toEqual(before);
+  });
+
+  it('reads the text where a stored link under the same name is not from it', () => {
+    setUp();
+    writeFileSync(join(vaultPath, 'Typed.md'), '---\ntypes:\n  - note\nsource: app\n---\nMet [[Dana W]].\n');
+    fullIndex(vaultPath, db);
+    const fromText = linksOf('Typed');
+    // What the indexer writes for a link in the frontmatter whose value the node doesn't store.
+    db.prepare("INSERT INTO relationships (source_id, target, rel_type, context) VALUES (?, 'Lisbon', 'wiki-link', 'place')").run(idOf('Typed'));
+    expect(storedBodyLinks(db, idOf('Typed'))).toBeUndefined();
+
+    giveStatus();
+    expect(written('Typed.md')).toBe(true);
+    expect(linksOf('Typed')).toEqual(fromText);
   });
 });

@@ -16,9 +16,11 @@ import { reconstructValue } from '../pipeline/classify-value.js';
 import { renderNode } from '../renderer/render.js';
 import { computeFieldOrdering, frontmatterKeyOrder } from '../renderer/field-order.js';
 import { readFileOrNull } from '../pipeline/file-writer.js';
+import { writtenTexts } from '../pipeline/written-texts.js';
 import { readExplicitNullFields } from '../fields/explicit-null.js';
 import { sha256 } from '../indexer/hash.js';
 import { ContentHashMismatchError, executeMutation } from '../pipeline/execute.js';
+import { RunCatalogs } from '../pipeline/shared-catalogs.js';
 import { keptFileFields, readFileFields } from '../pipeline/kept-file-fields.js';
 import { settingsNoteDomain } from '../settings/hook.js';
 import type { WriteLockManager } from './write-lock.js';
@@ -89,6 +91,7 @@ export function runNormalizerSweep(
   const mode = dryRun ? 'dry-run' : 'live';
   console.log(`[normalizer] Started (${mode}) — ${nodes.length} nodes to check`);
 
+  const catalogs = new RunCatalogs(db);
   for (const node of nodes) {
     stats.scanned++;
 
@@ -176,7 +179,7 @@ export function runNormalizerSweep(
       // Rendered whole from the database, so never over a save the watcher has not read yet
       // (#855): such a note is left as it is, and the next sweep reads it again.
       try {
-        executeMutation(db, writeLock, vaultPath, {
+        catalogs.write(node.id, shared => executeMutation(db, writeLock, vaultPath, {
           source: 'normalizer',
           node_id: node.id,
           file_path: node.file_path,
@@ -186,7 +189,8 @@ export function runNormalizerSweep(
           body: nodeRow.body,
           raw_field_texts: rawFieldTexts,
           ...(node.content_hash ? { expectedDiskContentHash: node.content_hash } : {}),
-        }, syncLogger);
+          ...shared,
+        }, syncLogger));
       } catch (err) {
         if (!(err instanceof ContentHashMismatchError)) throw err;
         console.log(`[normalizer] Skipped (holds a save not read yet): ${node.file_path}`);
@@ -354,10 +358,7 @@ function renderFromDb(db: Database.Database, nodeId: string, currentContent: str
     if (gf.field_type === 'list' && gf.list_item_type === 'reference') listReferenceFields.add(name);
   }
 
-  const orphanRawValues = createFieldMap<string>();
-  for (const [name, raw] of Object.entries(rawTexts)) {
-    if (!claimedNames.has(name)) orphanRawValues[name] = raw;
-  }
+  const rawValues = writtenTexts(fields, Object.keys(fields).filter(name => !claimedNames.has(name)), ctx.globalFields, field => rawTexts[field]);
 
   const rendered = renderNode({
     types,
@@ -366,7 +367,7 @@ function renderFromDb(db: Database.Database, nodeId: string, currentContent: str
     fieldOrdering,
     referenceFields,
     listReferenceFields,
-    orphanRawValues,
+    rawValues,
     explicitNullFields,
     ...(keptFields.size > 0 ? { keptFields } : {}),
   });

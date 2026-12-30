@@ -77,6 +77,7 @@ describe('explicit-null startup backfill', () => {
     db.pragma('foreign_keys = ON');
     createSchema(db);
     vaultPath = mkdtempSync(join(tmpdir(), 'vault-explicit-null-backfill-'));
+    mkdirSync(join(vaultPath, '.obsidian')); // a wholly empty vault counts as away (vault-files.ts)
   });
 
   afterEach(async () => {

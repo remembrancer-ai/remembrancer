@@ -25,6 +25,7 @@ import {
   repairInboundLinks,
   StaleNodeError,
 } from '../../pipeline/execute.js';
+import { RunCatalogs, shareCatalogs } from '../../pipeline/shared-catalogs.js';
 import { PipelineError } from '../../pipeline/types.js';
 import { LinkingNodesInvalidError } from '../../pipeline/link-rewrite.js';
 import { reconstructValue } from '../../pipeline/classify-value.js';
@@ -216,6 +217,7 @@ export function registerBatchMutate(
         // vacated still exists on disk. Callers check the composed DB first, so
         // an indexed projection path reaching this check is one apply will have
         // freed by then; unindexed files on disk still count as occupied.
+        const catalogs = new RunCatalogs(db);
         const projectionOccupied = new Set(projectionPaths.values());
         const occupiedOnDisk = (filePath: string): boolean =>
           existsSync(safeVaultPath(vaultPath, filePath)) && !(dryRun && projectionOccupied.has(filePath));
@@ -294,7 +296,10 @@ export function registerBatchMutate(
                 body,
                 deferLinkRepair: true,
                 ...(dryRun ? { db_only: true } : {}),
+                // Its own set, which holds the new node: the run's was built before there was one.
+                ...shareCatalogs(db),
               }, mutationLogger, operation_id ? { operation_id } : undefined);
+              catalogs.follow(result.node_id);
               if (!dryRun) linkRepairNodeIds.add(result.node_id);
               referenceSources.set(result.node_id, i);
               addInbound(result.referenceDiagnostics, result.node_id, i);
@@ -451,7 +456,7 @@ export function registerBatchMutate(
               const previewAsIndexed = dryRun && !previewCreatedNodeIds.has(node.node_id) && !previewDiskHashes.has(node.node_id)
                 ? { path: projectionPaths.get(node.node_id) ?? node.file_path, hash: indexedContentHash(db, node.node_id) }
                 : null;
-              const result = executeMutation(db, writeLock, vaultPath, {
+              const result = catalogs.write(node.node_id, shared => executeMutation(db, writeLock, vaultPath, {
                 source: 'tool',
                 node_id: node.node_id,
                 file_path: node.file_path,
@@ -472,7 +477,8 @@ export function registerBatchMutate(
                   expectedDiskContentHash: indexedContentHash(db, node.node_id),
                 }),
                 expectedVersion: opParams.expected_version,
-              }, mutationLogger, operation_id ? { operation_id } : undefined);
+                ...shared,
+              }, mutationLogger, operation_id ? { operation_id } : undefined));
               if (previewAsIndexed !== null) {
                 assertFileHashIs(vaultPath, node.node_id, previewAsIndexed.path, previewAsIndexed.hash);
               }
@@ -503,7 +509,7 @@ export function registerBatchMutate(
                   operation_id ? { operation_id } : undefined,
                   { push: (u) => fsUndos.push(u) },
                   undefined, dryRun ? { diskHashes: previewDiskHashes, keyOrders: previewKeyOrders, contents: previewContents } : undefined,
-                  true,
+                  true, catalogs,
                 );
                 if (!dryRun) linkRepairNodeIds.add(node.node_id);
                 // Cycle 5: referencing nodes whose fields/body were rewritten
@@ -592,6 +598,7 @@ export function registerBatchMutate(
                 unlink_file: !dryRun,
                 expectedVersion: opParams.expected_version,
               }, operation_id ? { operation_id } : undefined, { suppressObservers: dryRun });
+              catalogs.follow(node.node_id);
               if (dryRun) {
                 previewDiskHashes.delete(node.node_id);
                 previewKeyOrders.delete(node.node_id);
@@ -660,7 +667,7 @@ export function registerBatchMutate(
 
         function* finalDiagnostics(): Iterable<ReferenceDiagnostic> {
           for (const [sourceId, opIndex] of referenceSources) {
-            for (const diagnostic of collectStoredReferenceDiagnostics(db, sourceId)) {
+            for (const diagnostic of collectStoredReferenceDiagnostics(db, sourceId, undefined, catalogs.referenceCatalog)) {
               yield { ...diagnostic, opIndex };
             }
           }

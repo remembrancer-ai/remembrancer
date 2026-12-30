@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type Database from 'better-sqlite3';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTestDb } from '../helpers/db.js';
@@ -31,6 +31,7 @@ beforeEach(async () => {
   vi.setSystemTime(NOW);
   db = createTestDb();
   vault = mkdtempSync(join(tmpdir(), 'relative-days-'));
+  mkdirSync(join(vault, '.obsidian')); // a wholly empty vault counts as away (vault-files.ts)
   setStoredSettings(db, 'curator', { tz: 'America/New_York' });
   const node = db.prepare("INSERT INTO nodes (id, file_path, title, body, content_hash) VALUES (?, ?, ?, '', ?)");
   const type = db.prepare('INSERT INTO node_types (node_id, schema_type) VALUES (?, ?)');

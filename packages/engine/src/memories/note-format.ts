@@ -411,7 +411,7 @@ export function renderMemoryNote(
     fieldOrdering: Object.keys(fields).sort().map((field) => ({ field, category: 'orphan' as const })),
     referenceFields: new Set(),
     listReferenceFields: new Set(),
-    orphanRawValues: {},
+    rawValues: {},
     explicitNullFields: new Set(),
   });
   const content_hash = createHash('sha256').update(bytes).digest('hex');

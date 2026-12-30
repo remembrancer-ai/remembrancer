@@ -76,7 +76,7 @@ export function registerAllTools(server: McpServer, db: Database.Database, ctx?:
   if (ctx?.webSearch) {
     registerWebSearch(server, ctx.webSearch, knownWebAddresses);
   }
-  registerVaultDoctor(server, db);
+  registerVaultDoctor(server, db, ctx?.vaultPath);
   if (ctx?.usageRecorder) {
     registerRecordUsage(server, ctx.usageRecorder);
   }
@@ -164,7 +164,7 @@ export function registerAllTools(server: McpServer, db: Database.Database, ctx?:
   }
 
   if (ctx?.vaultPath) {
-    registerEmbedAttachment(server, ctx.vaultPath, ctx.attachmentDir ?? resolveAttachmentDir(ctx.vaultPath));
+    registerEmbedAttachment(server, db, ctx.vaultPath, ctx.attachmentDir ?? resolveAttachmentDir(ctx.vaultPath));
   }
 
   if (ctx?.settingsService && ctx?.modelCatalog) {

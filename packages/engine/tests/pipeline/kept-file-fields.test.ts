@@ -130,7 +130,7 @@ describe('renderNode with kept fields', () => {
     fieldOrdering: [],
     referenceFields: new Set(),
     listReferenceFields: new Set(),
-    orphanRawValues: {},
+    rawValues: {},
     explicitNullFields: new Set(),
     ...over,
   });

@@ -6,10 +6,12 @@
 import { z } from 'zod';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
+import type Database from 'better-sqlite3';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ok, fail } from './errors.js';
 import { safeVaultPath } from '../../pipeline/safe-path.js';
 import { atomicWriteFileBuffer } from '../../pipeline/file-writer.js';
+import { assertVaultThere } from '../../sync/vault-files.js';
 import { isAllowedImageMime, isAllowedAudioMime, attachmentFilename } from './attachment-name.js';
 
 const paramsShape = {
@@ -18,7 +20,7 @@ const paramsShape = {
   data_base64: z.string(),
 };
 
-export function registerEmbedAttachment(server: McpServer, vaultPath: string, attachmentDir: string): void {
+export function registerEmbedAttachment(server: McpServer, db: Database.Database, vaultPath: string, attachmentDir: string): void {
   server.tool(
     'embed-attachment',
     'Write a base64-encoded image or audio attachment into the vault and return its embed ref (the `![[ref]]` filename). Idempotent: re-embedding identical bytes returns the same ref.',
@@ -45,6 +47,7 @@ export function registerEmbedAttachment(server: McpServer, vaultPath: string, at
       }
       try {
         if (!existsSync(target)) {
+          assertVaultThere(db, vaultPath);
           atomicWriteFileBuffer(target, bytes, join(vaultPath, '.vault-engine', 'tmp'));
         }
       } catch (err) {

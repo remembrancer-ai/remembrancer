@@ -7,7 +7,7 @@ export interface RenderInput {
   fieldOrdering: FieldOrderEntry[];        // resolved ordering from merge algorithm
   referenceFields: Set<string>;            // fields whose values need [[wiki-link]] wrapping
   listReferenceFields: Set<string>;        // list fields whose elements need [[wiki-link]] wrapping
-  orphanRawValues: Record<string, string>; // field → value_raw_text for orphans with wiki-links
+  rawValues: Record<string, string>;       // field → the text its line is written from, for a field that holds links and isn't a link field
   explicitNullFields: ReadonlySet<string>; // YAML keys explicitly present with a null value
   /** Fields written back as they are in the note's file (#501): their own lines when they
    * have them, else their value as YAML read it. Place them in `fieldOrdering`. */

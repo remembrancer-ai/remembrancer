@@ -43,7 +43,7 @@ describe('prototype-sensitive field values', () => {
     const fields = Object.fromEntries([[name, 'Keep this value']]);
     const rendered = renderNode({
       types: [], fields, body: 'Body', fieldOrdering: [{ field: name, category: 'orphan' }],
-      referenceFields: new Set(), listReferenceFields: new Set(), orphanRawValues: {},
+      referenceFields: new Set(), listReferenceFields: new Set(), rawValues: {},
       explicitNullFields: new Set(),
     });
     expect(parseFrontmatter(rendered).fields.get(name)).toBe('Keep this value');
@@ -55,7 +55,7 @@ describe('prototype-sensitive field values', () => {
     expect(overlay.fields[name]).toBeNull();
     const rendered = renderNode({
       types: [], fields: {}, body: '', fieldOrdering: [], referenceFields: new Set(),
-      listReferenceFields: new Set(), orphanRawValues: {}, explicitNullFields: new Set([name]),
+      listReferenceFields: new Set(), rawValues: {}, explicitNullFields: new Set([name]),
     });
     expect(parseFrontmatter(rendered).fields.has(name)).toBe(true);
     expect(parseFrontmatter(rendered).fields.get(name)).toBeNull();

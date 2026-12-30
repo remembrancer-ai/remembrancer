@@ -87,9 +87,12 @@ function decodedContainer(raw: string): unknown[] | Record<string, unknown> | nu
 /**
  * A raw text as the renderer writes it beside a value: a list's raw text is JSON, and so is a
  * map's, which is read as one only beside a map value, so a text that starts with `{` stays a
- * text. Anything else is the text itself.
+ * text. Anything else is the text itself. So is a text that reads as the value on its own, or
+ * is it: `[[2024]]`, a link to a year's note, is JSON as well.
  */
 export function renderedRawText(raw: string, value: unknown): unknown {
+  const only: unknown = Array.isArray(value) && value.length === 1 ? value[0] : value;
+  if (typeof only === 'string' && (raw === only || cleanFieldValue(raw) === only)) return raw;
   if (!raw.startsWith('[') && !(raw.startsWith('{') && isMapValue(value))) return raw;
   try {
     return JSON.parse(raw) as unknown;

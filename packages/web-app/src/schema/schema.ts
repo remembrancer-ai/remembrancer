@@ -98,6 +98,9 @@ export function changedHere(field: TypeField): Override[] {
   ];
 }
 
+/** How many nodes of a type have a value in a field the type doesn't have. */
+export const heldBy = (type: TypeDetail, field: string): number => type.orphan_field_names.reduce((held, entry) => typeof entry !== 'string' && entry.field === field ? entry.count ?? 0 : held, 0);
+
 export interface Propagation { nodes_affected: number; nodes_rerendered: number; defaults_populated: number; fields_orphaned: number }
 /** What a change to a type would do to its notes, in words. */
 export function propagationWords(change: Propagation): string[] {

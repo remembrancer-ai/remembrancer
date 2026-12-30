@@ -50,6 +50,8 @@ import { LinkCanonicalizer, linksBoundThroughTitle } from '../resolver/file-link
 import { nearMissLinkSources } from '../resolver/near-miss.js';
 import { canonicalizeBodyLinks, canonicalizeExplicitFieldLinks, canonicalizeReferenceFields } from './canonical-links.js';
 import { carriedRawText } from './carried-raw-text.js';
+import { assertVaultThere } from '../sync/vault-files.js';
+import { isLinkField, isTextField, writtenTexts } from './written-texts.js';
 import { loadNodeState } from './node-state.js';
 import { linkRewriteIssues } from './link-rewrite.js';
 import { captureFileOnlyFields, saveFileOnlyFields } from '../undo/file-only-fields.js';
@@ -707,9 +709,9 @@ function runMutation(
       }
     }
 
-    // For existing nodes, carry forward DB value_raw_text for any orphan
-    // field the caller didn't supply raw text for. Without this, every
-    // tool re-render strips [[wikilink]] brackets off orphan fields
+    // For existing nodes, carry forward DB value_raw_text for any field the caller
+    // didn't supply raw text for, a type's own link fields aside (written-texts.ts).
+    // Without this, every tool re-render strips [[wikilink]] brackets off such fields
     // (the caller's `fields` map only has bare values from reconstructValue).
     // Undo supplies the snapshot raw map; absence must not inherit post-state raw text.
     // Nor does the watcher inherit it: it reads the raw text from the file, so a field
@@ -718,8 +720,13 @@ function runMutation(
     // A field this write changed keeps only the links of what it left as it was
     // (carried-raw-text.ts): the stored text describes the old value, and rendering
     // from it would undo the change in the file while the database kept it (#663).
-    if (mutation.source !== 'undo' && mutation.source !== 'watcher' && mutation.node_id && validation.orphan_fields.length > 0) {
-      const missingRawText = validation.orphan_fields.filter(f =>
+    const orphanFields = new Set(validation.orphan_fields);
+    if (mutation.source !== 'undo' && mutation.source !== 'watcher' && mutation.node_id) {
+      const writtenFromText = [...orphanFields, ...Object.keys(finalFields).filter(f => {
+        const definition = globalFields.get(f);
+        return !orphanFields.has(f) && definition !== undefined && !isLinkField(definition);
+      })];
+      const missingRawText = writtenFromText.filter(f =>
         !Object.hasOwn(finalRawFieldTexts, f) &&
         !(mutation.raw_field_texts && Object.hasOwn(mutation.raw_field_texts, f)),
       );
@@ -740,7 +747,7 @@ function runMutation(
         const readsDefinitions = readReferencePolicyVersion(db) === 2;
         for (const row of rows) {
           if (!row.value_raw_text) continue;
-          const definition = readsDefinitions ? getGlobalField(db, row.field_name) : null;
+          const definition = readsDefinitions && orphanFields.has(row.field_name) ? getGlobalField(db, row.field_name) : null;
           const carried = carriedRawText(reconstructValue(row), row.value_raw_text, finalFields[row.field_name], {
             listOfReferences: definition?.field_type === 'list' && definition.list_item_type === 'reference',
           });
@@ -792,28 +799,25 @@ function runMutation(
       if (gf.field_type === 'reference') referenceFields.add(name);
       if (gf.field_type === 'list' && gf.list_item_type === 'reference') listReferenceFields.add(name);
     }
-    // Orphan raw values
-    const orphanRawValues = createFieldMap<string>();
-    for (const orphanField of validation.orphan_fields) {
-      if (Object.hasOwn(finalRawFieldTexts, orphanField)) {
-        orphanRawValues[orphanField] = finalRawFieldTexts[orphanField];
-      } else if (mutation.raw_field_texts && Object.hasOwn(mutation.raw_field_texts, orphanField)) {
-        orphanRawValues[orphanField] = mutation.raw_field_texts[orphanField];
-      }
-    }
+    const rawValues = writtenTexts(finalFields, orphanFields, globalFields, field =>
+      Object.hasOwn(finalRawFieldTexts, field) ? finalRawFieldTexts[field]
+        : mutation.raw_field_texts && Object.hasOwn(mutation.raw_field_texts, field) ? mutation.raw_field_texts[field]
+        : undefined);
     if (linkCanonicalizer) {
       // Explicit links first, raw text and value together — including an
       // unclaimed reference field's retained raw text, which the renderer
       // prefers over its value. Then bare reference values.
-      const linkFields = Object.keys(finalFields).filter(f =>
-        (!referenceFields.has(f) && !listReferenceFields.has(f)) || Object.hasOwn(orphanRawValues, f));
+      const linkFields = Object.keys(finalFields).filter(f => {
+        const definition = orphanFields.has(f) ? undefined : globalFields.get(f);
+        return definition === undefined
+          ? (!referenceFields.has(f) && !listReferenceFields.has(f)) || Object.hasOwn(rawValues, f)
+          : isTextField(definition);
+      });
       const requiredTypes = new Map(policyVersion === 2
         ? [...referenceDefinitions].map(([name, gf]) => [name, gf.reference_target] as const)
         : []);
-      for (const field of canonicalizeExplicitFieldLinks(finalFields, orphanRawValues, linkFields, linkCanonicalizer, requiredTypes)) {
-        finalRawFieldTexts[field] = orphanRawValues[field];
-      }
-      canonicalizeReferenceFields(finalFields, referenceDefinitions, linkCanonicalizer, policyVersion === 2, orphanRawValues);
+      canonicalizeExplicitFieldLinks(finalFields, rawValues, linkFields, linkCanonicalizer, requiredTypes);
+      canonicalizeReferenceFields(finalFields, referenceDefinitions, linkCanonicalizer, policyVersion === 2, rawValues);
     }
 
     const renderInput: RenderInput = {
@@ -823,7 +827,7 @@ function runMutation(
       fieldOrdering,
       referenceFields,
       listReferenceFields,
-      orphanRawValues,
+      rawValues,
       explicitNullFields,
       ...(keptFields.size > 0 ? { keptFields } : {}),
     };
@@ -898,8 +902,8 @@ function runMutation(
         edits_logged: 0,
         file_written: false,
         referenceDiagnostics: collectReferenceDiagnostics(db, mutation.node_id, finalFields, mutation.body,
-          { ...mutation.raw_field_texts, ...orphanRawValues }, { file_path: mutation.file_path, title: mutation.title, types: mutation.types },
-          mutation.referenceCatalog),
+          { ...mutation.raw_field_texts, ...rawValues }, { file_path: mutation.file_path, title: mutation.title, types: mutation.types },
+          mutation.referenceCatalog, mutation.bodyLinks),
         _noop: true,
       } as PipelineResult & { _noop: boolean };
     }
@@ -940,10 +944,11 @@ function runMutation(
           node_id: mutation.node_id ?? '', file_path: mutation.file_path,
           validation, rendered_hash: renderedHash, edits_logged: 0, file_written: false,
           referenceDiagnostics: collectReferenceDiagnostics(db, mutation.node_id, finalFields, mutation.body,
-            { ...mutation.raw_field_texts, ...orphanRawValues }, { file_path: mutation.file_path, title: mutation.title, types: mutation.types }),
+            { ...mutation.raw_field_texts, ...rawValues }, { file_path: mutation.file_path, title: mutation.title, types: mutation.types }),
         };
       }
       if (shouldWriteFile) {
+        if (existingContent === null) assertVaultThere(db, vaultPath);
         if (mutation.expectedDiskContentHash === null) {
           // The check above saw no file, but an external writer (Obsidian) is not held by
           // the write lock and may create one before this publish. Create-if-absent keeps
@@ -1030,14 +1035,11 @@ function runMutation(
       for (const [fieldName, value] of Object.entries(finalFields)) {
         if (value === null || value === undefined) continue;
         const cols = classifyValue(value);
-        const rawText = validation.orphan_fields.includes(fieldName)
-          ? (finalRawFieldTexts[fieldName] ?? (mutation.raw_field_texts?.[fieldName] ?? null))
-          : null;
         insertField.run({
           node_id: nodeId,
           field_name: fieldName,
           ...cols,
-          value_raw_text: rawText,
+          value_raw_text: Object.hasOwn(rawValues, fieldName) ? rawValues[fieldName] : null,
           source: 'frontmatter',
         });
       }
@@ -1055,7 +1057,7 @@ function runMutation(
       );
       const referenceDiagnostics: ReferenceDiagnostic[] = [];
       if (policyVersion === 1) {
-        for (const rel of deriveReferenceContexts(finalFields, mutation.body, globalFields, orphanRawValues, false)) {
+        for (const rel of deriveReferenceContexts(finalFields, mutation.body, globalFields, rawValues, false, mutation.bodyLinks)) {
           const resolution = effects?.resolveReference?.({ rawTarget: rel.target, context: rel.referenceContext });
           const resolvedId = resolution
             ? resolution.status === 'resolved' ? resolution.targetId : null
@@ -1064,8 +1066,8 @@ function runMutation(
         }
       } else {
         const catalog = mutation.referenceCatalog?.() ?? buildReferenceCatalog(db);
-        const rawReferenceTexts = { ...mutation.raw_field_texts, ...orphanRawValues };
-        for (const rel of deriveReferenceContexts(finalFields, mutation.body, referenceDefinitions, rawReferenceTexts)) {
+        const rawReferenceTexts = { ...mutation.raw_field_texts, ...rawValues };
+        for (const rel of deriveReferenceContexts(finalFields, mutation.body, referenceDefinitions, rawReferenceTexts, true, mutation.bodyLinks)) {
           const request = { rawTarget: rel.target, context: rel.referenceContext };
           const resolution = resolveRelationship(catalog, request, policyVersion);
           insertRel.run(nodeId, rel.target, rel.rel_type, rel.context,

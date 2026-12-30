@@ -73,6 +73,16 @@ describe('reading a stored raw text beside its value', () => {
     expect(renderedRawText('[[A]] and [[B]]', 'A and B')).toBe('[[A]] and [[B]]');
   });
 
+  it('renders a text that reads as the value as that text, also when it is JSON (#1085)', () => {
+    expect(renderedRawText('[[2024]]', '2024')).toBe('[[2024]]');
+    expect(renderedRawText('[[2024]]', ['2024'])).toBe('[[2024]]');
+    expect(renderedRawText('[[2024]]', '[[2024]]')).toBe('[[2024]]');
+    expect(renderedRawText('["[[A]]"]', '["A"]')).toBe('["[[A]]"]');
+    // The raw text of a list stays one, a list of one year included.
+    expect(renderedRawText('["[[2024]]"]', ['2024'])).toEqual(['[[2024]]']);
+    expect(renderedRawText('["[[A]]"]', 'A')).toEqual(['[[A]]']);
+  });
+
   it('reads each link from its own text, so JSON escapes are not part of a target', () => {
     const written = { who: '[[Acme "West"|West]]', path: ['[[C:\\notes]]', 3] };
     expect(linksInWritten(written)).toEqual([{ target: 'Acme "West"', alias: 'West' }, { target: 'C:\\notes', alias: null }]);

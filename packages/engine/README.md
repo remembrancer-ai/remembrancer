@@ -1133,6 +1133,20 @@ optimization, undo cleanup, settings reconciliation, and CSV usage-report refres
 Use `vault-stats` for a cheap status snapshot and `vault-doctor` for deeper read-only
 integrity checks.
 
+### When the vault or a folder can't be read
+
+Engine ends a node only when its file is known to be gone. While a folder can't be read (its
+permissions changed, say), its nodes and their memories stay as they were, and `vault-doctor`
+names the folder under `vault_folders_not_readable`. Changes to the files in it are read once
+the folder can be read again, within 15 minutes.
+
+The same holds for a whole vault that isn't there, or that is empty while the database holds
+nodes, as when its disk isn't mounted. A running Engine keeps everything and writes no new
+file; one that is started stops with a message, and its service tries again until the vault is
+back. If you emptied the vault on purpose, put any file in it. A folder inside the vault that
+is a mount of its own is the exception: when that disk is away the folder looks empty, and its
+nodes end.
+
 ## Deployment
 
 A typical systemd unit from a monorepo checkout looks like this:

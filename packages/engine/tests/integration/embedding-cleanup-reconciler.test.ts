@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
@@ -39,6 +39,7 @@ describe('reconciler embedding cleanup', () => {
 
   beforeEach(() => {
     vaultPath = mkdtempSync(join(tmpdir(), 'vault-engine-test-'));
+    mkdirSync(join(vaultPath, '.obsidian')); // a wholly empty vault counts as away (vault-files.ts)
     db = openDb();
   });
 

@@ -69,7 +69,7 @@ describe('renderNode with a kept order', () => {
         ['zeta', 'due', 'alpha', 'owner'], ['due', 'owner']),
       referenceFields: new Set(),
       listReferenceFields: new Set(),
-      orphanRawValues: {},
+      rawValues: {},
       explicitNullFields: new Set(['due', 'owner']),
     });
     expect(content).toBe('---\ntypes:\nstatus: open\nzeta: 1\ndue:\nalpha: 2\nowner:\n---\n');

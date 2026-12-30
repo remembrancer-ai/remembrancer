@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
@@ -13,6 +13,7 @@ let lock: WriteLockManager;
 
 beforeEach(() => {
   vault = mkdtempSync(join(tmpdir(), 'refresh-wire-'));
+  mkdirSync(join(vault, '.obsidian')); // a wholly empty vault counts as away (vault-files.ts)
   db = new Database(':memory:');
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');

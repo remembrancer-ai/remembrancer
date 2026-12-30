@@ -13,6 +13,9 @@ import type { Node, Parent } from 'unist';
 import type { Text } from 'mdast';
 import type { WikiLink } from './types.js';
 
+/** How much of the text around a link is kept with it. */
+export const BODY_LINK_CONTEXT_LENGTH = 200;
+
 const WIKILINK_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
 
 /** AST node types to skip when extracting wiki-links. */
@@ -51,7 +54,7 @@ function collectTextNodes(
     const paragraphText = collectText(ctx);
     results.push({
       text: (node as Text).value,
-      paragraphText: paragraphText.slice(0, 200),
+      paragraphText: paragraphText.slice(0, BODY_LINK_CONTEXT_LENGTH),
     });
     return;
   }

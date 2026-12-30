@@ -13,7 +13,7 @@ function makeInput(overrides: Partial<RenderInput> & Record<string, unknown> = {
     fieldOrdering: [],
     referenceFields: new Set(),
     listReferenceFields: new Set(),
-    orphanRawValues: {},
+    rawValues: {},
     explicitNullFields: new Set(),
     ...overrides,
   };
@@ -153,7 +153,7 @@ describe('renderNode', () => {
     const result = renderNode(makeInput({
       fields: { project: 'Vault Engine' },
       fieldOrdering: ordering(['project', 'orphan']),
-      orphanRawValues: { project: '[[Vault Engine|VE]]' },
+      rawValues: { project: '[[Vault Engine|VE]]' },
     }));
 
     expect(result).toContain('[[Vault Engine|VE]]');

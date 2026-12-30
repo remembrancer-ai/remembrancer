@@ -11,6 +11,7 @@ import type Database from 'better-sqlite3';
 import { createFieldMap } from '../fields/field-map.js';
 import type { ValidationResult } from '../validation/types.js';
 import { reconstructValue, type FieldColumns } from './classify-value.js';
+import { isLinkField, rawTextInShape } from './written-texts.js';
 import { UNRENDERED_FIELDS } from '../fields/unrendered.js';
 
 /** A node's stored row for one field. */
@@ -111,7 +112,10 @@ export function fileFieldValues(
   const rawTexts = createFieldMap<string>();
   for (const [fieldName, coerced] of Object.entries(validation.coerced_state)) {
     fields[fieldName] = coerced.value;
-    if (rawFieldTexts && Object.hasOwn(rawFieldTexts, fieldName)) rawTexts[fieldName] = rawFieldTexts[fieldName];
+    if (!rawFieldTexts || !Object.hasOwn(rawFieldTexts, fieldName)) continue;
+    const raw = rawFieldTexts[fieldName];
+    const definition = validation.effective_fields.get(fieldName)?.global_field;
+    rawTexts[fieldName] = definition === undefined || isLinkField(definition) ? raw : rawTextInShape(coerced.value, raw) ?? raw;
   }
   // Every field an error names is rejected, except a merge conflict; a field already in
   // coerced_state (e.g. from conflict recovery) is not.

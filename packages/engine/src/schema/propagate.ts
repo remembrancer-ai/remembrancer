@@ -14,7 +14,9 @@ import type { FileContext } from '../validation/resolve-default.js';
 import { safeVaultPath } from '../pipeline/safe-path.js';
 import { assertMutationFilePresent, ContentHashMismatchError, executeMutation } from '../pipeline/execute.js';
 import { assertFileAsIndexed, fileIsAsIndexed, indexedContentHash } from '../pipeline/file-as-indexed.js';
-import { PipelineError } from '../pipeline/types.js';
+import { PipelineError, type ProposedMutation } from '../pipeline/types.js';
+import { storedBodyLinks } from '../pipeline/relationships.js';
+import { RunCatalogs } from '../pipeline/shared-catalogs.js';
 import { SchemaValidationError, groupValidationIssues, type PerNodeIssue, type ValidationGroup } from './errors.js';
 import type { WriteLockManager } from '../sync/write-lock.js';
 import type { SyncLogger } from '../sync/sync-logger.js';
@@ -142,6 +144,8 @@ function rerenderNodeThroughPipeline(
   writeLock: WriteLockManager,
   vaultPath: string,
   nodeId: string,
+  /** The run's: a write on its own would read every node in the vault for each of its links (#1073). */
+  catalogs: RunCatalogs,
   adoptionDefaults: Record<string, unknown>,
   syncLogger: SyncLogger | undefined,
   preLoaded?: LoadedNodeState,
@@ -175,7 +179,7 @@ function rerenderNodeThroughPipeline(
 
   const undoCtx = opts?.operation_id ? { operation_id: opts.operation_id } : undefined;
 
-  const result = executeMutation(db, writeLock, vaultPath, {
+  const mutation: ProposedMutation = {
     source: 'propagation',
     node_id: nodeId,
     file_path: state.file_path,
@@ -187,7 +191,19 @@ function rerenderNodeThroughPipeline(
     db_only: opts?.dbOnly === true,
     ...(opts?.touchedFields !== undefined ? { touchedFields: opts.touchedFields } : {}),
     ...(opts?.expectedDiskContentHash !== undefined ? { expectedDiskContentHash: opts.expectedDiskContentHash } : {}),
-  }, syncLogger, undoCtx, opts?.fsRollback);
+    bodyLinks: storedBodyLinks(db, nodeId),
+  };
+  const result = catalogs.write(nodeId, shared => {
+    try {
+      return executeMutation(db, writeLock, vaultPath, { ...mutation, ...shared }, syncLogger, undoCtx, opts?.fsRollback);
+    } catch (error) {
+      // Refused before anything was written, so the catalogs still hold the vault as it is. Thrown
+      // from here they would be built again, once for every value that doesn't fit.
+      if (error instanceof PipelineError && error.validation) return error;
+      throw error;
+    }
+  });
+  if (result instanceof PipelineError) throw result;
 
   return {
     node_id: result.node_id,
@@ -257,6 +273,7 @@ export function propagateSchemaChange(
   const mergeCache = new Map<string, ReturnType<typeof mergeFieldClaims>>();
   const insertLog = db.prepare('INSERT INTO edits_log (node_id, timestamp, event_type, details) VALUES (?, ?, ?, ?)');
 
+  const catalogs = new RunCatalogs(db);
   const perNodeIssues: PerNodeIssue[] = [];
   const fsUndos: Array<() => void> = [];
 
@@ -339,7 +356,7 @@ export function propagateSchemaChange(
       let pipelineResult: { node_id: string; file_path: string; file_written: boolean } | null = null;
       try {
         pipelineResult = rerenderNodeThroughPipeline(
-          db, writeLock, vaultPath, nodeId, adoptionDefaults, syncLogger, proposed,
+          db, writeLock, vaultPath, nodeId, catalogs, adoptionDefaults, syncLogger, proposed,
           {
             // The file's own text for a fixed value is replaced, never kept as typed (#501).
             ...(fixed.length > 0 ? { touchedFields: fixed } : {}),
@@ -470,11 +487,12 @@ export function rerenderNodesWithField(
 
   let rerendered = 0;
   const changedNodeIds: string[] = [];
+  const catalogs = new RunCatalogs(db);
   for (const nodeId of nodeIds) {
     // The field's stored values changed for every note at once, so a note that holds a save the
     // Engine has not read refuses the whole change rather than being left half renamed (#855).
     const pipelineResult = rerenderNodeThroughPipeline(
-      db, writeLock, vaultPath, nodeId, {}, syncLogger, undefined,
+      db, writeLock, vaultPath, nodeId, catalogs, {}, syncLogger, undefined,
       { fsRollback, touchedFields: [fieldName, ...previousNames], expectedDiskContentHash: indexedContentHash(db, nodeId) },
     );
     if (pipelineResult?.file_written) {

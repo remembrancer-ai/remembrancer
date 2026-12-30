@@ -205,7 +205,7 @@ function storeOwn(state: Pick<LoadedNodeState, 'currentFields' | 'rawFieldTexts'
     storeItems(state, fit.items, kept);
     return true;
   }
-  // A value that was there and doesn't fit stays as the file shows it: a type's field has no raw text to keep its links.
+  // A value that was there and doesn't fit stays as the file shows it: a type's link field has no raw text to keep its links.
   const name = kept.field.field;
   if (kept.claimed && own.some(isLink)) state.currentFields[name] = Array.isArray(state.currentFields[name]) ? own.map(item => item.written) : own[0]!.written;
   return false;
@@ -222,7 +222,7 @@ function typedTexts(vaultPath: string, state: LoadedNodeState, effectiveFields: 
 
 /**
  * A node with the fields' raw texts as its file shows them. The database keeps only the bare name of a link
- * in a type's own field, and which files show brackets there depends on more than the field.
+ * in a type's own link field, and which files show brackets there depends on more than the field.
  */
 function readNode(db: Database.Database, vaultPath: string, nodeId: string, fields: readonly string[], fieldsOf: (types: string[]) => EffectiveFieldSet): NodeBefore {
   const state = loadNodeState(db, nodeId)!;

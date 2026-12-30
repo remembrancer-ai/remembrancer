@@ -38,7 +38,7 @@ const typeField = (own: Partial<TypeField>, allowed: Partial<Record<Override, bo
   enum_values_override: null, enum_groups_override: null, ai_guessable_override: null, sort_order: 0,
   global_field: { field_type: 'enum', overrides_allowed: allowed, reference_target: null, list_item_type: null, enum_values: ['open', 'done'], required: false, default_value: null, ai_guessable: false }, ...own,
 });
-const task = { name: 'task', fields: [] } as unknown as TypeDetail;
+const task = { name: 'task', fields: [], orphan_field_names: [] } as unknown as TypeDetail;
 const claimsSent = (): unknown[] => vi.mocked(engine.run).mock.calls.filter(([name]) => name === 'update-schema').map(([, args]) => (args as { update_field_claims: unknown[] }).update_field_claims[0]);
 const nothingChanges = { propagation: { nodes_affected: 0, nodes_rerendered: 0, defaults_populated: 0, fields_orphaned: 0 } };
 
@@ -194,6 +194,26 @@ it('says which values don’t fit, and adds the field with what was picked for e
   await waitFor(() => expect(closed).toHaveBeenCalled());
   expect(sent).toEqual([expect.objectContaining({ name: 'task', add_field_claims: [{ field: 'status', sort_order: 0 }], value_fixes: [{ field: 'status', value: 'active', action: 'add_choice' }, { field: 'status', value: 'Started', action: 'change', to: 'active' }] })]);
   expect(screen.getByText('task has status now. Undo')).toBeTruthy();
+});
+
+it('says at once how many nodes have a value already, while the rest is checked (#1073)', async () => {
+  let answer: (found: object) => void = () => {};
+  vi.spyOn(engine, 'run').mockImplementation(async (name) => ({ data: (name === 'describe-global-field' ? status : await new Promise<object>((resolve) => { answer = resolve; })) as never, warnings: [] }));
+  const held = { ...task, orphan_field_names: [{ field: 'owner', count: 4 }, { field: 'status', count: 768 }] };
+  render(<ClaimField type={held} field="status" onClose={() => {}} />);
+  expect(await screen.findByText('768 nodes have a value in status already.')).toBeTruthy();
+  expect(screen.getByText('Checking what would change…')).toBeTruthy();
+  expect(button('Add field').disabled).toBe(true);
+  answer({ propagation: { ...nothingChanges.propagation, defaults_populated: 2 } });
+  expect(await screen.findByText('Those values become part of the type.')).toBeTruthy();
+  expect(screen.getByText('2 nodes get the default value.')).toBeTruthy();
+  expect(button('Add field').disabled).toBe(false);
+  cleanup();
+  render(<ClaimField type={task} field="status" onClose={() => {}} />);
+  await waitFor(() => expect(vi.mocked(engine.run).mock.calls.filter(([name]) => name === 'update-schema')).toHaveLength(2));
+  answer(nothingChanges);
+  expect(await screen.findByText('Every task gets this field, empty for now. No nodes change.')).toBeTruthy();
+  expect(screen.queryByText(/already/)).toBeNull();
 });
 
 it('links straight to the one node, and never offers a list or a blank as a choice', async () => {

@@ -9,6 +9,7 @@ import type { ReferenceCatalog, ReferenceRequest, Resolution } from '../resolver
 import type { LinkCanonicalizer } from '../resolver/file-link.js';
 import type { ResolutionLookup } from '../resolver/resolve.js';
 import type { FileField } from './kept-file-fields.js';
+import type { BodyLink } from './relationships.js';
 
 export type { FileContext } from '../validation/resolve-default.js';
 
@@ -79,6 +80,9 @@ export interface ProposedMutation {
    * in place of its queries, which read every node for a target that names no
    * path or title (#589). */
   targetLookup?: () => ResolutionLookup;
+  /** Internal: the links of a body this write leaves as it is, from the database, so the text is not
+   * read for them again (`storedBodyLinks`, #1073). Left out, the body is read. */
+  bodyLinks?: readonly BodyLink[];
   /** The caller runs `repairInboundLinks` itself once its outer transaction
    * has committed, instead of the pipeline repairing inline after a create or
    * rename (whose writes the caller's rollback could not undo correctly). */

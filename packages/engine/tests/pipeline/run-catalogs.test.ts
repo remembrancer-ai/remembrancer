@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setFlagsFromString } from 'node:v8';
@@ -136,6 +136,7 @@ describe("a write's undo step", () => {
     setFlagsFromString('--expose-gc');
     const gc = runInNewContext('gc') as () => void;
     const vaultPath = mkdtempSync(join(tmpdir(), 'vault-engine-undo-step-'));
+    mkdirSync(join(vaultPath, '.obsidian')); // a wholly empty vault counts as away (vault-files.ts)
     try {
       const undos: Array<() => void> = [];
       const file = join(vaultPath, 'Seeds.md');

@@ -1,8 +1,8 @@
 import { collectStoredReferenceDiagnostics, recheckInboundDiagnostics, type ReferenceDiagnostic } from '../pipeline/diagnostics.js';
 import { logReferenceDiagnostics } from '../resolver/diagnostics.js';
 import { createFieldMap } from '../fields/field-map.js';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import type Database from 'better-sqlite3';
 import { nanoid } from 'nanoid';
 import { parseMarkdown } from '../parser/parse.js';
@@ -10,7 +10,6 @@ import { extractBodyWikiLinks } from '../parser/wiki-links.js';
 import { extractRawFieldTexts } from '../parser/raw-field-texts.js';
 import type { WikiLink, YamlValue } from '../parser/types.js';
 import { sha256 } from './hash.js';
-import { shouldIgnore } from './ignore.js';
 import { ResolutionLookup, resolveTarget } from '../resolver/resolve.js';
 import { buildReferenceCatalog, resolveRelationship } from '../resolver/relationship-policy.js';
 import { readReferencePolicyVersion } from '../db/reference-policy-version.js';
@@ -21,6 +20,7 @@ import { refreshOnRename } from '../resolver/refresh.js';
 import { executeDeletion } from '../pipeline/delete.js';
 import { buildFtsRow } from '../search/fts-row.js';
 import { WriteLockManager } from '../sync/write-lock.js';
+import { readVaultFiles, unreadableFolderOf, unreadableFoldersLine, vaultAway } from '../sync/vault-files.js';
 import { collectNewPathHashes, pairRenames, type MissingNode } from '../sync/rename-pairing.js';
 import { explicitNullKeys, replaceExplicitNullFields } from '../fields/explicit-null.js';
 import { typeKey } from '../parser/type-key.js';
@@ -329,7 +329,7 @@ function doIndex(
       insertValue(fieldName, value, rawFieldTexts[fieldName] ?? null);
     } else if (Object.hasOwn(read.fields, fieldName)) {
       // Coerced as the watcher stores it; an unclaimed field as given.
-      insertValue(fieldName, read.fields[fieldName], rawFieldTexts[fieldName] ?? null);
+      insertValue(fieldName, read.fields[fieldName], read.rawTexts[fieldName] ?? null);
     }
   }
   if (read !== null) {
@@ -489,38 +489,6 @@ function bindPendingLinks(db: Database.Database, stmts: Statements, links: Pendi
   }
 }
 
-// ── Walk directory ─────────────────────────────────────────────────
-
-function walkDir(dir: string, vaultPath: string): string[] {
-  const results: string[] = [];
-
-  function walk(current: string): void {
-    let entries;
-    try {
-      entries = readdirSync(current, { withFileTypes: true });
-    } catch {
-      // Unreadable directory — skip
-      return;
-    }
-
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
-        walk(join(current, entry.name));
-      } else if (entry.isFile()) {
-        const absPath = join(current, entry.name);
-        const relPath = relative(vaultPath, absPath);
-        if (!shouldIgnore(relPath)) {
-          results.push(relPath);
-        }
-      }
-    }
-  }
-
-  walk(dir);
-  return results;
-}
-
 // ── Public API ─────────────────────────────────────────────────────
 
 export interface IndexStats {
@@ -529,6 +497,8 @@ export interface IndexStats {
   deleted: number;
   renamed: number;
   errors: number;
+  /** Nodes whose file could not be looked for, because its folder or the vault could not be read. */
+  kept: number;
 }
 
 export interface IndexerOptions {
@@ -565,11 +535,13 @@ type FullIndexFileResult =
  */
 export function fullIndex(vaultPath: string, db: Database.Database, options?: IndexerOptions): IndexStats {
   const stmts = prepareStatements(db);
-  const stats: IndexStats = { indexed: 0, skipped: 0, deleted: 0, renamed: 0, errors: 0 };
+  const stats: IndexStats = { indexed: 0, skipped: 0, deleted: 0, renamed: 0, errors: 0, kept: 0 };
   const lockManager = new WriteLockManager();
 
   // 1. Walk vault
-  const diskFiles = new Set(walkDir(vaultPath, vaultPath));
+  const { files: diskFiles, unreadable } = readVaultFiles(vaultPath);
+  // A vault that isn't there, or a folder that can't be read, says nothing about its nodes (#1085).
+  const away = vaultAway(db, vaultPath);
 
   // 2. Detect deletions — but first pair missing nodes with brand-new disk
   // paths by content hash: a file renamed while the engine was down must keep
@@ -577,7 +549,11 @@ export function fullIndex(vaultPath: string, db: Database.Database, options?: In
   // on it), not be deleted and re-created.
   const dbNodes = stmts.allFilePaths.all() as MissingNode[];
   const dbPaths = new Set(dbNodes.map(n => n.file_path));
-  const missing = dbNodes.filter(n => !diskFiles.has(n.file_path));
+  const absent = dbNodes.filter(n => !diskFiles.has(n.file_path));
+  const missing = away !== null ? [] : absent.filter(n => unreadableFolderOf(n.file_path, unreadable) === null);
+  stats.kept = absent.length - missing.length;
+  if (away !== null) console.error(`[indexer] ${away}. Its nodes are kept as they are.`);
+  else if (unreadable.length > 0) console.error(`[indexer] ${unreadableFoldersLine(unreadable, stats.kept)}`);
 
   const renamedByPath = missing.length > 0
     ? pairRenames(missing, collectNewPathHashes(vaultPath, diskFiles, dbPaths))

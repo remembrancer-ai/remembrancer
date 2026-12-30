@@ -49,7 +49,7 @@ export function renderNode(input: RenderInput): string {
     fieldOrdering,
     referenceFields,
     listReferenceFields,
-    orphanRawValues,
+    rawValues,
     explicitNullFields,
     keptFields,
   } = input;
@@ -93,10 +93,10 @@ export function renderNode(input: RenderInput): string {
       continue;
     }
 
-    if (category === 'orphan' && Object.hasOwn(orphanRawValues, field)) {
-      // Orphan with raw text — use verbatim for wiki-link preservation
+    if (Object.hasOwn(rawValues, field)) {
+      // Written from its text, so that its links stay as they were written (written-texts.ts)
       // A list's or a map's raw text is JSON; a map's is read as one only beside a map value (#667).
-      fm[field] = renderedRawText(orphanRawValues[field], value);
+      fm[field] = renderedRawText(rawValues[field], value);
     } else if (referenceFields.has(field)) {
       fm[field] = wrapRef(value);
     } else if (listReferenceFields.has(field)) {

@@ -31,7 +31,7 @@ function input(overrides: Partial<RenderInput> = {}): RenderInput {
     fieldOrdering: [{ field: 'status', category: 'orphan' }],
     referenceFields: new Set(),
     listReferenceFields: new Set(),
-    orphanRawValues: {},
+    rawValues: {},
     explicitNullFields: new Set(),
     ...overrides,
   };
