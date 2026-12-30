@@ -188,8 +188,8 @@ describe('a vault that isn\'t there', () => {
     inside.close();
   });
 
-  it('keeps the Engine from starting, and says what to do', () => {
-    const dbPath = join(base, 'engine.db');
+  it.each([['beside it', 'engine.db'], ['inside it, as an install has it', 'vault/.vault-engine/vault.db']])('keeps the Engine from starting, and says what to do, with the database %s', (_, database) => {
+    const dbPath = join(base, database);
     const start = () => spawnSync(process.execPath, ['--import', 'tsx', resolve('src/index.ts'), dbPath, '--normalize'], {
       cwd: process.cwd(), env: { ...process.env, VAULT_PATH: vault, DOTENV_CONFIG_QUIET: 'true' }, encoding: 'utf8', timeout: 120_000,
     });
@@ -199,8 +199,8 @@ describe('a vault that isn\'t there', () => {
 
     const refused = start();
     expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain(`The vault folder ${vault} can't be read`);
-    expect(refused.stderr).toContain('mount it');
+    expect(refused.stderr).toContain(`The vault folder ${vault} isn't there`);
+    expect(refused.stderr).toContain('connect it');
     expect(existsSync(vault)).toBe(false);
 
     bringBack();
@@ -236,6 +236,22 @@ describe('the watcher', () => {
     await until(() => logged().includes('kept'));
     expect(nodes()).toEqual(before);
     expect(liveMemories()).toBe(4);
+  }, 15_000);
+
+  it.skipIf(READS_EVERYTHING)('starts while a folder can\'t be read, says so once, and still sees the others', async () => {
+    await watcher!.close();
+    chmodSync(join(vault, 'Notes', 'Old'), 0);
+    try {
+      watcher = startWatcher(vault, db, new IndexMutex(), new WriteLockManager(), undefined, undefined, undefined, { debounceMs: 20, maxWaitMs: 50, renameGraceMs: 100 });
+      await watcher.waitUntilReady();
+      writeFileSync(join(vault, 'Notes', 'New.md'), 'Typed now\n');
+      await until(() => paths().includes('Notes/New.md'));
+      expect(paths()).toEqual([...FILES, 'Notes/New.md'].sort());
+      expect(logged().match(/\[watcher\] Changes here are read by the sweep/g)).toHaveLength(1);
+      expect(logged()).toContain(join(vault, 'Notes', 'Old'));
+    } finally {
+      chmodSync(join(vault, 'Notes', 'Old'), 0o755);
+    }
   }, 15_000);
 
   it('still ends the nodes of files that are gone, one or a whole folder', async () => {

@@ -1143,9 +1143,15 @@ the folder can be read again, within 15 minutes.
 The same holds for a whole vault that isn't there, or that is empty while the database holds
 nodes, as when its disk isn't mounted. A running Engine keeps everything and writes no new
 file; one that is started stops with a message, and its service tries again until the vault is
-back. If you emptied the vault on purpose, put any file in it. A folder inside the vault that
-is a mount of its own is the exception: when that disk is away the folder looks empty, and its
-nodes end.
+back. If you emptied the vault on purpose, put any file in it.
+
+Two cases can't be told apart from an ordinary one:
+
+- **A folder inside the vault that is a mount of its own.** When its disk is away and leaves an
+  empty folder, its nodes end.
+- **A vault that is itself a mount, with its database inside it.** An empty mount point looks
+  like a new vault, so a started Engine makes one there. Nothing in the real vault is lost:
+  connect the disk and start Engine again.
 
 ## Deployment
 

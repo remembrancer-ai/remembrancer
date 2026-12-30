@@ -104,6 +104,14 @@ if (!vaultPath) {
   process.exit(1);
 }
 
+// A vault folder that isn't there, moved or on a disk that isn't connected (#1085). Its database is
+// usually inside it, so opening one would make a new, empty vault in its place.
+if (!existsSync(vaultPath)) {
+  console.error(`The vault folder ${vaultPath} isn't there. Engine doesn't start, so that it makes no new vault in its place. `
+    + 'If its disk isn\'t connected, connect it. If the folder has moved, move it back or set VAULT_PATH to where it is now.');
+  process.exit(1);
+}
+
 const attachmentDir = resolveAttachmentDir(vaultPath, process.env.VAULT_ATTACHMENT_DIR);
 
 const dbPath = args.dbPath ?? process.env.DB_PATH ?? resolve(vaultPath, '.vault-engine', 'vault.db');

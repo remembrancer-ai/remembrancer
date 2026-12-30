@@ -460,6 +460,16 @@ export function startWatcher(
     watcher.once('ready', () => resolveReady());
   });
 
+  // An error nobody listens for ends the process (#1085), and a folder the watcher may not open
+  // gives one at every start. The sweep reads what isn't watched.
+  const unwatched = new Set<string>();
+  watcher.on('error', (err: unknown) => {
+    const reason = err instanceof Error ? err.message : String(err);
+    if (unwatched.has(reason)) return;
+    unwatched.add(reason);
+    console.error(`[watcher] Changes here are read by the sweep instead, within 15 minutes, once they can be: ${reason}`);
+  });
+
   watcher.on('add', (filePath: string) => {
     const relPath = relative(vaultPath, filePath);
     if (shouldIgnore(relPath)) return;
