@@ -4,10 +4,12 @@
  * Each editor: ({ initial, field, schema?, onSubmit, onCancel })
  * where onSubmit(raw: unknown) / onCancel().
  *
- * cellEditorFor(widget) dispatches to the correct editor component.
+ * editorForField(field) dispatches to the correct editor component, by the field's widget and, for a
+ * list of choices, by its choices.
  */
 export { TextCellEditor } from "./TextCellEditor.js";
 export { EnumCellEditor } from "./EnumCellEditor.js";
+export { ChoicesCellEditor } from "./ChoicesCellEditor.js";
 export { DateCellEditor } from "./DateCellEditor.js";
 export { BoolCellEditor } from "./BoolCellEditor.js";
 export { ReferenceCellEditor } from "./ReferenceCellEditor.js";
@@ -18,10 +20,11 @@ export type { CellEditorProps } from "./types.js";
 
 import { TextCellEditor } from "./TextCellEditor.js";
 import { EnumCellEditor } from "./EnumCellEditor.js";
+import { ChoicesCellEditor } from "./ChoicesCellEditor.js";
 import { DateCellEditor } from "./DateCellEditor.js";
 import { BoolCellEditor } from "./BoolCellEditor.js";
 import { ReferenceCellEditor } from "./ReferenceCellEditor.js";
-import type { WidgetValue } from "@vault/query-core";
+import { widgetForField, type SchemaField, type WidgetValue } from "@vault/query-core";
 import type { CellEditorProps } from "./types.js";
 import type { ComponentType } from "react";
 
@@ -45,4 +48,10 @@ export function cellEditorFor(widget: WidgetValue | string): ComponentType<CellE
     default:
       return TextCellEditor;
   }
+}
+
+/** The editor for a field's value. A list of choices with none to offer is typed, as other lists are. */
+export function editorForField(field: SchemaField): ComponentType<CellEditorProps> {
+  if (field.type === "list" && field.list_item_type === "enum" && field.enum_values?.length) return ChoicesCellEditor;
+  return cellEditorFor(widgetForField(field));
 }

@@ -249,10 +249,13 @@ describe("Tab across the boundary", () => {
     // The draft's Tab stages instead of committing; that distinction comes from the
     // draft API (stageEdit), not from TextCellEditor, so real rows keep committing.
     const edit = makeEdit({ editing: { id: "n1", field: "note" } });
-    renderTable(edit, makeDraft());
+    // No cell of the draft is open: its box would take the focus as it is drawn, and this one would be left.
+    const draft = makeDraft({ draft: { title: "", fields: {}, editing: null, error: null, pending: null, busy: false } });
+    renderTable(edit, draft);
     const input = document.querySelector(realRowSel('td[data-field="note"] .cell-input'))!;
+    fireEvent.change(input, { target: { value: "hi there" } });
     fireEvent.keyDown(input, { key: "Tab" });
-    expect(edit.submitEdit).toHaveBeenCalledWith(ROW, "note", "hi", undefined);  // Tab carries no Enter intent
+    expect(edit.submitEdit).toHaveBeenCalledWith(ROW, "note", "hi there", undefined);  // Tab carries no Enter intent
   });
 
 

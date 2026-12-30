@@ -104,6 +104,34 @@ describe("decideUpdate", () => {
     expect((d as Extract<typeof d, { decision: "inline-error" }>).error.field).toBe("status");
   });
 
+  it.each([
+    [["Actor", "Drummer"], "“Drummer” isn't one of the choices: Musician, Author, Actor."],
+    [["Poet", "actor", "Drummer"], "“Poet”, “Drummer” aren't among the choices: Musician, Author, Actor."],
+  ])("names the values of a list that are no choice, and the choices (#1077): %j", (provided, message) => {
+    // Engine says "1 list element(s) failed coercion". It takes a choice in any case, so "actor" is one.
+    const d = decideUpdate("role", dry(
+      { coerced_state: {}, fixable: [] },
+      [{ code: "ENUM_MISMATCH", message: "1 list element(s) failed coercion", severity: "error", field: "role", details: { provided, allowed_values: ["Musician", "Author", "Actor"], closest_match: null } }],
+    ));
+    expect(d).toMatchObject({ decision: "inline-error", reasons: [message], error: { code: "ENUM_MISMATCH", message, field: "role" } });
+  });
+
+  it.each([
+    [["Drummer"], "“Drummer” isn't a value this field takes."],
+    [["x", "y"], "“x”, “y” aren't values this field takes."],
+  ])("names the values of a list that don't fit the field itself: %j", (values, message) => {
+    const d = decideUpdate("role", dry({ coerced_state: {}, fixable: [] }, [{
+      code: "LIST_ITEM_COERCION_FAILED", message: `${values.length} list element(s) failed coercion`, severity: "error", field: "role",
+      details: { element_errors: values.map((value, index) => ({ index, value, reason: "no" })) },
+    }]));
+    expect(d).toMatchObject({ decision: "inline-error", reasons: [message] });
+  });
+
+  it("shows a list it read another way with its items apart", () => {
+    const d = decideUpdate("role", dry({ coerced_state: { role: { field: "role", value: ["Actor", "Author"], original: ["Actor", "author"], source: "provided", changed: true, coercion_code: "LIST_ELEMENT_COERCION" } } as never }));
+    expect(d).toEqual({ decision: "promote", reasons: ["Interpreted your input as “Actor, Author”."] });
+  });
+
   it("inline-errors on a fixable entry for the edited field with no explicit error warning", () => {
     const d = decideUpdate("status", dry({
       coerced_state: {},

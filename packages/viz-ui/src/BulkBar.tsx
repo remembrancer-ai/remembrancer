@@ -5,7 +5,7 @@
  *  - selection count + Clear
  *  - op pickers (Set field… / Add type… / Remove type…)
  *  - field menu (picking === "field") → calls setPlanField
- *  - value editor (picking === "value") → cellEditorFor(widgetForField)
+ *  - value editor (picking === "value") → editorForField
  *  - type input (picking === "addType" | "removeType") → calls setPlanType
  *  - link pickers (#285): list-of-references field menu (picking === "linkField"), then a
  *    typeahead for an existing note (picking === "linkTarget") → setLinkField / setLinkTarget
@@ -20,7 +20,8 @@ import { isLinkPlan, type VizBulkAPI } from "./use-viz-bulk.js";
 import { ReferenceAutocomplete } from "./ReferenceAutocomplete.js";
 import type { Schema, SchemaField } from "@vault/query-core";
 import { isReferenceListField, widgetForField } from "@vault/query-core";
-import { cellEditorFor } from "./cell-editors/index.js";
+import { editorForField } from "./cell-editors/index.js";
+import { fieldText } from "./viz-state.js";
 
 export interface BulkBarProps {
   bulk: VizBulkAPI;
@@ -47,7 +48,7 @@ function planLabel(plan: VizBulkAPI["plan"]): string | null {
     return plan.kind === "addLink" ? `${plan.field} + ${title}` : `${plan.field} − ${title}`;
   }
   if (plan.kind === "setField") {
-    const val = plan.value === "" || plan.value == null ? "—" : String(plan.value);
+    const val = fieldText(plan.value) || "—";
     return `${plan.field} → ${val}`;
   }
   return plan.kind === "addType" ? `+ type ${plan.type}` : `− type ${plan.type}`;
@@ -284,7 +285,7 @@ export function BulkBar({ bulk, schema }: BulkBarProps) {
       {isPickingValue && fieldForValue && (
         <span className="bulk-value-slot">
           {(() => {
-            const Editor = cellEditorFor(widgetForField(fieldForValue));
+            const Editor = editorForField(fieldForValue);
             return (
               <Editor
                 initial={plan?.kind === "setField" ? plan.value : null}

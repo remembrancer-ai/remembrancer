@@ -48,7 +48,7 @@ export { enterList, moveByKey, tickByKey, useArrowKeys, VIEW_LISTS, type Lists }
 
 // -- cell editors --
 export type { CellEditorProps, ReferenceListCellEditorProps } from './cell-editors/index.js';
-export { TextCellEditor, EnumCellEditor, DateCellEditor, BoolCellEditor, ReferenceCellEditor, ReferenceListCellEditor, cellEditorFor } from './cell-editors/index.js';
+export { TextCellEditor, EnumCellEditor, ChoicesCellEditor, DateCellEditor, BoolCellEditor, ReferenceCellEditor, ReferenceListCellEditor, cellEditorFor, editorForField } from './cell-editors/index.js';
 
 // -- components --
 export type { IconName } from './icon.js';

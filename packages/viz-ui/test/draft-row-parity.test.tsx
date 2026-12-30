@@ -197,6 +197,9 @@ describe("blocked strip — an error on a field with no column", () => {
     expect(strip.querySelector('[data-field="context"] .cell-input, [data-field="context"] button')).not.toBeNull();
   });
 
+  /** The strip's editor for `context`, a list of choices: "work", then "personal". */
+  const stripChoices = () => document.querySelector('.draft-blocked-row [data-field="context"] [role="listbox"]')!;
+
   it("supplying the blocked field retries the create — the strip is not a dead end", () => {
     // The strip only exists because a create was REJECTED over this field. Staging
     // the value and stopping would clear the error, drop the strip, and leave a row
@@ -205,11 +208,10 @@ describe("blocked strip — an error on a field with no column", () => {
     // (the SET_FIELD dispatch has not flushed when the create snapshots fields).
     const draft = blocked("context");          // editing === error.field -> editor branch renders
     renderTable(draft);
-    const input = document.querySelector('.draft-blocked-row [data-field="context"] .cell-input') as HTMLInputElement;
-    expect(input).not.toBeNull();
-    fireEvent.change(input, { target: { value: "work" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(draft.commitWithField).toHaveBeenCalledWith("context", "work");
+    const choices = stripChoices();
+    fireEvent.keyDown(choices, { key: " " });
+    fireEvent.keyDown(choices, { key: "Enter" });
+    expect(draft.commitWithField).toHaveBeenCalledWith("context", ["work"]);
     expect(draft.commit).not.toHaveBeenCalled();
     expect(draft.commitWithTitle).not.toHaveBeenCalled();
   });
@@ -220,17 +222,15 @@ describe("blocked strip — an error on a field with no column", () => {
     // purpose: unblock the create the user already asked for.
     const draft = blocked("context");
     renderTable(draft);
-    const input = document.querySelector('.draft-blocked-row [data-field="context"] .cell-input') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "work" } });
-    fireEvent.blur(input);
-    expect(draft.commitWithField).toHaveBeenCalledWith("context", "work");
+    fireEvent.mouseDown(stripChoices().querySelector('[role="option"]')!);
+    fireEvent.pointerDown(document.body);
+    expect(draft.commitWithField).toHaveBeenCalledWith("context", ["work"]);
   });
 
   it("wires the strip's editor Escape/cancel to exitEdit, never to discarding the whole draft", () => {
     const draft = blocked("context");
     renderTable(draft);
-    const input = document.querySelector('.draft-blocked-row [data-field="context"] .cell-input') as HTMLInputElement;
-    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(stripChoices(), { key: "Escape" });
     expect(draft.exitEdit).toHaveBeenCalled();
     expect(draft.cancel).not.toHaveBeenCalled();
     expect(draft.setField).not.toHaveBeenCalled();

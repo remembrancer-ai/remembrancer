@@ -41,6 +41,12 @@ when one goes away. A table's cells hold the focus themselves: Enter does what a
 on a name opens the node, Ctrl or ⌘ with Enter opens the node from any cell, and Space selects the row. An open editor
 keeps its own keys (`data-editing`). A host with lists of its own passes their selectors to `moveByKey`.
 
+`editorForField` picks a field's editor. A list of choices gets a menu to tick them in (#1077, `ChoicesCellEditor`):
+the choices the node's types have, and any value the list holds that is none of them. A list of words or numbers is
+edited as one line, its items with commas between, and always saved as its items (`cell-editors/list-text.ts`).
+Leaving either with nothing changed saves nothing, in a table, on a node's page and in the bar for several rows alike;
+a new row's cells hand over what they hold.
+
 A table has one sort (`tableSortOf`), shown by both the header arrow and the toolbar's
 Sort, and saved with the view. Clicking the Name header or picking a toolbar order sets
 `query.sort_by` / `sort_order`, so the Engine orders every row. Clicking any other column

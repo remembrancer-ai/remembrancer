@@ -11,7 +11,7 @@ import type { VizBulkAPI } from './use-viz-bulk.js';
 import type { Schema, SchemaField } from "@vault/query-core";
 import { isReferenceListField, widgetForField } from "@vault/query-core";
 import { TITLE_FIELD, LINK_COUNT_HINT, LINK_COUNT_KINDS } from "@vault/query-core";
-import { cellEditorFor, ReferenceListCellEditor } from './cell-editors/index.js';
+import { cellEditorFor, editorForField, ReferenceListCellEditor } from './cell-editors/index.js';
 import { PromotePill, CellErrorMsg, StaleReloadBar } from './CellConfirm.js';
 import { DRAFT_ROW_ID, draftRowFor, useDraftEditAdapter } from './use-draft-edit-adapter.js';
 import type { VizDraftAPI } from './use-viz-draft.js';
@@ -546,8 +546,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
         </>
       );
     } else if (isEditingThisCell && schemaField && !locked) {
-      const widget = widgetForField(schemaField);
-      const Editor = cellEditorFor(widget);
+      const Editor = editorForField(schemaField);
       content = (
         <>
           <Editor
@@ -919,7 +918,7 @@ export function VizTable({ rows, displayFields, groupField, onOpenPreview, refFi
                       {blockedField.field && (
                         draft!.draft?.editing === blockedField.err.field ? (
                           (() => {
-                            const Editor = cellEditorFor(widgetForField(blockedField.field));
+                            const Editor = editorForField(blockedField.field);
                             return (
                               <Editor
                                 initial={draft!.draft?.fields[blockedField.err.field]}

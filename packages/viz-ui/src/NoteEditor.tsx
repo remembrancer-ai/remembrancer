@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VaultMarkdown } from '@vault/chat-ui/markdown';
-import { isReferenceField, isReferenceListField, widgetForField } from '@vault/query-core';
+import { isReferenceField, isReferenceListField } from '@vault/query-core';
 import type { CurrentNode, RefCandidate, Schema, SchemaField, UpdateCommitData } from '@vault/query-core';
 import { useVizClient } from './viz-client-context.js';
 import { useVizCellEdit, type CommitReceipt } from './use-viz-cell-edit.js';
-import { cellEditorFor, ReferenceListCellEditor } from './cell-editors/index.js';
+import { editorForField, ReferenceListCellEditor } from './cell-editors/index.js';
 import { CellErrorMsg, PromotePill, StaleReloadBar } from './CellConfirm.js';
 import { RefValue } from './RefValue.js';
 import { Icon } from './icon.js';
@@ -54,13 +54,19 @@ export function plainFields(fields: Record<string, unknown>): Record<string, unk
   ]));
 }
 
-/** The fields the note's kinds claim, first kind first, then every other field it holds as text. */
+/** The fields the note's types have, first type first, then every other field it holds as text. A field
+ *  several of them have takes the choices of each, as Engine accepts them. */
 export function editorFields(types: readonly string[], schemas: ReadonlyMap<string, Schema>, held: readonly string[]): SchemaField[] {
   const out: SchemaField[] = [];
   const seen = new Set<string>();
   for (const type of types) {
     for (const field of schemas.get(type)?.fields ?? []) {
-      if (seen.has(field.name)) continue;
+      if (seen.has(field.name)) {
+        const at = out.findIndex((other) => other.name === field.name);
+        const more = field.enum_values?.filter((choice) => out[at]!.enum_values?.includes(choice) === false) ?? [];
+        if (more.length > 0) out[at] = { ...out[at]!, enum_values: [...out[at]!.enum_values!, ...more] };
+        continue;
+      }
       seen.add(field.name);
       out.push(field);
     }
@@ -118,7 +124,7 @@ export function NoteFields({ node, fields, values, offers = {}, onCommitted, onR
         />
       );
     } else if (editing) {
-      const Editor = cellEditorFor(widgetForField(field));
+      const Editor = editorForField(field);
       content = (
         <Editor
           initial={raw}

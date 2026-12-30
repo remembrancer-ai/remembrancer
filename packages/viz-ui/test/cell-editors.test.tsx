@@ -96,6 +96,63 @@ function makeBoolField(): SchemaField {
 
 // ── TextCellEditor ────────────────────────────────────────────────────────────
 
+describe("TextCellEditor — a list (#1077)", () => {
+  const listField = makeTextField({ name: "topics", type: "list", list_item_type: "string" });
+  const edit = (initial: unknown, { field = listField, onStage }: { field?: SchemaField; onStage?: (raw: unknown) => void } = {}) => {
+    const onSubmit = vi.fn();
+    const onCancel = vi.fn();
+    render(<TextCellEditor initial={initial} field={field} onSubmit={onSubmit} onCancel={onCancel} onStage={onStage} />);
+    const input = screen.getByRole("textbox") as HTMLInputElement;
+    return { input, onSubmit, onCancel, enter: (text: string) => { fireEvent.change(input, { target: { value: text } }); fireEvent.keyDown(input, { key: "Enter" }); } };
+  };
+
+  it("clicked into and left again, it saves nothing", () => {
+    const { input, onSubmit, onCancel } = edit(["garden", "tools"]);
+    expect(input.value).toBe("garden, tools");
+    fireEvent.blur(input);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends its items, not the text they are shown as", () => {
+    const { enter, onSubmit } = edit(["garden", "tools"]);
+    enter("garden, tools,seeds,");
+    expect(onSubmit).toHaveBeenCalledWith(["garden", "tools", "seeds"], { via: "enter" });
+  });
+
+  it("sends the items for an unchanged text too, where Enter says so", () => {
+    const { enter, onSubmit } = edit(["garden", "tools"]);
+    enter("garden, tools");
+    expect(onSubmit).toHaveBeenCalledWith(["garden", "tools"], { via: "enter" });
+  });
+
+  it("keeps an item with a comma of its own in one piece, and numbers as numbers", () => {
+    const { enter, onSubmit } = edit(["beans, dried", "beans", 3]);
+    enter("beans, beans, dried, 3, 4");
+    expect(onSubmit).toHaveBeenCalledWith(["beans", "beans, dried", 3, "4"], { via: "enter" });
+  });
+
+  it("emptied, it clears the field as an emptied text does", () => {
+    const { enter, onSubmit } = edit(["garden"]);
+    enter(" , ");
+    expect(onSubmit).toHaveBeenCalledWith("", { via: "enter" });
+  });
+
+  it("keeps the items of a leftover field, which is edited as text", () => {
+    const { enter, onSubmit } = edit(["garden", "tools"], { field: makeTextField({ name: "old_topics" }) });
+    enter("garden, seeds");
+    expect(onSubmit).toHaveBeenCalledWith(["garden", "seeds"], { via: "enter" });
+  });
+
+  it("stages its items in a new row, by Tab", () => {
+    const onStage = vi.fn();
+    const { input } = edit(undefined, { onStage });
+    fireEvent.change(input, { target: { value: "garden, tools" } });
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(onStage).toHaveBeenCalledWith(["garden", "tools"]);
+  });
+});
+
 describe("TextCellEditor", () => {
   it("renders an input with the initial value", () => {
     const onSubmit = vi.fn();
@@ -158,8 +215,9 @@ describe("TextCellEditor", () => {
       />,
     );
     const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "world two" } });
     fireEvent.keyDown(input, { key: "Tab" });
-    expect(onSubmit).toHaveBeenCalledWith("world");
+    expect(onSubmit).toHaveBeenCalledWith("world two");
   });
 
   it("calls onSubmit on blur", () => {
@@ -174,8 +232,19 @@ describe("TextCellEditor", () => {
       />,
     );
     const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "blur-value" } });
     fireEvent.blur(input);
-    expect(onSubmit).toHaveBeenCalledWith("blur-val");
+    expect(onSubmit).toHaveBeenCalledWith("blur-value");
+  });
+
+  it.each(["Tab", "blur"])("left by %s with nothing changed, it saves nothing (#1077)", (how) => {
+    const onSubmit = vi.fn();
+    const onCancel = vi.fn();
+    render(<TextCellEditor initial="same" field={makeTextField()} onSubmit={onSubmit} onCancel={onCancel} />);
+    const input = screen.getByRole("textbox");
+    if (how === "Tab") fireEvent.keyDown(input, { key: "Tab" }); else fireEvent.blur(input);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it("submits updated value after typing", () => {

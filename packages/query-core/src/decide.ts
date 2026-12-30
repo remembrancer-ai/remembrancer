@@ -36,6 +36,27 @@ function errorField(env: Extract<Envelope<unknown>, { ok: false }>): string | un
   return wf?.field;
 }
 
+/**
+ * Why a list was refused, in words. Engine's message only counts the values that don't fit; its details
+ * name them: each with its reason, or, against a type's own choices, the whole list and the choices.
+ * Null for any other refusal.
+ */
+function listRefusal(details: unknown): string | null {
+  const { provided, allowed_values: allowed, element_errors: refused } =
+    (details ?? {}) as { provided?: unknown; allowed_values?: unknown; element_errors?: unknown };
+  const quoted = (values: readonly unknown[]): string => values.map(value => `“${String(value)}”`).join(", ");
+  if (Array.isArray(refused) && refused.length > 0) {
+    return `${quoted(refused.map(one => (one as { value?: unknown }).value))} ${refused.length === 1 ? "isn't a value" : "aren't values"} this field takes.`;
+  }
+  if (!Array.isArray(provided) || !Array.isArray(allowed)) return null;
+  const same = (value: unknown): string => String(value).trim().toLowerCase();
+  const wrong = provided.filter(value => !allowed.some(choice => same(choice) === same(value)));
+  if (wrong.length === 0) return null;
+  return `${quoted(wrong)} ${wrong.length === 1 ? "isn't one of the choices" : "aren't among the choices"}: ${allowed.join(", ")}.`;
+}
+
+const shown = (value: unknown): string => (Array.isArray(value) ? value.map(String).join(", ") : String(value));
+
 export function decideUpdate(editedField: string, env: Envelope<UpdateDryRunData>): Decision {
   // ---- Hard failures (ok:false) ----------------------------------------
   if (!env.ok) {
@@ -60,10 +81,11 @@ export function decideUpdate(editedField: string, env: Envelope<UpdateDryRunData
   // editor open so the user can correct it, rather than a confirm pill.
   const editError = env.warnings.find(w => w.severity === "error" && w.field === editedField);
   if (editError) {
+    const message = listRefusal(editError.details) ?? editError.message;
     return {
       decision: "inline-error",
-      reasons: [editError.message],
-      error: { code: editError.code, message: editError.message, field: editedField },
+      reasons: [message],
+      error: { code: editError.code, message, field: editedField },
     };
   }
   const editFixable = pv.fixable.find(f => f.field === editedField);
@@ -85,7 +107,7 @@ export function decideUpdate(editedField: string, env: Envelope<UpdateDryRunData
     if (st.source === "defaulted") reasons.push("A default value would be applied.");
     // Only a surprising coercion (result differs from the raw input) is notable.
     if (st.coercion_code && String(st.value) !== String(st.original ?? "")) {
-      reasons.push(`Interpreted your input as “${String(st.value)}”.`);
+      reasons.push(`Interpreted your input as “${shown(st.value)}”.`);
     }
   }
   // Only orphans the edit itself introduced (the edited field isn't claimed by
