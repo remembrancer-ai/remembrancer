@@ -5,7 +5,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { ok, fail } from './errors.js';
-import { getGlobalField, updateGlobalField, nodesWithoutValue, TypeChangeRequiresDiscardError, definitionToWire } from '../../global-fields/crud.js';
+import { changesFieldType, getGlobalField, updateGlobalField, nodesWithoutValue, TypeChangeRequiresDiscardError, definitionToWire } from '../../global-fields/crud.js';
 import { JOIN_LISTS } from '../../global-fields/list-to-single.js';
 import { withGlobalFieldTransaction } from '../../global-fields/transaction.js';
 import { renderFieldsFile, renderSchemaFile } from '../../schema/render.js';
@@ -26,7 +26,7 @@ const fieldTypeEnum = z.enum(['string', 'number', 'date', 'boolean', 'reference'
 export function registerUpdateGlobalField(server: McpServer, db: Database.Database, ctx?: { writeLock?: WriteLockManager; vaultPath?: string; syncLogger?: SyncLogger; embeddingIndexer?: EmbeddingIndexer }): void {
   server.tool(
     'update-global-field',
-    'Updates an existing global field definition. For type changes, omit confirm to preview impact; set confirm=true to apply. If existing values cannot coerce to the new type, the apply is refused with CONFIRMATION_REQUIRED unless discard_uncoercible: true is also set. A list with one item converts as that item; one with several converts only to string, joined as join_lists says. Turning a permission in overrides_allowed off while types have their own setting is refused with CONFIRMATION_REQUIRED and names them, unless clear_type_overrides: true is also set.',
+    'Updates an existing global field definition. For type changes (field_type, or list_item_type of a list), omit confirm to preview impact; set confirm=true to apply. If existing values cannot coerce to the new type, the apply is refused with CONFIRMATION_REQUIRED unless discard_uncoercible: true is also set. A list with one item converts as that item; one with several converts only to string, joined as join_lists says. The field\'s default and each type\'s own are converted too, and listed under defaults. Turning a permission in overrides_allowed off while types have their own setting is refused with CONFIRMATION_REQUIRED and names them, unless clear_type_overrides: true is also set.',
     {
       dry_run: z.boolean().optional(),
       expected_enum_groups_hash: z.string().optional(),
@@ -39,7 +39,7 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
       default_value: z.unknown().optional().describe('New default value'),
       required: z.boolean().optional().describe('New required flag'),
       ai_guessable: z.boolean().optional().describe('Whether AI may infer this field when values are missing'),
-      list_item_type: fieldTypeEnum.optional().describe('New item type for list fields'),
+      list_item_type: fieldTypeEnum.optional().describe('New item type for list fields. On a list this is a type change: the items are converted, and confirm applies it'),
       overrides_allowed: z.object({
         required: z.boolean().optional(),
         default_value: z.boolean().optional(),
@@ -55,7 +55,7 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
         order: z.number().int().optional(),
       }).nullable().optional().describe('UI rendering hints. Pass null or {} to clear; absent key = no change; populated object = REPLACE existing hints (no merge).'),
       confirm: z.boolean().optional().describe('Set true to apply a type change (otherwise previews impact)'),
-      discard_uncoercible: z.boolean().optional().describe('When applying a type change with uncoercible values, set true to delete those values. Default: refuse the change with CONFIRMATION_REQUIRED.'),
+      discard_uncoercible: z.boolean().optional().describe('When applying a type change with uncoercible values, set true to delete those values and defaults. Default: refuse the change with CONFIRMATION_REQUIRED.'),
       join_lists: z.enum(JOIN_LISTS).optional().describe('For a list field changed to string: how several items become one text. "commas" puts ", " between them, "lines" puts each on a line of its own. Links keep their brackets. Default: such values cannot coerce.'),
     },
     async ({ name, dry_run, expected_enum_groups_hash, clear_type_overrides, ...rest }) => {
@@ -85,8 +85,7 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
         }
         // With own groups to clear, the check below runs after they are gone.
         if (guarded && clearing.length === 0) previewEnumGroupChange(db,{field:name,input:{...rest,expected_enum_groups_hash}});
-        const current = rest.field_type && !rest.confirm ? getGlobalField(db, name) : null;
-        if (current && current.field_type !== rest.field_type) {
+        if (field && !rest.confirm && changesFieldType(field, rest)) {
           const preview = updateGlobalField(db, name, rest);
           if (ctx?.vaultPath && ctx.writeLock) {
             assertFieldRerenderFilesPresent(db, ctx.vaultPath, name, nodesWithoutValue(preview));
@@ -103,8 +102,7 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
           // Only a change of type writes nodes, so only its undo puts any back (#1036). What a list
           // holds is part of its type: from links to text, the files lose their brackets (#1040).
           const current = getGlobalField(db, name);
-          const changesType = (rest.field_type !== undefined && rest.field_type !== current?.field_type)
-            || (rest.list_item_type !== undefined && rest.list_item_type !== current?.list_item_type);
+          const changesType = current !== null && changesFieldType(current, rest);
           captureGlobalFieldSnapshot(db, transactionOperationId, name, { definition_only: !changesType });
           const claims = clearing.map(({ type }) => ({ type, before: readCurrentClaims(db, type) }));
           clearTypeOverrides(db, clearing, 'before');
@@ -113,7 +111,7 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
           clearTypeOverrides(db, clearing, 'after');
           // Include discarded values' nodes even though their field rows are
           // gone, and keep every re-render inside the field's transaction.
-          const rerender = rest.confirm && rest.field_type && ctx?.vaultPath && ctx.writeLock
+          const rerender = rest.confirm && (rest.field_type || changesType) && ctx?.vaultPath && ctx.writeLock
             ? rerenderNodesWithField(db, ctx.writeLock, ctx.vaultPath, name,
               nodesWithoutValue(result), ctx.syncLogger, fsRollback)
             : undefined;
@@ -165,17 +163,25 @@ export function registerUpdateGlobalField(server: McpServer, db: Database.Databa
         // A node holds a choice only its type allowed: refused with the values, as in update-schema.
         if (err instanceof SchemaValidationError) return fail('VALIDATION_FAILED', err.message, { details: { groups: err.groups } });
         if (err instanceof TypeChangeRequiresDiscardError) {
+          const { uncoercible, defaults } = err.details;
+          const lostDefaults = defaults?.uncoercible ?? [];
           const joinable = rest.field_type === 'string' && !rest.join_lists
-            ? err.details.uncoercible.filter(({ value }) => Array.isArray(value)).length : 0;
+            ? [...uncoercible, ...lostDefaults].filter(({ value }) => Array.isArray(value)).length : 0;
+          const lost = [
+            ...(uncoercible.length > 0 ? [`${uncoercible.length} value(s)`] : []),
+            ...(lostDefaults.length > 0 ? [`${lostDefaults.length} default(s) (${lostDefaults.map(({ type }) => type === null ? 'the field\'s' : `type ${type}'s own`).join(', ')})`] : []),
+          ].join(' and ');
           return fail(
             'CONFIRMATION_REQUIRED',
-            `${err.details.uncoercible.length} value(s) cannot coerce to the new type. `
+            `${lost} cannot coerce to the new type. `
               + (joinable > 0 ? `${joinable} of them ${joinable === 1 ? 'is a list' : 'are lists'} of several items: set join_lists: "commas" or "lines" to join the items into one text. ` : '')
+              + (lostDefaults.some(({ type }) => type === null) ? 'Set default_value to give the field a default that fits. ' : '')
               + 'Set discard_uncoercible: true to delete them, or omit confirm to preview.',
             { details: {
                 affected_nodes: err.details.affected_nodes,
                 coercible_count: err.details.coercible_count,
-                uncoercible: err.details.uncoercible,
+                uncoercible,
+                ...(defaults ? { defaults } : {}),
               } },
           );
         }

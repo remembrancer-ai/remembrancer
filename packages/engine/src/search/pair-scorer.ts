@@ -15,12 +15,12 @@ type Loaded = { score(as: string[], bs: string[]): Promise<number[]> };
 
 let loading: Promise<Loaded> | null = null;
 
-function load(offline: boolean): Promise<Loaded> {
+function load(localOnly: boolean): Promise<Loaded> {
   loading ??= (async () => {
     const allowed = env.allowRemoteModels;
-    env.allowRemoteModels = !offline;
+    env.allowRemoteModels = !localOnly;
     try {
-      const options = { revision: 'main', local_files_only: offline };
+      const options = { revision: 'main', local_files_only: localOnly };
       const tokenizer = await AutoTokenizer.from_pretrained(PAIR_SCORER_MODEL, options);
       const model = await AutoModelForSequenceClassification.from_pretrained(PAIR_SCORER_MODEL, { ...options, dtype: 'q8' });
       return {
@@ -40,8 +40,8 @@ function load(offline: boolean): Promise<Loaded> {
 }
 
 /** One score per pair: the model's logit, read in both orders and averaged, as the eval scored. */
-export async function scorePairs(pairs: ReadonlyArray<readonly [string, string]>, offline: boolean): Promise<number[]> {
-  const scorer = await load(offline);
+export async function scorePairs(pairs: ReadonlyArray<readonly [string, string]>, localOnly: boolean): Promise<number[]> {
+  const scorer = await load(localOnly);
   const scores: number[] = [];
   for (let i = 0; i < pairs.length; i += BATCH) {
     const batch = pairs.slice(i, i + BATCH);

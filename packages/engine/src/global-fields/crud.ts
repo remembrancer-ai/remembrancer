@@ -7,8 +7,8 @@ import type Database from 'better-sqlite3';
 import { readReferencePolicyVersion } from '../db/reference-policy-version.js';
 import { refreshTypedReferences } from '../resolver/typed-refresh.js';
 import type { GlobalFieldDefinition, FieldType } from '../validation/types.js';
-import { coerceValue } from '../validation/coerce.js';
-import { listToSingle, type JoinLists } from './list-to-single.js';
+import { convertDefault, convertValue, linksBecomeText, type TypeChange } from './convert-value.js';
+import type { JoinLists } from './list-to-single.js';
 import { validateUiHints, normalizeUiHints, type UiHints } from './ui-hints.js';
 import { renameExplicitNullField } from '../fields/explicit-null.js';
 import { supportsAiGuessing } from '../field-guess/field-name.js';
@@ -58,6 +58,14 @@ export interface TypeChangeResult {
   coercible?: Array<{ node_id: string; old_value: unknown; new_value: unknown }>;
   uncoercible?: Array<{ node_id: string; value: unknown; reason: string }>;
   would_orphan?: number;
+  /** The field's default and the types' own, when there are any. */
+  defaults?: DefaultConversions;
+}
+
+/** What a change of type makes of the defaults. `type` is null for the field's own, else the type that has it. */
+export interface DefaultConversions {
+  coercible: Array<{ type: string | null; old_value: unknown; new_value: unknown }>;
+  uncoercible: Array<{ type: string | null; value: unknown; reason: string }>;
 }
 
 /** An empty list, which held nothing: after the change its node has no value in the field, and no row for it. */
@@ -75,11 +83,13 @@ export class TypeChangeRequiresDiscardError extends Error {
     affected_nodes: number;
     coercible_count: number;
     uncoercible: Array<{ node_id: string; value: unknown; reason: string }>;
+    defaults?: DefaultConversions;
   };
 
   constructor(details: TypeChangeRequiresDiscardError['details']) {
     super(
-      `Type change would discard ${details.uncoercible.length} uncoercible value(s); ` +
+      `Type change would discard ${details.uncoercible.length} uncoercible value(s) ` +
+        `and ${details.defaults?.uncoercible.length ?? 0} default(s); ` +
         `set discard_uncoercible: true to proceed`,
     );
     this.name = 'TypeChangeRequiresDiscardError';
@@ -283,6 +293,110 @@ export function createGlobalField(
 
 // ── updateGlobalField ────────────────────────────────────────────────
 
+/** What the field's default and each type's own become. A default given with the change takes the field's place. */
+function convertDefaults(db: Database.Database, field: GlobalFieldDefinition, given: unknown, change: TypeChange): DefaultConversions {
+  const defaults: DefaultConversions = { coercible: [], uncoercible: [] };
+  const convert = (type: string | null, value: unknown, to: TypeChange): void => {
+    if (value === null) return;
+    const result = convertDefault(value, to);
+    if (result.ok) defaults.coercible.push({ type, old_value: value, new_value: result.value });
+    else defaults.uncoercible.push({ type, value, reason: result.reason });
+  };
+  if (given === undefined) convert(null, field.default_value, change);
+  const own = db.prepare(`SELECT schema_name, default_value_override, enum_values_override FROM schema_field_claims
+    WHERE field = ? AND default_value_overridden = 1 AND default_value_override IS NOT NULL ORDER BY schema_name`)
+    .all(field.name) as Array<{ schema_name: string; default_value_override: string; enum_values_override: string | null }>;
+  for (const claim of own) {
+    // A type with choices of its own takes only those.
+    const enumValues = claim.enum_values_override === null ? change.to.enumValues : JSON.parse(claim.enum_values_override) as string[];
+    convert(claim.schema_name, JSON.parse(claim.default_value_override), { ...change, to: { ...change.to, enumValues } });
+  }
+  return defaults;
+}
+
+/** A default given with a change of type, as the new type has it. */
+function givenDefault(value: unknown, change: TypeChange): unknown {
+  // It is written for the new type, so it is no link of the old one.
+  const result = convertDefault(value, { ...change, from: { type: 'string', itemType: null } });
+  if (!result.ok) throw new Error(`default_value does not fit the new type: ${result.reason}`);
+  return result.value;
+}
+
+/** The columns a change writes, but for the field type and the default, which a change of type converts. */
+function definitionUpdates(current: GlobalFieldDefinition, input: UpdateGlobalFieldInput): { updates: string[]; params: unknown[] } {
+  const updates: string[] = [];
+  const params: unknown[] = [];
+
+  if (input.enum_groups !== undefined) {
+    updates.push('enum_groups = ?');
+    params.push(input.enum_groups === null ? null : JSON.stringify(parseEnumGroups(input.enum_groups, input.enum_values ?? current.enum_values ?? [])));
+  }
+  if (input.overrides_allowed?.enum_groups !== undefined) {
+    updates.push('overrides_allowed_enum_groups = ?'); params.push(input.overrides_allowed.enum_groups ? 1 : 0);
+  }
+  if (input.description !== undefined) {
+    updates.push('description = ?');
+    params.push(input.description);
+  }
+  if (input.enum_values !== undefined) {
+    updates.push('enum_values = ?');
+    params.push(JSON.stringify(input.enum_values));
+  }
+  if (input.reference_target !== undefined) {
+    updates.push('reference_target = ?');
+    params.push(input.reference_target);
+  }
+  if (input.required !== undefined) {
+    updates.push('required = ?');
+    params.push(input.required ? 1 : 0);
+  }
+  if (input.ai_guessable !== undefined) {
+    updates.push('ai_guessable = ?');
+    params.push(input.ai_guessable ? 1 : 0);
+  }
+  if (input.list_item_type !== undefined) {
+    updates.push('list_item_type = ?');
+    params.push(input.list_item_type);
+  }
+  if (input.overrides_allowed !== undefined) {
+    if (input.overrides_allowed.required !== undefined) {
+      updates.push('overrides_allowed_required = ?');
+      params.push(input.overrides_allowed.required ? 1 : 0);
+    }
+    if (input.overrides_allowed.default_value !== undefined) {
+      updates.push('overrides_allowed_default_value = ?');
+      params.push(input.overrides_allowed.default_value ? 1 : 0);
+    }
+    if (input.overrides_allowed.enum_values !== undefined) {
+      updates.push('overrides_allowed_enum_values = ?');
+      params.push(input.overrides_allowed.enum_values ? 1 : 0);
+    }
+    if (input.overrides_allowed.ai_guessable !== undefined) {
+      updates.push('overrides_allowed_ai_guessable = ?');
+      params.push(input.overrides_allowed.ai_guessable ? 1 : 0);
+    }
+  }
+  if (input.ui !== undefined) {
+    const validated = validateUiHints(input.ui);
+    if (!validated.ok) {
+      throw new Error(validated.reason);
+    }
+    const normalized = normalizeUiHints(validated.value);
+    updates.push('ui_hints = ?');
+    params.push(normalized !== null ? JSON.stringify(normalized) : null);
+  }
+  return { updates, params };
+}
+
+const typeText = ({ type, itemType }: TypeChange['from']): string => (type === 'list' && itemType ? `list of ${itemType}` : type);
+
+/** Whether a change gives the field another type. What a list holds is part of its type (#1113). */
+export function changesFieldType(current: GlobalFieldDefinition, input: Pick<UpdateGlobalFieldInput, 'field_type' | 'list_item_type'>): boolean {
+  const type = input.field_type ?? current.field_type;
+  return type !== current.field_type
+    || (type === 'list' && input.list_item_type !== undefined && input.list_item_type !== current.list_item_type);
+}
+
 export function updateGlobalField(
   db: Database.Database,
   name: string,
@@ -298,9 +412,7 @@ export function updateGlobalField(
 
   validateClassificationState(db, name, { ...current, ...input, enum_values: input.enum_values ?? current.enum_values, enum_groups: input.enum_groups === undefined ? current.enum_groups ?? null : input.enum_groups, overrides_allowed: { ...current.overrides_allowed, ...input.overrides_allowed } });
 
-  const isTypeChange = input.field_type !== undefined && input.field_type !== current.field_type;
-
-  if (!isTypeChange) {
+  if (!changesFieldType(current, input)) {
     // Non-type-change: validate invariants after applying updates
     const effectiveType = current.field_type;
     const effectiveEnumValues = input.enum_values !== undefined ? input.enum_values : current.enum_values;
@@ -316,70 +428,10 @@ export function updateGlobalField(
       throw new Error('Nested lists are not allowed (list_item_type cannot be list)');
     }
 
-    const updates: string[] = [];
-    const params: unknown[] = [];
-
-    if (input.enum_groups !== undefined) {
-      updates.push('enum_groups = ?');
-      params.push(input.enum_groups === null ? null : JSON.stringify(parseEnumGroups(input.enum_groups, input.enum_values ?? current.enum_values ?? [])));
-    }
-    if (input.overrides_allowed?.enum_groups !== undefined) {
-      updates.push('overrides_allowed_enum_groups = ?'); params.push(input.overrides_allowed.enum_groups ? 1 : 0);
-    }
-    if (input.description !== undefined) {
-      updates.push('description = ?');
-      params.push(input.description);
-    }
-    if (input.enum_values !== undefined) {
-      updates.push('enum_values = ?');
-      params.push(JSON.stringify(input.enum_values));
-    }
-    if (input.reference_target !== undefined) {
-      updates.push('reference_target = ?');
-      params.push(input.reference_target);
-    }
+    const { updates, params } = definitionUpdates(current, input);
     if (input.default_value !== undefined) {
       updates.push('default_value = ?');
       params.push(JSON.stringify(input.default_value));
-    }
-    if (input.required !== undefined) {
-      updates.push('required = ?');
-      params.push(input.required ? 1 : 0);
-    }
-    if (input.ai_guessable !== undefined) {
-      updates.push('ai_guessable = ?');
-      params.push(input.ai_guessable ? 1 : 0);
-    }
-    if (input.list_item_type !== undefined) {
-      updates.push('list_item_type = ?');
-      params.push(input.list_item_type);
-    }
-    if (input.overrides_allowed !== undefined) {
-      if (input.overrides_allowed.required !== undefined) {
-        updates.push('overrides_allowed_required = ?');
-        params.push(input.overrides_allowed.required ? 1 : 0);
-      }
-      if (input.overrides_allowed.default_value !== undefined) {
-        updates.push('overrides_allowed_default_value = ?');
-        params.push(input.overrides_allowed.default_value ? 1 : 0);
-      }
-      if (input.overrides_allowed.enum_values !== undefined) {
-        updates.push('overrides_allowed_enum_values = ?');
-        params.push(input.overrides_allowed.enum_values ? 1 : 0);
-      }
-      if (input.overrides_allowed.ai_guessable !== undefined) {
-        updates.push('overrides_allowed_ai_guessable = ?');
-        params.push(input.overrides_allowed.ai_guessable ? 1 : 0);
-      }
-    }
-    if (input.ui !== undefined) {
-      const validated = validateUiHints(input.ui);
-      if (!validated.ok) {
-        throw new Error(validated.reason);
-      }
-      const normalized = normalizeUiHints(validated.value);
-      updates.push('ui_hints = ?');
-      params.push(normalized !== null ? JSON.stringify(normalized) : null);
     }
 
     if (updates.length > 0) {
@@ -398,7 +450,10 @@ export function updateGlobalField(
   }
 
   // Type change path
-  const newType = input.field_type!;
+  const newType = input.field_type ?? current.field_type;
+  if (newType === 'list' && input.list_item_type === 'list') {
+    throw new Error('Nested lists are not allowed (list_item_type cannot be list)');
+  }
 
   // Gather all node_fields rows for this field
   interface NodeFieldRow {
@@ -417,12 +472,18 @@ export function updateGlobalField(
   const coercible: Array<{ node_id: string; old_value: unknown; new_value: unknown }> = [];
   const uncoercible: Array<{ node_id: string; value: unknown; reason: string }> = [];
 
+  const change: TypeChange = {
+    from: { type: current.field_type, itemType: current.list_item_type },
+    to: { type: newType, itemType: input.list_item_type ?? current.list_item_type, enumValues: input.enum_values ?? current.enum_values ?? undefined },
+    join: input.join_lists,
+  };
+  const newDefault = input.default_value === undefined ? undefined : givenDefault(input.default_value, change);
+  const converted = convertDefaults(db, current, input.default_value, change);
+  const defaults = converted.coercible.length + converted.uncoercible.length > 0 ? { defaults: converted } : {};
+
   for (const row of rows) {
     const oldValue = extractValue(row);
-    const enum_values = input.enum_values ?? current.enum_values ?? undefined;
-    const result = Array.isArray(oldValue) && newType !== 'list'
-      ? listToSingle(oldValue, row.value_raw_text, current.list_item_type, newType, { enum_values, join: input.join_lists })
-      : coerceValue(oldValue, newType, { enum_values, list_item_type: input.list_item_type ?? current.list_item_type ?? undefined });
+    const result = convertValue(oldValue, row.value_raw_text, change);
 
     if (result.ok) {
       coercible.push({ node_id: row.node_id, old_value: oldValue, new_value: result.value });
@@ -439,63 +500,39 @@ export function updateGlobalField(
       coercible,
       uncoercible,
       would_orphan: uncoercible.length,
+      ...defaults,
     };
   }
 
-  // Gate: refuse to discard uncoercible values without explicit opt-in.
+  // Gate: refuse to discard uncoercible values and defaults without explicit opt-in.
   // The operator must acknowledge data loss via discard_uncoercible: true.
-  if (uncoercible.length > 0 && !input.discard_uncoercible) {
+  if (uncoercible.length + converted.uncoercible.length > 0 && !input.discard_uncoercible) {
     throw new TypeChangeRequiresDiscardError({
       affected_nodes: rows.length,
       coercible_count: coercible.length,
       uncoercible,
+      ...defaults,
     });
   }
 
   // Apply mode
   const applyTx = db.transaction(() => {
     // Update global_fields type
-    const gfUpdates: string[] = ['field_type = ?'];
-    const gfParams: unknown[] = [newType];
+    const { updates, params } = definitionUpdates(current, input);
+    db.prepare(`UPDATE global_fields SET ${['field_type = ?', ...updates].join(', ')} WHERE name = ?`).run(newType, ...params, name);
 
-    if (input.enum_groups !== undefined) {
-      gfUpdates.push('enum_groups = ?'); gfParams.push(input.enum_groups === null ? null : JSON.stringify(input.enum_groups));
-    }
-    if (input.overrides_allowed?.enum_groups !== undefined) {
-      gfUpdates.push('overrides_allowed_enum_groups = ?'); gfParams.push(input.overrides_allowed.enum_groups ? 1 : 0);
-    }
-    if (input.enum_values !== undefined) {
-      gfUpdates.push('enum_values = ?');
-      gfParams.push(JSON.stringify(input.enum_values));
-    }
-    if (input.list_item_type !== undefined) {
-      gfUpdates.push('list_item_type = ?');
-      gfParams.push(input.list_item_type);
-    }
-    if (input.reference_target !== undefined) {
-      gfUpdates.push('reference_target = ?');
-      gfParams.push(input.reference_target);
-    }
-    if (input.ai_guessable !== undefined) {
-      gfUpdates.push('ai_guessable = ?');
-      gfParams.push(input.ai_guessable ? 1 : 0);
-    }
-    if (input.overrides_allowed?.ai_guessable !== undefined) {
-      gfUpdates.push('overrides_allowed_ai_guessable = ?');
-      gfParams.push(input.overrides_allowed.ai_guessable ? 1 : 0);
-    }
-    if (input.ui !== undefined) {
-      const validated = validateUiHints(input.ui);
-      if (!validated.ok) {
-        throw new Error(validated.reason);
-      }
-      const normalized = normalizeUiHints(validated.value);
-      gfUpdates.push('ui_hints = ?');
-      gfParams.push(normalized !== null ? JSON.stringify(normalized) : null);
-    }
-
-    gfParams.push(name);
-    db.prepare(`UPDATE global_fields SET ${gfUpdates.join(', ')} WHERE name = ?`).run(...gfParams);
+    // The defaults, as converted. One that can't be is removed: a type that had its own then has
+    // none, and does not start to use the field's.
+    const fieldDefault = db.prepare('UPDATE global_fields SET default_value = ? WHERE name = ?');
+    const ownDefault = db.prepare('UPDATE schema_field_claims SET default_value_override = ? WHERE field = ? AND schema_name = ?');
+    const setDefault = (type: string | null, value: unknown): void => {
+      const json = value === null ? null : JSON.stringify(value);
+      if (type === null) fieldDefault.run(json, name);
+      else ownDefault.run(json, name, type);
+    };
+    if (newDefault !== undefined) setDefault(null, newDefault);
+    for (const { type, new_value } of converted.coercible) setDefault(type, new_value);
+    for (const { type } of converted.uncoercible) setDefault(type, null);
 
     // Coerce node_fields
     const updateStmt = db.prepare(
@@ -503,14 +540,15 @@ export function updateGlobalField(
        WHERE node_id = ? AND field_name = ?`,
     );
 
-    // A list's written form is JSON, which says nothing about the one value it became.
+    // A list's written form is JSON, which says nothing about the one value it became. A link that
+    // became text has its brackets in the value now.
     const clearWrittenStmt = db.prepare('UPDATE node_fields SET value_raw_text = NULL WHERE node_id = ? AND field_name = ?');
     const emptyStmt = db.prepare('DELETE FROM node_fields WHERE node_id = ? AND field_name = ?');
     for (const c of coercible) {
       if (isEmptied(c)) { emptyStmt.run(c.node_id, name); continue; }
       const cols = classifyCoercedValue(c.new_value);
       updateStmt.run(cols.value_text, cols.value_number, cols.value_date, cols.value_json, c.node_id, name);
-      if (Array.isArray(c.old_value) && newType !== 'list') clearWrittenStmt.run(c.node_id, name);
+      if ((Array.isArray(c.old_value) && newType !== 'list') || linksBecomeText(change)) clearWrittenStmt.run(c.node_id, name);
     }
 
     // Remove uncoercible values — the old value can't satisfy the new type,
@@ -528,7 +566,7 @@ export function updateGlobalField(
         deleteStmt.run(u.node_id, name);
         logStmt.run(u.node_id, now, 'value-removed', JSON.stringify({
           source: 'tool',
-          trigger: `update-global-field type change: ${current.field_type} → ${newType}`,
+          trigger: `update-global-field type change: ${typeText(change.from)} → ${typeText(change.to)}`,
           field: name,
           removed_value: u.value,
           reason: u.reason,
@@ -549,6 +587,7 @@ export function updateGlobalField(
     coercible,
     uncoercible,
     would_orphan: uncoercible.length,
+    ...defaults,
   };
 }
 

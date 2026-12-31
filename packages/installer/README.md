@@ -825,7 +825,7 @@ from Linux:
   log to `.log.1`. Nothing rotates a log while its service runs.
 - **Restarts.** launchd starts a service again after it exits with an error
   (`KeepAlive` with `SuccessfulExit` false), after 10 seconds for Engine and 5 for
-  Curator. A service that exits cleanly stays stopped until you log in again or run
+  Curator. An Engine that freezes ends itself after ten minutes, and so comes back too. A service that exits cleanly stays stopped until you log in again or run
   `launchctl kickstart`. Engine gets 90 seconds to stop, Curator 15. `Umask` keeps what
   they write private; the units' other hardening (`NoNewPrivileges`, `PrivateTmp`,
   `ProtectSystem`) has no launchd equivalent.

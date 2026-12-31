@@ -58,3 +58,18 @@ it('shows how other values change, and only those that do', async () => {
   expect(examples()).toEqual(['Jan 5 2026 becomes 2026-01-05']);
   expect(sent[0]).not.toHaveProperty('join_lists');
 });
+
+it('shows what defaults become, and asks before it removes one that can’t be converted (#1108)', async () => {
+  const sent = await changing({ field_type: 'string', list_item_type: null, default_value: 'soon' }, () => ({ preview: true, affected_nodes: 0, coercible: [], uncoercible: [], would_orphan: 0,
+    defaults: { coercible: [{ type: 'task', old_value: 'Jan 5 2026', new_value: '2026-01-05' }], uncoercible: [{ type: null, value: 'soon', reason: 'no date' }] } }));
+  choose(screen.getByLabelText('New field type'), 'date');
+  fireEvent.click(screen.getByText('Preview'));
+  expect(await screen.findByText('The default, soon, can’t be converted.')).toBeTruthy();
+  expect(screen.getByText('The default of task, Jan 5 2026, becomes 2026-01-05.')).toBeTruthy();
+  const apply = screen.getByText('Change it').closest('button')!;
+  expect(apply.disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText(/Remove the default that can’t be converted/));
+  expect(apply.disabled).toBe(false);
+  fireEvent.click(apply);
+  await waitFor(() => expect(sent.at(-1)).toMatchObject({ field_type: 'date', confirm: true, discard_uncoercible: true }));
+});

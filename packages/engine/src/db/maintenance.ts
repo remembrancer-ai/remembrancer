@@ -7,11 +7,12 @@ import type { ProvenanceLimits } from '../provenance/limits.js';
 // (Part B) retention sweeps — one interval, no extra timers.
 // Spec: docs/superpowers/specs/2026-06-09-db-health-bundle-design.md
 
-import { mkdirSync, existsSync, unlinkSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, unlinkSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import type Database from 'better-sqlite3';
 import { runRetentionSweeps } from './retention.js';
 import { runTokenCleanup } from '../auth/token-cleanup.js';
+import { makeOwnFolder } from '../sync/vault-files.js';
 
 export interface MaintenanceOptions {
   provenanceLimits?: () => ProvenanceLimits;
@@ -156,7 +157,7 @@ export function runBackup(
   const keep = opts.backupKeep ?? 7;
   const deletedBackups: string[] = [];
   try {
-    mkdirSync(opts.backupDir, { recursive: true });
+    makeOwnFolder(db, opts.backupDir);
     const date = new Date().toISOString().slice(0, 10);
     const dest = join(opts.backupDir, `vault-${date}.db`);
     // One backup per day: VACUUM INTO refuses to overwrite, so a same-day

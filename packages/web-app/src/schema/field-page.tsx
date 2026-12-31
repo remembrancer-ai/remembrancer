@@ -38,10 +38,12 @@ export function RenameField({ field, inView, onClose, onDone }: { field: GlobalF
   );
 }
 
-interface TypeChange { affected_nodes: number; coercible: Array<{ node_id: string; old_value: unknown; new_value: unknown }>; uncoercible: Array<{ node_id: string; value: unknown; reason: string }>; would_orphan: number }
+interface TypeChange { affected_nodes: number; coercible: Array<{ node_id: string; old_value: unknown; new_value: unknown }>; uncoercible: Array<{ node_id: string; value: unknown; reason: string }>; would_orphan: number;
+  /** The field's own default (no `type`) and those of types, when there are any. */
+  defaults?: { coercible: Array<{ type: string | null; old_value: unknown; new_value: unknown }>; uncoercible: Array<{ type: string | null; value: unknown; reason: string }> } }
 
 type Join = 'commas' | 'lines';
-const hasSeveral = ({ old_value: old }: TypeChange['coercible'][number]): boolean => Array.isArray(old) && old.length > 1;
+const hasSeveral = ({ old_value: old }: { old_value: unknown }): boolean => Array.isArray(old) && old.length > 1;
 
 /** A few values as they will be, those of several items first: a count can't show whether they come out right. */
 function Becomes({ found }: { found: TypeChange }) {
@@ -54,6 +56,17 @@ function Becomes({ found }: { found: TypeChange }) {
   const few = values.filter(({ is }, i) => values.findIndex((other) => other.is === is) === i).slice(0, 3);
   if (few.length === 0) return null;
   return <div className="wa-field"><span>For example</span><ul className="wa-becomes">{few.map(({ was, is }) => <li key={is}>{was !== null && <span className="wa-dim">{was} becomes </span>}{is}</li>)}</ul></div>;
+}
+
+/** The defaults that change with the type, and those that can't. */
+function Defaults({ found }: { found: TypeChange }) {
+  const { coercible = [], uncoercible = [] } = found.defaults ?? {};
+  const whose = (type: string | null): string => (type === null ? 'The default' : `The default of ${type}`);
+  const changed = coercible.filter(({ old_value: old, new_value: value }) => valueText(old) !== valueText(value));
+  return <>
+    {changed.map(({ type, old_value: old, new_value: value }) => <p key={type ?? ''}>{whose(type)}, {valueText(old)}, {value === null ? 'is removed' : `becomes ${valueText(value)}`}.</p>)}
+    {uncoercible.map(({ type, value }) => <p key={type ?? ''}>{whose(type)}, {valueText(value)}, can’t be converted.</p>)}
+  </>;
 }
 
 /** Another kind of value: what each note's value becomes, and which can't be read that way. */
@@ -85,6 +98,7 @@ function ChangeKind({ field, onClose }: { field: GlobalField; onClose: () => voi
       .then(({ data }) => { wrote(`Field type of ${field.name} changed to ${TYPE_WORDS[type as FieldType].toLowerCase()}.`, data.operation_id); onClose(); }, (failure: unknown) => { setError(schemaTrouble(failure)); setBusy(false); });
   };
   const lost = found?.uncoercible.length ?? 0;
+  const lostDefaults = found?.defaults?.uncoercible.length ?? 0;
   return (
     <Dialog title={`Field type of ${field.name}`} onClose={onClose} keep={busy}>
       <form className="wa-form" onSubmit={(event: FormEvent) => { event.preventDefault(); if (!found) look(join); }}>
@@ -93,16 +107,17 @@ function ChangeKind({ field, onClose }: { field: GlobalField; onClose: () => voi
         {field.enum_groups && type !== '' && type !== 'enum' && <p className="wa-dim">Its choice groups are removed too.</p>}
         {found && <>
           <p>{found.affected_nodes === 0 ? 'No node has a value in it.' : `${counted(found.coercible.length, 'value')} of ${count(found.affected_nodes)} can be converted to ${TYPE_WORDS[type as FieldType].toLowerCase()}.`}</p>
-          {type === 'string' && found.coercible.some(hasSeveral) && <fieldset className="wa-join"><legend>How to join several items into one text</legend>
+          {type === 'string' && [...found.coercible, ...(found.defaults?.coercible ?? [])].some(hasSeveral) && <fieldset className="wa-join"><legend>How to join several items into one text</legend>
             <label className="wa-check"><input type="radio" name="join" checked={join === 'commas'} onChange={() => look('commas')} /><span>With commas between them</span></label>
             <label className="wa-check"><input type="radio" name="join" checked={join === 'lines'} onChange={() => look('lines')} /><span>Each on a line of its own</span></label>
           </fieldset>}
           <Becomes found={found} />
-          {lost > 0 && <><p>{lost === 1 ? 'This one can’t:' : `These ${count(lost)} can’t:`} {[...new Set(found.uncoercible.map((entry) => valueText(entry.value)))].slice(0, 6).join(found.uncoercible.some(({ value }) => Array.isArray(value)) ? '; ' : ', ')}</p>
-            <label className="wa-check"><input type="checkbox" checked={drop} onChange={(event) => setDrop(event.target.checked)} /><span>Remove {lost === 1 ? 'it' : 'them'} from the {lost === 1 ? 'node' : 'nodes'}<span className="wa-dim">You can undo this.</span></span></label></>}
+          <Defaults found={found} />
+          {lost > 0 && <p>{lost === 1 ? 'This one can’t:' : `These ${count(lost)} can’t:`} {[...new Set(found.uncoercible.map((entry) => valueText(entry.value)))].slice(0, 6).join(found.uncoercible.some(({ value }) => Array.isArray(value)) ? '; ' : ', ')}</p>}
+          {lost + lostDefaults > 0 && <label className="wa-check"><input type="checkbox" checked={drop} onChange={(event) => setDrop(event.target.checked)} /><span>{[...(lost > 0 ? [`Remove ${lost === 1 ? 'it from the node' : 'them from the nodes'}`] : []), ...(lostDefaults > 0 ? [`${lost > 0 ? 'remove' : 'Remove'} the ${lostDefaults === 1 ? 'default' : 'defaults'} that can’t be converted`] : [])].join(', and ')}<span className="wa-dim">You can undo this.</span></span></label>}
         </>}
         {error && <Trouble>{error}</Trouble>}
-        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button>{found ? <Button look="primary" disabled={busy || (lost > 0 && !drop)} onClick={apply}>{busy ? 'Changing…' : 'Change it'}</Button> : <Button submit look="primary" disabled={busy || !type || (type === 'enum' && !field.enum_values && (!values.data || none))}>{busy ? 'Checking…' : 'Preview'}</Button>}</div>
+        <div className="wa-actions"><Button onClick={onClose}>Cancel</Button>{found ? <Button look="primary" disabled={busy || (lost + lostDefaults > 0 && !drop)} onClick={apply}>{busy ? 'Changing…' : 'Change it'}</Button> : <Button submit look="primary" disabled={busy || !type || (type === 'enum' && !field.enum_values && (!values.data || none))}>{busy ? 'Checking…' : 'Preview'}</Button>}</div>
       </form>
     </Dialog>
   );

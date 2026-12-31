@@ -1015,6 +1015,84 @@ describe('what a verdict must not do', () => {
   });
 });
 
+describe('a wording taken from another memory', () => {
+  /** Two memories of one note, of which the check gives the first what the second says too. */
+  async function drawn() {
+    const t = setup();
+    t.note('Weekly', '- Notes of the weekly call', { day: '2026-03-02' });
+    const runs = await t.save('Lee Lind runs the pilot, with Dana Whitfield on delivery', 'Weekly');
+    const leaves = await t.save('Dana Whitfield may leave the pilot for a new role', 'Weekly');
+    const clear = () => t.db.prepare('DELETE FROM memory_attention').run();
+    const due = () => checkQueue(t.db, { limit: 50 }).next.filter((one) => one.due).map(({ id }) => id).sort((a, b) => a - b);
+    const both = 'Lee Lind runs the pilot. Dana Whitfield is on delivery but may leave the pilot for a new role';
+    const reword = () => t.verdict(runs, 'part_changed', { on: 'may leave the pilot', now_reads: both });
+    clear();
+    return { ...t, runs, leaves, both, clear, due, reword };
+  }
+
+  it('puts that one and what is close to the new wording in line, to be read beside it', async () => {
+    const t = await drawn();
+    const close = await t.save('The pilot is run by Lee Lind', 'Weekly');
+    await t.save('The budget is set in May', 'Weekly');
+    t.clear();
+    const [done] = await t.apply([await t.reword()]);
+    expect(done).toMatchObject({ outcome: 'changed', because: { memory_id: t.leaves } });
+    expect(t.due()).toEqual([t.leaves, close]);
+    expect(dueOf(t.db, t.leaves).reasons).toEqual([{ why: expect.any(String), other_id: done!.now_id }]);
+    expect(dueOf(t.db, close).reasons).toEqual([{ why: expect.any(String), other_id: done!.now_id }]);
+    // So the next check can find that it says no more.
+    expect((await t.packet(t.leaves)).text).toContain(t.both);
+    expect(await t.apply([await t.verdict(t.leaves, 'same_as', { same_as: done!.now_id! })], 'r2')).toMatchObject([{ outcome: 'repeat', now_id: done!.now_id }]);
+  });
+
+  it('puts that one in line however far off it reads', async () => {
+    const t = await drawn();
+    const far = await t.save('Hiring and travel wait for the renewal', 'Weekly');
+    t.clear();
+    await t.apply([await t.verdict(t.runs, 'part_changed', { on: 'wait for the renewal', now_reads: 'Lee Lind runs the pilot, and hiring waits' })]);
+    expect(t.due()).toContain(far);
+  });
+
+  it('puts nothing in line in a preview, nor for a wording from a note', async () => {
+    const t = await drawn();
+    expect(await t.apply([await t.reword()], 'r1', true)).toMatchObject([{ outcome: 'changed' }]);
+    expect(t.due()).toEqual([]);
+    expect(await t.apply([await t.verdict(t.runs, 'never_right', { on: 'Notes of the weekly call', now_reads: 'Lee Lind runs the pilot' })])).toMatchObject([{ outcome: 'corrected' }]);
+    expect(t.due()).toEqual([]);
+  });
+
+  it('leaves out what could be no repeat of it: what the owner settled, and what is about another company', async () => {
+    const t = await drawn();
+    const type = getVaultSettings(t.db).companyType!;
+    t.note('Acme', '', { type });
+    t.note('Globex', '', { type });
+    await t.call('update-memory', { id: t.runs, subjects: ['Acme'] });
+    const settled = await t.save('The pilot is run by Lee Lind', 'Weekly');
+    await t.call('update-memory', { id: settled, owner_words: 'yes, Lee runs the pilot' });
+    const apart = await t.save('The pilot at Globex is run by Lee Lind', 'Weekly', { subjects: ['Globex'] });
+    t.clear();
+    expect(await t.apply([await t.reword()])).toMatchObject([{ outcome: 'changed' }]);
+    expect(t.due()).toEqual([t.leaves]);
+    expect(t.due()).not.toContain(apart);
+  });
+
+  it('ends there: one in line only for that puts no others in line, or two could go on for ever', async () => {
+    const t = await drawn();
+    const [first] = await t.apply([await t.reword()]);
+    const back = async (run: string) => t.apply([await t.verdict(t.leaves, 'part_changed', { on: 'Lee Lind runs the pilot.', now_reads: 'Dana Whitfield may leave the pilot, which Lee Lind runs' })], run);
+    expect(await back('r2')).toMatchObject([{ outcome: 'changed', because: { memory_id: first!.now_id } }]);
+    expect(t.due()).toEqual([]);
+  });
+
+  it('but one that something newer raised as well does', async () => {
+    const t = await drawn();
+    const [first] = await t.apply([await t.reword()]);
+    await t.pass('mark_due', { marks: [{ memory_id: t.leaves, why: 'its note was edited' }] });
+    await t.apply([await t.verdict(t.leaves, 'part_changed', { on: 'Lee Lind runs the pilot.', now_reads: 'Dana Whitfield may leave the pilot, which Lee Lind runs' })], 'r2');
+    expect(t.due()).toEqual([first!.now_id]);
+  });
+});
+
 describe('a change the user turned down', () => {
   const word = (t: Awaited<ReturnType<typeof moved>>, id: number) => ownerWordOf(t.row(id));
 

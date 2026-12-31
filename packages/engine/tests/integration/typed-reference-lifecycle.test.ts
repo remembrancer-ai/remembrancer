@@ -147,15 +147,18 @@ describe('typed reference lifecycle', () => {
     node('p1'); node('src', 'Source', [], { project: ['Same'] });
     updateGlobalField(db, 'project', { field_type: 'list', list_item_type: 'reference', confirm: true });
     node('src', 'Source', [], { project: ['Same'] }); expect(target()).toBe('p1');
-    updateGlobalField(db, 'project', { list_item_type: 'string' }); expect(target()).toBeUndefined();
-    updateGlobalField(db, 'project', { list_item_type: 'reference' }); expect(target()).toBe('p1');
+    // A link that becomes text keeps its brackets, in a list too (#1113). A bare text is no link.
+    updateGlobalField(db, 'project', { list_item_type: 'string', confirm: true }); expect(target()).toBe('p1');
+    node('src', 'Source', [], { project: ['Same'] }); expect(target()).toBeUndefined();
+    updateGlobalField(db, 'project', { list_item_type: 'reference', confirm: true }); expect(target()).toBe('p1');
     // One item stays, as the one link (#1075); several can't, and are discarded.
     updateGlobalField(db, 'project', { field_type: 'reference', confirm: true }); expect(target()).toBe('p1');
     updateGlobalField(db, 'project', { field_type: 'list', list_item_type: 'reference', confirm: true });
     node('src', 'Source', [], { project: ['Same', 'Other'] });
     updateGlobalField(db, 'project', { field_type: 'reference', confirm: true, discard_uncoercible: true }); expect(target()).toBeUndefined();
     node('src', 'Source', [], { project: 'Same' }); expect(target()).toBe('p1');
-    updateGlobalField(db, 'project', { field_type: 'string', confirm: true }); expect(target()).toBeUndefined();
+    // A link that becomes text keeps its brackets, so it is still a link (#1108).
+    updateGlobalField(db, 'project', { field_type: 'string', confirm: true }); expect(target()).toBe('p1');
   });
 
   it('commits final ambiguity through batch-mutate and rolls the complete preview back', async () => {

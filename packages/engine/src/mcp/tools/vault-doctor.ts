@@ -290,6 +290,17 @@ export function registerVaultDoctor(server: McpServer, db: Database.Database, va
         });
       }
 
+      const froze = db.prepare(`SELECT timestamp, details FROM edits_log WHERE event_type = 'engine-frozen' AND timestamp > ? ORDER BY timestamp DESC`)
+        .all(Date.now() - 7 * 86_400_000) as Array<{ timestamp: number; details: string }>;
+      invariants.push({
+        name: 'engine_froze',
+        ok: froze.length === 0,
+        count: froze.length,
+        detail: 'times in the last week that Engine answered nothing for ten minutes, so that it was ended and started again. A change it was in the middle of was undone, '
+          + 'except for files it had written already'
+          + (froze[0] ? `. Last at ${new Date(froze[0].timestamp).toISOString()}, in: ${(JSON.parse(froze[0].details) as { where: string }).where}` : ''),
+      });
+
       return ok({ integrity, size, backup, invariants });
     },
   );

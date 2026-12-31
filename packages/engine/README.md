@@ -303,6 +303,7 @@ Configuration is split into bootstrap/secrets and validated settings notes.
 | `EMBEDDER_MODELS_DIR` | No | Embedder model cache; defaults to `<VAULT_PATH>/.vault-engine/models`. Set it to keep the model files out of a synced vault |
 | `VAULT_SETTINGS_DIR` | No | Vault-relative settings folder; defaults to `Settings` |
 | `VAULT_ATTACHMENT_DIR` | No | Vault-relative attachment folder |
+| `FREEZE_WATCH` | No | `off` keeps a frozen Engine from being ended and started again (see [When Engine freezes](#when-engine-freezes)). On by default |
 | `VAULT_TYPE_KEY` | No | Frontmatter key that holds a note's types; defaults to `types`. Chosen at install: Engine records the key its database was built with and refuses to start with another (see [The type key](#the-type-key)) |
 | `OAUTH_OWNER_PASSWORD` | HTTP only | Gates the OAuth authorization page |
 | `OAUTH_ISSUER_URL` | HTTP only | Public OAuth issuer URL |
@@ -624,11 +625,21 @@ The same holds for the other settings a type can have of its own: `required`, `d
   `VALIDATION_FAILED` when a node holds a choice only its type allows.
 - **`vault-doctor`** lists settings without their flag as `type_overrides_not_allowed`.
 
-A new `field_type` in `update-global-field` converts the values the nodes have. Without `confirm` it
-writes nothing and lists what each value becomes (`coercible`) and which can't be converted
-(`uncoercible`); those are removed only with `discard_uncoercible: true`. For a list (#1075), one item
-converts as that item and an empty list becomes no value. Several items convert only to text, joined as
-`join_lists` says: `commas`, or `lines` for each on a line of its own. Links keep their brackets.
+A new `field_type` in `update-global-field` converts the values the nodes have. So does a new
+`list_item_type` of a list, item by item (#1113): a list with an item that can't be converted counts
+as a value that can't be. Without `confirm` it writes nothing and lists what each value becomes
+(`coercible`) and which can't be converted (`uncoercible`); those are removed only with
+`discard_uncoercible: true`. When a list becomes a single value (#1075), one item converts as that
+item and an empty list becomes no value. Several items convert only to text, joined as `join_lists` says: `commas`, or
+`lines` for each on a line of its own. A link that becomes text keeps its brackets, in a list or
+not. A text becomes a link when it is one link or a bare name; a text with more in it
+(`see [[Acme]]`) can't be converted (#1108).
+
+The field's default and each type's own are converted the same way and listed under `defaults`, where
+`type` is `null` for the field's own. A date token such as `$now` stays when the new type can take
+what it stands for. A default that can't be converted is refused like a value: give the field one that
+fits with `default_value` in the same call, or let `discard_uncoercible: true` remove it. A type whose
+own default is removed has no default, and does not start to use the field's.
 
 A change to a type's fields is refused with `VALIDATION_FAILED` while one of its nodes holds a value
 that isn't a choice of its field, whether the field is new to the type or had the value before.
@@ -1156,9 +1167,10 @@ names the folder under `vault_folders_not_readable`. Changes to the files in it 
 the folder can be read again, within 15 minutes.
 
 The same holds for a whole vault that isn't there, or that is empty while the database holds
-nodes, as when its disk isn't mounted. A running Engine keeps everything and writes no new
-file; one that is started stops with a message, and its service tries again until the vault is
-back. If you emptied the vault on purpose, put any file in it.
+nodes, as when its disk isn't mounted. A running Engine keeps everything, writes no new file
+and makes no folder where the vault was, so it can be moved back; one that is started stops with
+a message, and its service tries again until the vault is back. If you emptied the vault on
+purpose, put any file in it.
 
 Two cases can't be told apart from an ordinary one:
 
@@ -1189,6 +1201,20 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 ```
+
+### When Engine freezes
+
+`Restart=on-failure` brings Engine back after a crash. An Engine that still runs but answers
+nothing ends itself: after ten minutes without any sign of life it says in the log what it was
+doing and is killed, and the service manager starts it again. A large change is no freeze, since
+every node it gets through is a sign of life. The database keeps what was saved, as after a crash.
+
+`vault-doctor` reports it for a week (`engine_froze`), and `query-edits-log` has it as
+`engine-frozen`. Without `Restart=` in its unit, Engine stays stopped. `FREEZE_WATCH=off` turns
+this off.
+
+A start is not watched, because a first look at a large vault takes as long as it takes. Nor is an
+Engine that only a client's own command runs (stdio), or one under a debugger.
 
 Example reverse-proxy ingress:
 

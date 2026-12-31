@@ -1,6 +1,6 @@
 import { readProvenanceLimits } from './provenance/limits.js';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
 import { openDatabase } from './db/connection.js';
@@ -42,6 +42,7 @@ import { processFileChange, startWatcher } from './sync/watcher.js';
 import { backfillExplicitNullFields } from './sync/explicit-null-backfill.js';
 import { startReconciler } from './sync/reconciler.js';
 import { vaultAway } from './sync/vault-files.js';
+import { reportLastFreeze, startFreezeWatch } from './watchdog/freeze-watch.js';
 import { startNormalizer, runNormalizerSweep } from './sync/normalizer.js';
 import { startUndoCleanup } from './undo/cleanup.js';
 import { editSessions } from './undo/edit-session.js';
@@ -203,6 +204,8 @@ try {
     process.exit(1);
   }
 }
+const freezeRecordPath = join(dirname(dbPath), 'engine-frozen.json');
+if (!args.normalize) reportLastFreeze(db, freezeRecordPath);
 const usageRecorder = new UsageRecorder(db);
 // Uncharged Auto Router rows get an estimate from the charged calls nearest them (#340): the
 // past ones once, and any a thin ledger couldn't price yet at a later start. Best-effort, and
@@ -458,7 +461,8 @@ if (!args.normalize) {
   const modelsDir = resolveModelsDir(vaultPath, process.env.EMBEDDER_MODELS_DIR);
   console.log('Initializing embedder subprocess...');
   try {
-    const embedder = createSubprocessEmbedder({ modelsDir });
+    const inVault = modelsDir.startsWith(resolve(vaultPath) + sep);
+    const embedder = createSubprocessEmbedder({ modelsDir, ...(inVault ? { vault: { path: vaultPath, away: () => vaultAway(db, vaultPath) } } : {}) });
     embedderRef = embedder;
     embeddingIndexer = createEmbeddingIndexer(db, embedder, {
       extractionCache,
@@ -792,6 +796,9 @@ if (args.transport === 'http' || args.transport === 'both') {
     ownerPassword: authEnv.ownerPassword,
     issuerUrl: authEnv.issuerUrl,
   }, { vaultPath, dir: attachmentDir }, { webApp: webApp.config });
+  // Only now, and only here: a start may read a large vault for as long as it takes, and with stdio
+  // alone it is the client that started Engine, which would not start it again.
+  startFreezeWatch({ recordPath: freezeRecordPath });
 }
 
 async function shutdown(): Promise<void> {

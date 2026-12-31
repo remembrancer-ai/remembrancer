@@ -9,12 +9,14 @@ import {
 } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { nanoid } from 'nanoid';
+import { stillWorking } from '../watchdog/freeze-watch.js';
 
 /**
  * Write content to a file atomically via temp-file-and-rename.
  * Creates parent directories if needed.
  */
 export function atomicWriteFile(targetPath: string, content: string, tmpDir: string): void {
+  stillWorking();
   // Ensure target directory exists
   const dir = dirname(targetPath);
   if (!existsSync(dir)) {

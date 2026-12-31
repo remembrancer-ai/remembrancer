@@ -28,6 +28,8 @@ import type { MemoryRow } from './types.js';
  * - A note without a day settles nothing, and an older one only what it dates or what was never right.
  * - A reworded memory keeps its date and its sources. One a newer note brought up to date is that
  *   note's from then on: its day, and its main source.
+ * - A wording taken from another memory may leave that one, or one close to it, with nothing more to say.
+ *   Those are put in line to be read beside it, never retired for it: the new wording may lack a detail.
  * - What the check could not settle stays as it is. When it matters, the owner is asked. A question
  *   the notes answer since is closed, which is a change like any other (`answered`).
  * - A change the user turned down, before it was made or after, makes the memory their word as it stands
@@ -98,6 +100,10 @@ const MOST_CHARS = 1000;
 /** Why a memory left, as `expire_reason` keeps it. */
 const NOT_IN_SOURCE = 'not-in-its-source';
 const UNDONE = 'check-undone';
+/** How near a memory must be to a wording taken from another to be read beside it, and how many are. */
+const BESIDE = { within: 0.2, most: 5 } as const;
+/** How the reason begins for which those are in line. */
+const REWORDED = 'the check reworded memory ';
 
 type Plan =
   | { do: 'nothing'; outcome: 'stands' | 'unclear' | 'skipped'; why?: string }
@@ -419,6 +425,7 @@ function carryOut(db: Database.Database, memory: MemoryRow | undefined, plan: Pl
       if (other) carrySources(db, other, id, now);
       keepReadVersions(db, now_, read.sources);
       recordMemoryHistory(db, id, 'checked', reason, { ...kept(plan.outcome), replaces: memory.id, ...asked }, now);
+      if (other) markBeside(db, memory, now_, other, vector!, guard, now);
       markChecked(db, id, plan.outcome, now, read.marks);
       return { outcome: plan.outcome, ...told, after: plan.text, now_id: id };
     }
@@ -474,6 +481,25 @@ function carryOut(db: Database.Database, memory: MemoryRow | undefined, plan: Pl
       return { outcome: 'ended', ...told, until: invalidAt.slice(0, 10), ...(after !== '' ? { after } : {}), ...(nowId !== undefined ? { now_id: nowId } : {}) };
     }
   }
+}
+
+/**
+ * A memory was given what another says: that one and the closest to the new wording go in line, where
+ * they could be a repeat of it. One that was in line only for this itself puts no others there, or two
+ * that take from each other would never leave it.
+ */
+function markBeside(db: Database.Database, before: MemoryRow, reworded: MemoryRow, from: MemoryRow, vector: Float32Array, guard: SubjectGuard, now: string): void {
+  const { reasons } = dueOf(db, before.id);
+  if (reasons.length > 0 && reasons.every(({ why }) => why.startsWith(REWORDED))) return;
+  const near = db.prepare(
+    `SELECT m.id, vec_distance_cosine(v.vector, @vector) AS far FROM memories m JOIN memory_embedding_vec v ON v.id = m.vec_id
+      WHERE m.expired_at IS NULL AND m.invalid_at IS NULL AND m.id NOT IN (@reworded, @from) AND far <= @within ORDER BY far`,
+  ).all({ vector: floatsToBytes(vector), reworded: reworded.id, from: from.id, within: BESIDE.within }) as Array<{ id: number }>;
+  const linked = guard.linkedOf([before.id]).get(before.id) ?? [];
+  const mayRepeat = (row: MemoryRow): boolean => ownerWordOf(row) === null && filedAlike(row, reworded) && !guard.apart(linked, guard.linkedOf([row.id]).get(row.id) ?? []);
+  const close = near.map(({ id }) => getMemoryRow(db, id)!).filter(mayRepeat).slice(0, BESIDE.most);
+  const why = `${REWORDED}${before.id} as ${reworded.id}, which may say all of this one`;
+  markDue(db, [...(mayRepeat(from) ? [from] : []), ...close].map(({ id }) => ({ memory_id: id, why, other_id: reworded.id })), now);
 }
 
 /** The user turned the change down. Sent again, or settled by them since, there is nothing more to do. */

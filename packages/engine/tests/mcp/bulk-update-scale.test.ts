@@ -194,10 +194,10 @@ describe.each([1, 2] as const)(`changing ${HELD} nodes in one call, reference po
     expect(renamed.data).toMatchObject({ nodes_rerendered: HELD });
     expect(catalogScans).toBeLessThan(5);
     expect(boundTo(path(0), 'effort')).toBe('Projects/Garden.md');
-    const changed = await callSchemaTool(registerUpdateGlobalField, { name: 'effort', field_type: 'string', confirm: true });
+    const changed = await callSchemaTool(registerUpdateGlobalField, { name: 'effort', field_type: 'list', list_item_type: 'string', confirm: true });
     expect(changed.data).toMatchObject({ nodes_rerendered: HELD });
     expect(catalogScans).toBeLessThan(5);
-    expect(read(path(0))).toContain('effort: Garden\n');
+    expect(read(path(0))).toContain('effort:\n  - "[[Garden]]"\n');
   });
 
   it('does as much to change them in a batch (#1073)', async () => {

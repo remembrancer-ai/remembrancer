@@ -17,6 +17,9 @@ const DEFAULT_IDLE_MS = 5 * 60 * 1000; // 5 minutes
 export interface SubprocessEmbedderOptions {
   modelsDir: string;
   idleTimeoutMs?: number;
+  /** The vault, when `modelsDir` is inside it, and why it is away, or null while it is there.
+   *  A download into a vault that is away would make its folder again (#1112). */
+  vault?: { path: string; away: () => string | null };
   /** Override the worker script path. Defaults to embedder-worker.js next to this module. */
   workerPath?: string;
 }
@@ -31,8 +34,8 @@ export function resolveModelsDir(vaultPath: string, configured: string | undefin
 
 /** The search model didn't start, so nothing is wrong with the text it was asked about (#1098). */
 export class EmbedderUnavailableError extends Error {
-  constructor(reason: string) {
-    super(`The search model can't be loaded (${reason}). Its first start needs a connection, to download it.`);
+  constructor(reason: string, hint = ' Its first start needs a connection, to download it.') {
+    super(`The search model can't be loaded (${reason}).${hint}`);
     this.name = 'EmbedderUnavailableError';
   }
 }
@@ -79,14 +82,20 @@ export function createSubprocessEmbedder(options: SubprocessEmbedderOptions): Em
     }
   }
 
-  function spawnChild(): Promise<void> {
+  function assertVaultThere(): void {
+    const away = options.vault?.away() ?? null;
+    if (away !== null) throw new EmbedderUnavailableError(away, '');
+  }
+
+  async function spawnChild(): Promise<void> {
     if (readyPromise) return readyPromise;
+    assertVaultThere();
 
     readyPromise = new Promise<void>((resolveReady) => {
       let started = false;
       // The worker's stdout is this process's stderr: on the stdio transport this process's
       // stdout carries MCP messages only, and the worker logs a line per embed.
-      child = fork(workerPath, [options.modelsDir], {
+      child = fork(workerPath, [options.modelsDir, ...(options.vault ? [options.vault.path] : [])], {
         stdio: ['ignore', 2, 'inherit', 'ipc'],
       });
 
@@ -214,6 +223,8 @@ export function createSubprocessEmbedder(options: SubprocessEmbedderOptions): Em
     },
     async scorePairs(pairs: ReadonlyArray<readonly [string, string]>): Promise<number[]> {
       if (pairs.length === 0) return [];
+      // The scorer is a model of its own, which a worker that runs already may still have to download.
+      assertVaultThere();
       const scores = await request<number[]>(requestId => ({ type: 'score-pairs', requestId, pairs: pairs.map(([a, b]) => [a, b]) }));
       if (scores.length !== pairs.length) throw new Error(`Merge scorer returned ${scores.length} scores for ${pairs.length} pairs`);
       return scores;

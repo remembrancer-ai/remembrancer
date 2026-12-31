@@ -1,7 +1,8 @@
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { UsageRecorder } from './recorder.js';
+import { makeOwnFolder } from '../sync/vault-files.js';
 import { reconciliationIntervals } from './openrouter-reconcile.js';
 import { CONFIRMED_HEADERS, CONFIRMED_SUMS, COST_HEADERS, COST_SUMS, SWEEP_COLUMN, STAGE_COLUMN, OUTCOME_COLUMN, REPORTED_MODEL_COLUMN, usageMetadata } from './cost-columns.js';
 
@@ -60,7 +61,7 @@ const SUM_HEADERS = [
 /** Rewrites every report in .vault-engine/reports/ from the current ledger.
  *  Full rewrite by design — the ledger is small (thousands of rows at most). */
 export function writeUsageCsvReports(db: Database.Database, reportsDir: string): CsvReportStats {
-  mkdirSync(reportsDir, { recursive: true });
+  makeOwnFolder(db, reportsDir);
   const files: Record<string, number> = {};
   const emit = (name: string, header: readonly string[], rows: Array<Record<string, unknown>>): void => {
     writeAtomic(reportsDir, name, toCsv(header, rows));

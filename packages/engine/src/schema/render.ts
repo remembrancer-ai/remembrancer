@@ -11,6 +11,7 @@ import type Database from 'better-sqlite3';
 import { sha256 } from '../indexer/hash.js';
 import { atomicWriteFile, readFileOrNull } from '../pipeline/file-writer.js';
 import { safeVaultPath } from '../pipeline/safe-path.js';
+import { assertVaultThere } from '../sync/vault-files.js';
 
 const SCHEMAS_DIR = '.schemas';
 const FIELDS_FILE = '_fields.yaml';
@@ -206,6 +207,7 @@ function writeSchemaFileWithHashCheck(
   fsRollback?: { push(undo: () => void): void },
 ): boolean {
   const schemasDir = dirname(filePath);
+  if (!existsSync(filePath)) assertVaultThere(db, vaultPath);
   if (!existsSync(schemasDir)) {
     mkdirSync(schemasDir, { recursive: true });
   }

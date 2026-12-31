@@ -133,7 +133,7 @@ describe.each([1, 2] as const)('a link typed into a text field, on policy %i', (
     ['its list was deleted', textList, 'delete-global-field', {}],
     ['its field was made a link', text, 'update-global-field', { field_type: 'reference', confirm: true }],
     ['its list was made one of links', textList, 'update-global-field', { field_type: 'list', list_item_type: 'reference', confirm: true }],
-    ['its list was made one of links without writing the nodes', textList, 'update-global-field', { list_item_type: 'reference' }],
+    ['its list was made one of links by its item type alone', textList, 'update-global-field', { list_item_type: 'reference', confirm: true }],
   ] as const)('is left alone by the undo after %s', async (_what, definition, tool, change) => {
     vault(policy, link);
     createGlobalField(db, { name: 'firm', ...definition });

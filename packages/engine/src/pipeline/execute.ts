@@ -51,6 +51,7 @@ import { nearMissLinkSources } from '../resolver/near-miss.js';
 import { canonicalizeBodyLinks, canonicalizeExplicitFieldLinks, canonicalizeReferenceFields } from './canonical-links.js';
 import { carriedRawText } from './carried-raw-text.js';
 import { assertVaultThere } from '../sync/vault-files.js';
+import { stillWorking } from '../watchdog/freeze-watch.js';
 import { isLinkField, isTextField, writtenTexts } from './written-texts.js';
 import { loadNodeState } from './node-state.js';
 import { linkRewriteIssues } from './link-rewrite.js';
@@ -416,6 +417,7 @@ function runMutation(
   previewGuards = false,
   effects?: MutationEffects,
 ): PipelineResult {
+  stillWorking();
   assertMutationFilePresent(db, vaultPath, mutation);
   const absPath = safeVaultPath(vaultPath, mutation.file_path);
 

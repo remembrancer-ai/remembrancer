@@ -11,7 +11,8 @@
 import { pipeline, env } from '@huggingface/transformers';
 import { embedRequest } from './document-embedder.js';
 import { scorePairs } from './pair-scorer.js';
-import type { WorkerRequest, WorkerMessage } from './embedder-protocol.js';
+import { mayDownload } from './model-files.js';
+import { PAIR_SCORER_MODEL, type WorkerRequest, type WorkerMessage } from './embedder-protocol.js';
 
 const MODEL_ID = 'nomic-ai/nomic-embed-text-v1.5';
 const DIMENSIONS = 256;
@@ -30,20 +31,20 @@ const PREFIX_HEADROOM_TOKENS = 32;
 const LINES_AT_ONCE = 8;
 
 async function main(): Promise<void> {
-  const modelsDir = process.argv[2];
+  const [, , modelsDir, vaultPath] = process.argv;
   if (!modelsDir) {
     console.error('[embedder-worker] modelsDir argument required');
     process.exit(1);
   }
 
-  const offlineModels = process.env.VAULT_ENGINE_MODELS_OFFLINE === '1';
+  const localOnly = !mayDownload(modelsDir, MODEL_ID, vaultPath);
   env.cacheDir = modelsDir;
-  env.allowRemoteModels = !offlineModels;
+  env.allowRemoteModels = !localOnly;
 
   const extractor = await pipeline('feature-extraction', MODEL_ID, {
     dtype: 'q8',
     revision: 'main',
-    local_files_only: offlineModels,
+    local_files_only: localOnly,
   });
 
   env.allowRemoteModels = false;
@@ -80,7 +81,7 @@ async function main(): Promise<void> {
 
     if (msg.type === 'score-pairs') {
       try {
-        const scores = await scorePairs(msg.pairs, offlineModels);
+        const scores = await scorePairs(msg.pairs, !mayDownload(modelsDir, PAIR_SCORER_MODEL, vaultPath));
         console.log(`[embedder-worker] scored ${msg.pairs.length} pairs rss=${(process.memoryUsage().rss / 1024 / 1024).toFixed(0)}MB`);
         send({ type: 'score-pairs-result', requestId: msg.requestId, scores });
       } catch (err) {

@@ -219,13 +219,14 @@ export function createEmbeddingIndexer(
 
   // How long to wait before the search model is started again: 0 while nothing is wrong with it.
   let modelWaitMs = 0;
+  let modelTrouble = '';
   let wake: (() => void) | null = null;
 
   /** Waits before the next try with a model that didn't start, longer each time. A stop ends the wait. */
   async function waitForModel(): Promise<void> {
     if (stopped) return;
     if (modelWaitMs === 0) {
-      console.warn('[embedding-indexer] The search model can\'t be loaded. Its first start needs a connection, to download it. '
+      console.warn(`[embedding-indexer] ${modelTrouble} `
         + `${queue.length} texts wait, and Engine keeps trying. Search by words works meanwhile.`);
     }
     modelWaitMs = modelWaitMs === 0 ? MODEL_WAIT_MS.first : Math.min(modelWaitMs * 2, MODEL_WAIT_MS.most);
@@ -581,6 +582,7 @@ export function createEmbeddingIndexer(
       if (err instanceof EmbedderUnavailableError) {
         addToQueue(item, 'front');
         lastOutcome = 'waiting';
+        modelTrouble = err.message;
         return false;
       }
       const retries = (item.retries ?? 0) + 1;

@@ -7,8 +7,8 @@
 // the file in the list?" or "does the path exist?". So the start, the sweep and the watcher ask
 // here instead, and what couldn't be looked at keeps its nodes until it can be.
 
-import { existsSync, lstatSync, readdirSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
 import { shouldIgnore } from '../indexer/ignore.js';
 
@@ -100,6 +100,14 @@ export class VaultAwayError extends Error {
 export function assertVaultThere(db: Database.Database, vaultPath: string): void {
   const away = vaultAway(db, vaultPath);
   if (away !== null) throw new VaultAwayError(away);
+}
+
+/**
+ * Makes a folder for files of the Engine's own. One beside the database is made only while the
+ * database's folder is there: with the vault around it moved away, that would be made again (#1112).
+ */
+export function makeOwnFolder(db: Database.Database, dir: string): void {
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: dirname(resolve(dir)) !== dirname(resolve(db.name)) });
 }
 
 /** One line for the log about folders that couldn't be read. */

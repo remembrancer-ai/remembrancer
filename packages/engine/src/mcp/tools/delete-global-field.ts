@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ok, fail } from './errors.js';
 import { deleteGlobalField } from '../../global-fields/crud.js';
 import { renderFieldsFile, renderSchemaFile } from '../../schema/render.js';
+import { assertVaultThere } from '../../sync/vault-files.js';
 import { createOperation, finalizeOperation } from '../../undo/operation.js';
 import { captureGlobalFieldSnapshot, recordValuesAfter } from '../../undo/global-field-snapshot.js';
 
@@ -27,6 +28,8 @@ export function registerDeleteGlobalField(server: McpServer, db: Database.Databa
               .all(name) as Array<{ schema_name: string }>).map(r => r.schema_name)
           : [];
 
+        // Its files are written after the change is made, which is too late to refuse it.
+        if (ctx?.vaultPath) assertVaultThere(db, ctx.vaultPath);
         let result: ReturnType<typeof deleteGlobalField> | undefined;
         const tx = db.transaction(() => {
           captureGlobalFieldSnapshot(db, operation_id, name, { was_deleted: true });

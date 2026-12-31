@@ -8,6 +8,7 @@ import type { UndoContext } from './types.js';
 import { assertExpectedNodeVersion } from './execute.js';
 import { readExplicitNullFields } from '../fields/explicit-null.js';
 import { captureFileOnlyFields, saveFileOnlyFields } from '../undo/file-only-fields.js';
+import { stillWorking } from '../watchdog/freeze-watch.js';
 
 export interface ProposedDeletion {
   source: 'tool' | 'watcher' | 'reconciler' | 'fullIndex' | 'batch' | 'undo';
@@ -37,6 +38,7 @@ export function executeDeletion(
   undoContext?: UndoContext,
   options: { suppressObservers?: boolean; deferTypedReferences?: boolean } = {},
 ): DeletionResult {
+  stillWorking();
   const existing = db.prepare('SELECT rowid FROM nodes WHERE id = ?').get(deletion.node_id) as
     | { rowid: number }
     | undefined;

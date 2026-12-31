@@ -9,14 +9,20 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { createTestDb } from '../helpers/db.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { createTestDb, migrateTestDb } from '../helpers/db.js';
+import { openDatabase } from '../../src/db/connection.js';
+import { runBackup } from '../../src/db/maintenance.js';
+import { addUsageEvents, upgradeConversationsStore } from '../../src/db/migrate.js';
 import { setExcludeDirs } from '../../src/indexer/ignore.js';
 import { fullIndex } from '../../src/indexer/indexer.js';
 import { registerEmbedAttachment } from '../../src/mcp/tools/embed-attachment.js';
+import { registerAllTools } from '../../src/mcp/tools/index.js';
 import { registerVaultDoctor } from '../../src/mcp/tools/vault-doctor.js';
 import { executeDeletion } from '../../src/pipeline/delete.js';
 import { executeMutation } from '../../src/pipeline/execute.js';
+import { createSubprocessEmbedder, EmbedderUnavailableError, resolveModelsDir } from '../../src/search/embedder-host.js';
+import { createEmbeddingIndexer } from '../../src/search/indexer.js';
 import { setSettingsChangeHook } from '../../src/settings/hook.js';
 import { IndexMutex } from '../../src/sync/mutex.js';
 import { startReconciler } from '../../src/sync/reconciler.js';
@@ -25,6 +31,8 @@ import { startWatcher, type VaultWatcher } from '../../src/sync/watcher.js';
 import { WriteLockManager } from '../../src/sync/write-lock.js';
 import { createOperation, finalizeOperation } from '../../src/undo/operation.js';
 import { restoreMany } from '../../src/undo/restore.js';
+import { startUsageCsvReports } from '../../src/usage/csv-reports.js';
+import { UsageRecorder } from '../../src/usage/recorder.js';
 
 /** The superuser reads every folder, whatever its permissions. */
 const READS_EVERYTHING = process.getuid?.() === 0;
@@ -209,6 +217,138 @@ describe('a vault that isn\'t there', () => {
     expect(opened.prepare(`SELECT COUNT(*) AS n FROM edits_log WHERE event_type = 'file-deleted'`).get()).toEqual({ n: 0 });
     opened.close();
   }, 60_000);
+});
+
+/** What the Engine makes for itself, in the vault's folder or beside a database in it, made that folder again (#1112). */
+describe('a vault that goes away while the Engine runs', () => {
+  const holds = () => (existsSync(vault) ? readdirSync(vault, { recursive: true }).map(String).sort() : null);
+
+  describe('and its search model', () => {
+    let embedder: ReturnType<typeof createSubprocessEmbedder>;
+    beforeEach(() => {
+      embedder = createSubprocessEmbedder({
+        modelsDir: resolveModelsDir(vault, undefined), vault: { path: vault, away: () => vaultAway(db, vault) },
+        workerPath: resolve(import.meta.dirname, '../fixtures/downloading-embedder-worker.cjs'),
+      });
+    });
+    afterEach(() => embedder.shutdown());
+
+    it.each(AWAY)('is not started for a search when it %s, and is once it is back', async (_, goAway) => {
+      goAway();
+      const before = holds();
+      const refused = await embedder.embedQuery('flowers').catch((err: unknown) => err);
+      expect(refused).toBeInstanceOf(EmbedderUnavailableError);
+      expect((refused as Error).message).toContain(`The vault folder ${vault}`);
+      expect((refused as Error).message).not.toContain('download');
+      expect(holds()).toEqual(before);
+
+      bringBack();
+      expect(await embedder.embedQuery('flowers')).toHaveLength(256);
+    });
+
+    it('goes on when it runs already, but loads no second model', async () => {
+      await embedder.embedQuery('flowers');
+      renameSync(vault, `${vault}-elsewhere`);
+      expect(await embedder.embedQuery('trees')).toHaveLength(256);
+      await expect(embedder.scorePairs([['a', 'b']])).rejects.toThrow(EmbedderUnavailableError);
+      expect(holds()).toBeNull();
+
+      bringBack();
+      expect(await embedder.scorePairs([['a', 'b']])).toEqual([1]);
+    });
+
+    it('leaves a waiting edit in the queue, and says why', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        const indexer = createEmbeddingIndexer(db, embedder);
+        renameSync(vault, `${vault}-elsewhere`);
+        indexer.enqueue({ node_id: (nodes()[0] as { id: string }).id, source_type: 'node' });
+        await vi.waitFor(() => expect(indexer.getStatus()).toMatchObject({ pending: 1, waiting_for_model: true, terminal_failures: 0 }));
+        expect(warn.mock.calls.join()).toContain(`The vault folder ${vault}`);
+        expect(holds()).toBeNull();
+
+        bringBack();
+        await vi.advanceTimersByTimeAsync(5_000);
+        vi.useRealTimers();
+        await indexer.drain();
+        expect(indexer.getStatus()).toMatchObject({ pending: 0, waiting_for_model: false, nodes_indexed: 1 });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('with its database inside', () => {
+    let inside: Database.Database;
+    const own = (name: string) => join(vault, '.vault-engine', name);
+    beforeEach(() => {
+      inside = openDatabase(own('vault.db'));
+      migrateTestDb(inside);
+      addUsageEvents(inside);
+      upgradeConversationsStore(inside);
+    });
+    afterEach(() => inside.close());
+
+    it('gets no usage reports, and does again once it is back', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const reports = startUsageCsvReports({ db: inside, recorder: new UsageRecorder(inside), reportsDir: own('reports') });
+      reports.changed();
+      renameSync(vault, `${vault}-elsewhere`);
+      reports.stop();
+      expect(warn.mock.calls.join()).toContain('CSV reports not written');
+      expect(holds()).toBeNull();
+
+      bringBack();
+      rmSync(own('reports'), { recursive: true });
+      startUsageCsvReports({ db: inside, recorder: new UsageRecorder(inside), reportsDir: own('reports') }).stop();
+      expect(readdirSync(own('reports'))).toContain('usage-daily.csv');
+    });
+
+    it('gets no backup, and does again once it is back', () => {
+      renameSync(vault, `${vault}-elsewhere`);
+      expect(runBackup(inside, { backupDir: own('backups') })).toMatchObject({ ok: false });
+      expect(holds()).toBeNull();
+      // One kept elsewhere doesn't need the vault.
+      expect(runBackup(inside, { backupDir: join(base, 'kept', 'backups') })).toMatchObject({ ok: true });
+
+      bringBack();
+      expect(runBackup(inside, { backupDir: own('backups') })).toMatchObject({ ok: true });
+    });
+  });
+
+  it.each(AWAY)('changes no field and no type when it %s', async (_, goAway) => {
+    const server = new McpServer({ name: 'test', version: '0' });
+    registerAllTools(server, db, { writeLock: new WriteLockManager(), vaultPath: vault });
+    const call = async (name: string, args: object) => {
+      const tools = (server as unknown as { _registeredTools: Record<string, { handler: (args: object) => Promise<{ content: Array<{ text: string }> }> }> })._registeredTools;
+      return JSON.parse((await tools[name]!.handler(args)).content[0]!.text);
+    };
+    const definitions = () => ['global_fields', 'schemas', 'schema_field_claims'].map(table => db.prepare(`SELECT * FROM ${table}`).all());
+    expect(await call('create-global-field', { name: 'color', field_type: 'string' })).toMatchObject({ ok: true });
+    expect(await call('create-schema', { name: 'plant', field_claims: [{ field: 'color' }] })).toMatchObject({ ok: true });
+    const defined = definitions();
+    const changes: Array<[string, object]> = [
+      ['create-global-field', { name: 'height', field_type: 'number' }],
+      ['update-global-field', { name: 'color', description: 'Of the flower' }],
+      ['rename-global-field', { old_name: 'color', new_name: 'hue' }],
+      ['delete-global-field', { name: 'color' }],
+      ['create-schema', { name: 'tree', field_claims: [] }],
+      ['update-schema', { name: 'plant', display_name: 'Plant' }],
+    ];
+    goAway();
+    const before = holds();
+    for (const [tool, args] of changes) {
+      expect(await call(tool, args), tool).toMatchObject({ ok: false, error: { message: expect.stringContaining('Nothing was written') } });
+    }
+    expect(holds()).toEqual(before);
+    expect(definitions()).toEqual(defined);
+
+    bringBack();
+    for (const [tool, args] of changes.filter(([name]) => name !== 'delete-global-field')) expect(await call(tool, args), tool).toMatchObject({ ok: true });
+    expect(await call('delete-global-field', { name: 'hue' })).toMatchObject({ ok: true });
+  });
 });
 
 describe('the watcher', () => {

@@ -52,6 +52,17 @@ REMEMBRANCER_DOWNLOADS="file://$release" \
 step "Both services answer"
 "$app/remembrancer" status
 
+# A frozen Engine is killed by its own watch (#1100), and only the service manager brings it back.
+step "Engine comes back when it is killed"
+pkill -KILL -f 'engine/dist/index.js --transport http'
+tries=0
+sleep 2
+until "$app/remembrancer" status > "$work/status" 2>&1; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 24 ] || { cat "$work/status" >&2; echo "check-install: Engine did not come back" >&2; exit 1; }
+  sleep 5
+done
+
 # The installed copy is made to call itself an older version, so the release updates it to itself.
 step "Update"
 version="$("$app/remembrancer" --version)"
